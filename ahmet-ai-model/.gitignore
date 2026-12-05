@@ -1,0 +1,2 @@
+# Kök dizindeki *.tflite ignore kuralını bu model klasörü için geçersiz kıl
+!*.tflite
