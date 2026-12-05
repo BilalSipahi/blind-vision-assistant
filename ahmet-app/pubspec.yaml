@@ -43,6 +43,11 @@ dependencies:
   audio_session: ^0.1.25
   vibration: ^3.1.3
 
+  # Aşama 3: Canlı Kamera, Cihaz İçi ML Kit OCR ve İzinler
+  camera: ^0.11.1
+  google_mlkit_text_recognition: ^0.15.0
+  permission_handler: ^11.4.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
