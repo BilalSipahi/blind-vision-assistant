@@ -48,6 +48,13 @@ dependencies:
   google_mlkit_text_recognition: ^0.15.0
   permission_handler: ^11.4.0
 
+  # Aşama 5: GPS Konum, API Key'siz Canlı Harita ve Google Maps Yürüme Navigasyonu
+  geolocator: ^13.0.2
+  geocoding: ^5.0.1
+  flutter_map: ^8.1.1
+  latlong2: ^0.9.1
+  url_launcher: ^6.3.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

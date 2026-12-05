@@ -7,9 +7,11 @@ import io.flutter.FlutterInjector
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.CompatibilityList
 import org.tensorflow.lite.gpu.GpuDelegate
-import org.tensorflow.lite.support.common.FileUtil
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.MappedByteBuffer
+import java.nio.channels.FileChannel
 import kotlin.math.max
 import kotlin.math.min
 
@@ -74,9 +76,9 @@ class NativeYoloEngine(
             options.setNumThreads(4)
         }
 
-        val modelBuffer = FileUtil.loadMappedFile(context, resolvedModel)
+        val modelBuffer = loadMappedModel(context, resolvedModel)
         interpreter = Interpreter(modelBuffer, options)
-        labels = FileUtil.loadLabels(context, resolvedLabels)
+        labels = loadLabels(context, resolvedLabels)
 
         val inputShape = interpreter.getInputTensor(0).shape()
         isNCHW = (inputShape.size == 4 && inputShape[1] == 3)
@@ -393,6 +395,23 @@ class NativeYoloEngine(
         val areaA = (a.right - a.left) * (a.bottom - a.top)
         val areaB = (b.right - b.left) * (b.bottom - b.top)
         return interArea / (areaA + areaB - interArea + 1e-6f)
+    }
+
+    private fun loadMappedModel(context: Context, assetPath: String): MappedByteBuffer {
+        val afd = context.assets.openFd(assetPath)
+        FileInputStream(afd.fileDescriptor).use { fis ->
+            return fis.channel.map(
+                FileChannel.MapMode.READ_ONLY,
+                afd.startOffset,
+                afd.declaredLength
+            )
+        }
+    }
+
+    private fun loadLabels(context: Context, assetPath: String): List<String> {
+        return context.assets.open(assetPath).bufferedReader().useLines { lines ->
+            lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        }
     }
 
     fun close() {

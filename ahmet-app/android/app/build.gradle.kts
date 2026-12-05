@@ -48,9 +48,8 @@ flutter {
 }
 
 dependencies {
-    // Aşama 3: Android Native YOLOv8n TFLite + GPU Delegate (15 FPS)
-    implementation("org.tensorflow:tensorflow-lite:2.14.0")
-    implementation("org.tensorflow:tensorflow-lite-gpu:2.14.0")
-    implementation("org.tensorflow:tensorflow-lite-gpu-api:2.14.0")
-    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
+    // Aşama 3: Android Native YOLOv8n LiteRT (Google TFLite AGP 9 uyumlu) + GPU Delegate (15 FPS)
+    implementation("com.google.ai.edge.litert:litert:1.0.1")
+    implementation("com.google.ai.edge.litert:litert-gpu:1.0.1")
+    implementation("com.google.ai.edge.litert:litert-gpu-api:1.0.1")
 }
