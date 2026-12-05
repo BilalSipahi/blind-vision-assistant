@@ -1,0 +1,227 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import '../../core/models/obstacle_alert.dart';
+
+/// Kablolu ve standart stereo kulaklıklar için gerçek zamanlı 3B Binaural
+/// (ITD + ILD + Frekans Modülasyonu) PCM/WAV sonar sentezleyicisi.
+///
+/// Akademik temel:
+/// - Woodworth küresel baş modeliyle ITD (Kulaklar Arası Zaman Gecikmesi):
+///   `dt = (r / c) * (theta + sin(theta))` (r = 0.0875 m, c = 343 m/s)
+/// - Sabit güç (constant-power) stereo panlama ile ILD (Kulaklar Arası Seviye Farkı)
+/// - Skulimowski vd. (2019): Mesafe kısaldıkça artan frekans ve kısalan darbe aralığı
+/// - Lucio-Naranjo vd. (2026): Çıtırtısız dinleme için yumuşak Hann pencere zarfı
+class BinauralSynthesizer {
+  const BinauralSynthesizer({
+    this.sampleRate = 44100,
+    this.headRadiusMeters = 0.0875,
+    this.speedOfSoundMps = 343.0,
+  });
+
+  final int sampleRate;
+  final double headRadiusMeters;
+  final double speedOfSoundMps;
+
+  /// Mesafeye (cm) göre sonar temel frekansını (Hz) hesaplar.
+  /// - 350 cm -> ~420 Hz (sakin, pes ton)
+  /// - 200 cm -> ~900 Hz (orta ton)
+  /// - <= 50 cm -> ~1850 Hz (acil, tiz uyarı tonu)
+  double frequencyForDistanceCm(int distanceCm) {
+    final clamped = distanceCm.clamp(30, 350);
+    final proximity = 1.0 - ((clamped - 30) / 320.0); // 0.0 (uzak) .. 1.0 (çok yakın)
+    // Üstel haritalama insan kulağının logaritmik perde algısına daha doğal uyar.
+    return 420.0 * math.pow(4.4, proximity);
+  }
+
+  /// Mesafeye (cm) göre ardışık iki sonar darbesi arasındaki bekleme süresi (ms).
+  /// Yaklaştıkça park sensörü gibi hızlanır: 950 ms (uzak) -> 210 ms (acil).
+  Duration pulseIntervalForDistanceCm(int distanceCm) {
+    final clamped = distanceCm.clamp(30, 350);
+    final ratio = (clamped - 30) / 320.0;
+    final ms = (210 + ratio * 740).round();
+    return Duration(milliseconds: ms);
+  }
+
+  /// Woodworth modeline göre kulaklar arası gecikmeyi (örnek/sample cinsinden) hesaplar.
+  /// Negatif azimuth (sol) -> negatif gecikme (sağ kulak gecikir).
+  /// Pozitif azimuth (sağ) -> pozitif gecikme (sol kulak gecikir).
+  int itdSamplesForAzimuth(double azimuth) {
+    final clamped = azimuth.clamp(-1.0, 1.0);
+    final theta = clamped * (math.pi / 2.0); // [-pi/2, +pi/2]
+    final absTheta = theta.abs();
+    final delaySeconds =
+        (headRadiusMeters / speedOfSoundMps) * (absTheta + math.sin(absTheta));
+    final samples = (delaySeconds * sampleRate).round();
+    return clamped < 0 ? -samples : samples;
+  }
+
+  /// Sabit güç yasası + kafa gölgeleme etkisiyle sol/sağ kanal kazançları.
+  ({double left, double right}) ildGainsForAzimuth(double azimuth) {
+    final clamped = azimuth.clamp(-1.0, 1.0);
+    // normalizedPan: 0.0 (tam sol) .. 0.5 (merkez) .. 1.0 (tam sağ)
+    final pan = (clamped + 1.0) / 2.0;
+    final angle = pan * (math.pi / 2.0);
+    // Kulağı tamamen sıfırlamak doğal duyumu bozar; uzak kulakta min %14 ses bırak.
+    final left = (0.14 + 0.86 * math.cos(angle)).clamp(0.14, 1.0);
+    final right = (0.14 + 0.86 * math.sin(angle)).clamp(0.14, 1.0);
+    return (left: left, right: right);
+  }
+
+  /// Belirtilen engel yönü, mesafesi ve aciliyet seviyesi için 16-bit Stereo WAV
+  /// (`Uint8List`) sonar darbesi üretir.
+  Uint8List synthesizeSonarWav({
+    required double azimuth,
+    required int distanceCm,
+    required AlertUrgency urgency,
+    int durationMs = 110,
+  }) {
+    final effectiveDurationMs = urgency == AlertUrgency.critical ? 95 : durationMs;
+    final numFrames = ((sampleRate * effectiveDurationMs) / 1000.0).round();
+    final baseFreq = frequencyForDistanceCm(distanceCm);
+    final gains = ildGainsForAzimuth(azimuth);
+    final itd = itdSamplesForAzimuth(azimuth);
+    final leftDelay = itd > 0 ? itd : 0;
+    final rightDelay = itd < 0 ? -itd : 0;
+
+    // Mesafeye bağlı ses yüksekliği (uzak nesneler yumuşak, kritik nesneler güçlü)
+    final proximity = 1.0 - ((distanceCm.clamp(30, 350) - 30) / 320.0);
+    final masterAmp = (0.28 + 0.52 * proximity).clamp(0.25, 0.82);
+
+    // Kafa gölgesi (head shadow): Uzak kulağın yüksek frekans harmonikleri hafif bastırılır.
+    final leftHarmonicMix = azimuth > 0 ? (1.0 - 0.5 * azimuth.abs()) : 1.0;
+    final rightHarmonicMix = azimuth < 0 ? (1.0 - 0.5 * azimuth.abs()) : 1.0;
+
+    final pcmBytes = BytesBuilder(copy: false);
+    final dataByteLength = numFrames * 2 * 2; // stereo * 16-bit (2 byte)
+    pcmBytes.add(_buildWavHeader(dataByteLength));
+
+    final sampleData = ByteData(dataByteLength);
+    var offset = 0;
+
+    for (var n = 0; n < numFrames; n++) {
+      final leftSample = _sampleWave(
+        n - leftDelay,
+        numFrames,
+        baseFreq,
+        urgency,
+        leftHarmonicMix,
+      ) * gains.left * masterAmp;
+
+      final rightSample = _sampleWave(
+        n - rightDelay,
+        numFrames,
+        baseFreq,
+        urgency,
+        rightHarmonicMix,
+      ) * gains.right * masterAmp;
+
+      final leftInt16 = (leftSample * 32767.0).round().clamp(-32767, 32767);
+      final rightInt16 = (rightSample * 32767.0).round().clamp(-32767, 32767);
+
+      sampleData.setInt16(offset, leftInt16, Endian.little);
+      offset += 2;
+      sampleData.setInt16(offset, rightInt16, Endian.little);
+      offset += 2;
+    }
+
+    pcmBytes.add(sampleData.buffer.asUint8List());
+    return pcmBytes.toBytes();
+  }
+
+  /// Kulaklık takılı değilken hoparlörde kullanılabilecek sade acil bip sesi.
+  Uint8List synthesizeSimpleBeepWav({
+    double frequencyHz = 1100.0,
+    int durationMs = 90,
+    double amplitude = 0.55,
+  }) {
+    final numFrames = ((sampleRate * durationMs) / 1000.0).round();
+    final dataByteLength = numFrames * 4;
+    final out = BytesBuilder(copy: false);
+    out.add(_buildWavHeader(dataByteLength));
+
+    final sampleData = ByteData(dataByteLength);
+    var offset = 0;
+    for (var n = 0; n < numFrames; n++) {
+      final env = 0.5 * (1.0 - math.cos((2.0 * math.pi * n) / (numFrames - 1)));
+      final t = n / sampleRate;
+      final value = math.sin(2.0 * math.pi * frequencyHz * t) * env * amplitude;
+      final s16 = (value * 32767.0).round().clamp(-32767, 32767);
+      sampleData.setInt16(offset, s16, Endian.little);
+      offset += 2;
+      sampleData.setInt16(offset, s16, Endian.little);
+      offset += 2;
+    }
+
+    out.add(sampleData.buffer.asUint8List());
+    return out.toBytes();
+  }
+
+  double _sampleWave(
+    int index,
+    int totalFrames,
+    double baseFreq,
+    AlertUrgency urgency,
+    double harmonicScale,
+  ) {
+    if (index < 0 || index >= totalFrames) return 0.0;
+    // Hann penceresi: başlangıç ve bitişte sıfır geçişi sağlayarak klik/çıtırtıyı yok eder.
+    final envelope =
+        0.5 * (1.0 - math.cos((2.0 * math.pi * index) / (totalFrames - 1)));
+    final t = index / sampleRate;
+
+    final fundamental = math.sin(2.0 * math.pi * baseFreq * t);
+    final secondHarmonic =
+        math.sin(2.0 * math.pi * (baseFreq * 2.0) * t) * 0.22 * harmonicScale;
+
+    if (urgency == AlertUrgency.critical) {
+      // Kritik mesafede dikkat çekici 3. harmonik dokunuşu
+      final thirdHarmonic =
+          math.sin(2.0 * math.pi * (baseFreq * 2.5) * t) * 0.14 * harmonicScale;
+      return ((fundamental * 0.72 + secondHarmonic + thirdHarmonic) * envelope)
+          .clamp(-1.0, 1.0);
+    }
+
+    return ((fundamental * 0.80 + secondHarmonic) * envelope).clamp(-1.0, 1.0);
+  }
+
+  Uint8List _buildWavHeader(int dataByteLength) {
+    final header = ByteData(44);
+    const numChannels = 2;
+    const bitsPerSample = 16;
+    final byteRate = sampleRate * numChannels * (bitsPerSample ~/ 8);
+    const blockAlign = numChannels * (bitsPerSample ~/ 8);
+
+    // "RIFF"
+    header.setUint8(0, 0x52);
+    header.setUint8(1, 0x49);
+    header.setUint8(2, 0x46);
+    header.setUint8(3, 0x46);
+    header.setUint32(4, 36 + dataByteLength, Endian.little);
+    // "WAVE"
+    header.setUint8(8, 0x57);
+    header.setUint8(9, 0x41);
+    header.setUint8(10, 0x56);
+    header.setUint8(11, 0x45);
+    // "fmt "
+    header.setUint8(12, 0x66);
+    header.setUint8(13, 0x6D);
+    header.setUint8(14, 0x74);
+    header.setUint8(15, 0x20);
+    header.setUint32(16, 16, Endian.little); // PCM alt başlık boyutu
+    header.setUint16(20, 1, Endian.little); // PCM format = 1
+    header.setUint16(22, numChannels, Endian.little);
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, byteRate, Endian.little);
+    header.setUint16(32, blockAlign, Endian.little);
+    header.setUint16(34, bitsPerSample, Endian.little);
+    // "data"
+    header.setUint8(36, 0x64);
+    header.setUint8(37, 0x61);
+    header.setUint8(38, 0x74);
+    header.setUint8(39, 0x61);
+    header.setUint32(40, dataByteLength, Endian.little);
+
+    return header.buffer.asUint8List();
+  }
+}

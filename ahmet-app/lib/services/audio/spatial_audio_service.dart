@@ -1,0 +1,170 @@
+import 'dart:async';
+
+import 'package:audio_session/audio_session.dart' as audio_session;
+import 'package:audioplayers/audioplayers.dart';
+
+import '../../core/models/obstacle_alert.dart';
+import 'binaural_synthesizer.dart';
+
+/// Ses çıkış modu: Kulaklık bağlıyken tam 3B binaural sonar,
+/// kulaklık çıkarıldığında hoparlör güvenli modu devreye girer.
+enum AudioOutputMode {
+  headphones3D('Kulaklık — 3B Mekansal Ses'),
+  speakerSafe('Hoparlör — Güvenli Uyarı Modu');
+
+  const AudioOutputMode(this.label);
+  final String label;
+}
+
+/// Kablolu/Bluetooth kulaklık algılama + 3B Binaural sonar çalma yöneticisi.
+class SpatialAudioService {
+  SpatialAudioService({
+    BinauralSynthesizer? synthesizer,
+    AudioPlayer? player,
+  })  : _synthesizer = synthesizer ?? const BinauralSynthesizer(),
+        _player = player ?? AudioPlayer();
+
+  final BinauralSynthesizer _synthesizer;
+  final AudioPlayer _player;
+
+  final StreamController<AudioOutputMode> _outputModeController =
+      StreamController<AudioOutputMode>.broadcast();
+
+  StreamSubscription<audio_session.AudioDevicesChangedEvent>? _devicesSub;
+  AudioOutputMode _outputMode = AudioOutputMode.speakerSafe;
+  DateTime? _lastSonarPlayedAt;
+  bool _sonarEnabled = true;
+  bool _isDisposed = false;
+
+  AudioOutputMode get outputMode => _outputMode;
+  bool get isHeadphoneConnected => _outputMode == AudioOutputMode.headphones3D;
+  bool get sonarEnabled => _sonarEnabled;
+  Stream<AudioOutputMode> get outputModeStream => _outputModeController.stream;
+
+  void setSonarEnabled(bool enabled) {
+    _sonarEnabled = enabled;
+  }
+
+  /// Ses oturumunu başlatır ve kablolu/BT kulaklık takma-çıkarma olaylarını dinler.
+  Future<void> initialize() async {
+    try {
+      final session = await audio_session.AudioSession.instance;
+      await session.configure(
+        const audio_session.AudioSessionConfiguration(
+          avAudioSessionCategory: audio_session.AVAudioSessionCategory.playAndRecord,
+          avAudioSessionMode: audio_session.AVAudioSessionMode.spokenAudio,
+          androidAudioAttributes: audio_session.AndroidAudioAttributes(
+            contentType: audio_session.AndroidAudioContentType.sonification,
+            usage: audio_session.AndroidAudioUsage.assistanceNavigationGuidance,
+          ),
+          androidAudioFocusGainType:
+              audio_session.AndroidAudioFocusGainType.gainTransientMayDuck,
+        ),
+      );
+
+      final devices = await session.getDevices(includeInputs: false);
+      _updateOutputModeFromDevices(devices);
+
+      _devicesSub = session.devicesChangedEventStream.listen((_) async {
+        final updated = await session.getDevices(includeInputs: false);
+        _updateOutputModeFromDevices(updated);
+      });
+    } catch (_) {
+      // Test veya desteklenmeyen masaüstü platformlarda sessizce varsayılan modda kal.
+    }
+
+    try {
+      await _player.setReleaseMode(ReleaseMode.stop);
+      await _player.setPlayerMode(PlayerMode.lowLatency);
+    } catch (_) {}
+  }
+
+  // ignore: experimental_member_use
+  void _updateOutputModeFromDevices(Set<audio_session.AudioDevice> devices) {
+    final hasHeadphones = devices.any(
+      (d) =>
+          d.isOutput &&
+          // ignore: experimental_member_use
+          (d.type == audio_session.AudioDeviceType.wiredHeadphones ||
+              // ignore: experimental_member_use
+              d.type == audio_session.AudioDeviceType.wiredHeadset ||
+              // ignore: experimental_member_use
+              d.type == audio_session.AudioDeviceType.usbAudio ||
+              // ignore: experimental_member_use
+              d.type == audio_session.AudioDeviceType.bluetoothA2dp ||
+              // ignore: experimental_member_use
+              d.type == audio_session.AudioDeviceType.bluetoothSco),
+    );
+
+    final nextMode = hasHeadphones
+        ? AudioOutputMode.headphones3D
+        : AudioOutputMode.speakerSafe;
+
+    if (nextMode != _outputMode) {
+      _outputMode = nextMode;
+      if (!_outputModeController.isClosed) {
+        _outputModeController.add(_outputMode);
+      }
+    }
+  }
+
+  /// Karar Motoru'ndan gelen [ObstacleAlert] için zamanlama kontrolü yaparak
+  /// 3B binaural sonar veya hoparlör acil bip sesi çalar.
+  Future<void> playForAlert(ObstacleAlert alert) async {
+    if (_isDisposed || !_sonarEnabled || !alert.shouldPlaySonar) return;
+
+    // Kulaklık takılı değilse dış ortamda rahatsızlık vermemek için
+    // yalnızca ACİL (< 1 m) tehlikelerde hoparlörden kısa uyarı bip'i ver.
+    if (!isHeadphoneConnected && alert.urgency != AlertUrgency.critical) {
+      return;
+    }
+
+    final now = DateTime.now();
+    final minInterval = _synthesizer.pulseIntervalForDistanceCm(alert.distanceCm);
+    if (_lastSonarPlayedAt != null &&
+        now.difference(_lastSonarPlayedAt!) < minInterval) {
+      return;
+    }
+    _lastSonarPlayedAt = now;
+
+    final wavBytes = isHeadphoneConnected
+        ? _synthesizer.synthesizeSonarWav(
+            azimuth: alert.azimuth,
+            distanceCm: alert.distanceCm,
+            urgency: alert.urgency,
+          )
+        : _synthesizer.synthesizeSimpleBeepWav(
+            frequencyHz: alert.urgency == AlertUrgency.critical ? 1450.0 : 880.0,
+          );
+
+    try {
+      await _player.play(BytesSource(wavBytes));
+    } catch (_) {}
+  }
+
+  /// Kulaklık yön testinde manuel olarak Sol / Orta / Sağ 3B sonar çalar.
+  Future<void> playTestCue({
+    required double azimuth,
+    int distanceCm = 110,
+  }) async {
+    if (_isDisposed) return;
+    final wav = _synthesizer.synthesizeSonarWav(
+      azimuth: azimuth,
+      distanceCm: distanceCm,
+      urgency: AlertUrgency.high,
+      durationMs: 180,
+    );
+    try {
+      await _player.play(BytesSource(wav));
+    } catch (_) {}
+  }
+
+  Future<void> dispose() async {
+    _isDisposed = true;
+    await _devicesSub?.cancel();
+    await _outputModeController.close();
+    try {
+      await _player.dispose();
+    } catch (_) {}
+  }
+}
