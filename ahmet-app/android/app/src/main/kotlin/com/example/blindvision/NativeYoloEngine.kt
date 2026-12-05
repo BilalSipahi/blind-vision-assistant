@@ -24,7 +24,7 @@ import kotlin.math.min
  */
 class NativeYoloEngine(
     context: Context,
-    modelAssetPath: String = "assets/models/yolov8n_float16.tflite",
+    modelAssetPath: String = "assets/models/yolov8n.tflite",
     labelAssetPath: String = "assets/models/labels.txt",
     private val confThreshold: Float = 0.25f,
     private val iouThreshold: Float = 0.45f

@@ -8,7 +8,7 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
   - **Kısa Dokunma:** Mod değiştirir (`Nesne ve Engel Tespiti` → `Metin ve İlaç Okuma` → `TL Para Tanıma`).
   - **Uzun Basma / Ses Kısma Tuşu / Kulaklık Medya Tuşu:** Türkçe **Bas-Konuş** asistanını başlatır (*"Elimdeki ilacın son kullanma tarihi ne?"*, *"Sandalye nerede?"*, *"Bu kaç lira?"*, *"Neredeyim?"*, *"Beni Taksim'e götür"*).
 - **Cihaz İçi Gerçek Zamanlı Yapay Zeka:**
-  - `assets/models/yolov8n_float16.tflite` + Türkçe `labels.txt` üzerinde Android Native TFLite GPU Delegate çıkarımı (~15 FPS).
+  - `assets/models/yolov8n.tflite` (Ultralytics YOLOv8n v8.4.227, 640×640, 80 sınıf) + Türkçe `labels.txt` üzerinde Android Native LiteRT GPU Delegate çıkarımı (~15 FPS).
   - Çevrimdışı Google ML Kit OCR ile tabela/metin okuma, ilaç kutusu `SKT/TETT/EXP` tarih ayıklama ve 5–200 TL banknot tanıma.
   - PC veya bulut API gerektirmeyen yerel Türkçe soru-cevap motoru (`LocalAssistantEngine`).
 - **3B Mekansal Ses & Bilişsel Yük Kontrolü:**

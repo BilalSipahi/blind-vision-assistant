@@ -48,7 +48,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "initialize" -> {
                     val modelPath = call.argument<String>("modelPath")
-                        ?: "assets/models/yolov8n_float16.tflite"
+                        ?: "assets/models/yolov8n.tflite"
                     val labelPath = call.argument<String>("labelPath")
                         ?: "assets/models/labels.txt"
                     yoloExecutor.execute {

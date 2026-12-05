@@ -25,7 +25,7 @@ class YoloService {
   bool get isBusy => _isBusy;
 
   Future<bool> initialize({
-    String modelPath = 'assets/models/yolov8n_float16.tflite',
+    String modelPath = 'assets/models/yolov8n.tflite',
     String labelPath = 'assets/models/labels.txt',
   }) async {
     try {
