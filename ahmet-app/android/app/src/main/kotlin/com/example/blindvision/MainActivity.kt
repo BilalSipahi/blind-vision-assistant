@@ -5,12 +5,15 @@ import android.os.Looper
 import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val hardwareKeyChannel = "com.blindvision/hardware_keys"
     private val yoloChannelName = "com.blindvision/yolo"
+    private val sensorControlChannelName = "com.blindvision/sensor_control"
+    private val sensorStreamChannelName = "com.blindvision/sensor_stream"
 
     private var keyChannel: MethodChannel? = null
     private var volumeTriggerEnabled: Boolean = true
@@ -19,10 +22,15 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var yoloEngine: NativeYoloEngine? = null
 
+    private var sensorEventSink: EventChannel.EventSink? = null
+    private var bluetoothSppBridge: NativeBluetoothSppBridge? = null
+    private var usbSerialBridge: NativeUsbSerialBridge? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
+        // 1. Donanım Ses Kısma / Kulaklık Tuşu Kanalı
         keyChannel = MethodChannel(messenger, hardwareKeyChannel).also { channel ->
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -35,6 +43,7 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        // 2. Android Native YOLOv8n TFLite + GPU Delegate Kanalı (15 FPS)
         MethodChannel(messenger, yoloChannelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "initialize" -> {
@@ -136,6 +145,84 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // 3. ESP32 Sensör Akışı (Bluetooth SPP + USB-OTG Serial ayrı ayrı)
+        bluetoothSppBridge = NativeBluetoothSppBridge(
+            context = applicationContext,
+            onLine = { line -> emitSensorEvent("line", "bluetooth", line = line) },
+            onStatus = { connected, message ->
+                emitSensorEvent("status", "bluetooth", connected = connected, message = message)
+            }
+        )
+
+        usbSerialBridge = NativeUsbSerialBridge(
+            context = applicationContext,
+            onLine = { line -> emitSensorEvent("line", "usb", line = line) },
+            onStatus = { connected, message ->
+                emitSensorEvent("status", "usb", connected = connected, message = message)
+            }
+        )
+
+        EventChannel(messenger, sensorStreamChannelName).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    sensorEventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    sensorEventSink = null
+                }
+            }
+        )
+
+        MethodChannel(messenger, sensorControlChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startBluetooth" -> {
+                    val name = call.argument<String>("deviceName") ?: "BlindVision_ESP32"
+                    bluetoothSppBridge?.start(name)
+                    result.success(true)
+                }
+                "stopBluetooth" -> {
+                    bluetoothSppBridge?.stop()
+                    result.success(true)
+                }
+                "listPairedBluetooth" -> {
+                    result.success(bluetoothSppBridge?.listPairedDeviceNames() ?: emptyList<String>())
+                }
+                "startUsb" -> {
+                    usbSerialBridge?.start()
+                    result.success(true)
+                }
+                "stopUsb" -> {
+                    usbSerialBridge?.stop()
+                    result.success(true)
+                }
+                "listUsbDevices" -> {
+                    result.success(usbSerialBridge?.listConnectedUsbDevices() ?: emptyList<String>())
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun emitSensorEvent(
+        type: String,
+        channel: String,
+        line: String? = null,
+        connected: Boolean? = null,
+        message: String? = null
+    ) {
+        val payload = hashMapOf<String, Any>(
+            "type" to type,
+            "channel" to channel
+        )
+        if (line != null) payload["line"] = line
+        if (connected != null) payload["connected"] = connected
+        if (message != null) payload["message"] = message
+
+        mainHandler.post {
+            sensorEventSink?.success(payload)
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -152,6 +239,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        bluetoothSppBridge?.stop()
+        usbSerialBridge?.stop()
         yoloExecutor.execute {
             yoloEngine?.close()
             yoloEngine = null

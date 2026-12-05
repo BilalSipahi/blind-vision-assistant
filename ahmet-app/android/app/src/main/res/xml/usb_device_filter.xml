@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ESP32 Geliştirme Kartları USB-UART Çipleri (CP2102, CH340, FTDI, ESP32-S3 CDC) -->
+<resources>
+    <!-- Silicon Labs CP2102 / CP2104 (0x10C4 = 4292) -->
+    <usb-device vendor-id="4292" />
+    <!-- WCH CH340 / CH341 / CH9102 (0x1A86 = 6790) -->
+    <usb-device vendor-id="6790" />
+    <!-- FTDI FT232R (0x0403 = 1027) -->
+    <usb-device vendor-id="1027" />
+    <!-- Espressif ESP32-S2 / S3 / C3 Native USB JTAG/Serial (0x303A = 12346) -->
+    <usb-device vendor-id="12346" />
+</resources>
