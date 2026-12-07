@@ -268,5 +268,122 @@ void main() {
       expect(alert!.objectLabel, 'nesne');
       expect(alert.spokenMessage, contains('nesne'));
     });
+
+    test('ses kanalı meşgulken (speechChannelBusy) nesne cooldownı boşa yanmaz; kanal boşalınca hemen söylenir', () {
+      final engine = DecisionEngine();
+      final t0 = DateTime(2026, 12, 7, 19, 0, 0);
+      final t1 = t0.add(const Duration(milliseconds: 500));
+
+      final desk = DetectionResult.fromCenter(
+        label: 'Desk',
+        confidence: 0.55,
+        cx: 0.50,
+        cy: 0.55,
+        w: 0.30,
+        h: 0.30, // 140 cm (high)
+      );
+
+      // İlk karede TTS "BlindVision hazır..." konuştuğu için meşgul
+      final duringBusy = engine.evaluate(
+        detections: <DetectionResult>[desk],
+        now: t0,
+        speechChannelBusy: true,
+      );
+      expect(duringBusy, isNotNull);
+      expect(duringBusy!.shouldSpeak, isFalse);
+
+      // 0.5 sn sonra ses kanalı boşalınca hemen masayı söylemeli
+      final afterFree = engine.evaluate(
+        detections: <DetectionResult>[desk],
+        now: t1,
+        speechChannelBusy: false,
+      );
+      expect(afterFree, isNotNull);
+      expect(afterFree!.shouldSpeak, isTrue);
+      expect(afterFree.spokenMessage, contains('masa'));
+    });
+
+    test('sessiz cooldown içindeki MiDaS yakın engel uyarısı tanınan YOLO nesnesini asla bastırmaz', () {
+      final engine = DecisionEngine();
+      final t0 = DateTime(2026, 12, 7, 19, 0, 0);
+      final t1 = t0.add(const Duration(milliseconds: 600));
+
+      const leftWallDepth = DepthZoneSummary(
+        leftProximity: 0.72,
+        centerProximity: 0.35,
+        rightProximity: 0.30,
+        hasCloseLeft: true,
+        hasCloseCenter: false,
+        hasCloseRight: false,
+      );
+
+      // t0: YOLO boş, MiDaS sol duvarı anons eder ve 2.8 sn cooldown'a girer
+      final first = engine.evaluate(
+        detections: const <DetectionResult>[],
+        depthSummary: leftWallDepth,
+        now: t0,
+      );
+      expect(first!.objectLabel, 'yakın nesne');
+      expect(first.shouldSpeak, isTrue);
+
+      // t1 (0.6 sn sonra): YOLO sağda kapı tanır; MiDaS cooldown'da olsa bile kapı mutlaka söylenir!
+      final door = DetectionResult.fromCenter(
+        label: 'Door',
+        confidence: 0.50,
+        cx: 0.80,
+        cy: 0.50,
+        w: 0.28,
+        h: 0.35,
+      );
+      final second = engine.evaluate(
+        detections: <DetectionResult>[door],
+        depthSummary: leftWallDepth,
+        now: t1,
+      );
+      expect(second, isNotNull);
+      expect(second!.objectLabel, 'kapı');
+      expect(second.shouldSpeak, isTrue);
+      expect(second.spokenMessage, contains('Sağında'));
+      expect(second.spokenMessage, contains('kapı'));
+    });
+
+    test('ilk nesne cooldown içindeyken sahnedeki diğer tanınan nesneler de sırayla bildirilir', () {
+      final engine = DecisionEngine();
+      final t0 = DateTime(2026, 12, 7, 19, 0, 0);
+      final t1 = t0.add(const Duration(seconds: 1));
+
+      final table = DetectionResult.fromCenter(
+        label: 'Table',
+        confidence: 0.70,
+        cx: 0.25,
+        cy: 0.55,
+        w: 0.35,
+        h: 0.35, // solunda 140 cm
+      );
+      final chair = DetectionResult.fromCenter(
+        label: 'Chair',
+        confidence: 0.65,
+        cx: 0.78,
+        cy: 0.55,
+        w: 0.25,
+        h: 0.25, // sağında 185 cm
+      );
+
+      final first = engine.evaluate(
+        detections: <DetectionResult>[table, chair],
+        now: t0,
+      );
+      expect(first!.objectLabel, 'masa');
+      expect(first.shouldSpeak, isTrue);
+
+      final second = engine.evaluate(
+        detections: <DetectionResult>[table, chair],
+        now: t1,
+      );
+      expect(second!.objectLabel, 'sandalye');
+      expect(second.shouldSpeak, isTrue);
+      expect(second.spokenMessage, contains('Sağında'));
+      expect(second.spokenMessage, contains('sandalye'));
+    });
   });
 }

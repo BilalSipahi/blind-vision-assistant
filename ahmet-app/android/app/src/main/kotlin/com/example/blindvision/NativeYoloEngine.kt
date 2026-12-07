@@ -29,7 +29,7 @@ class NativeYoloEngine(
     context: Context,
     modelAssetPath: String = "assets/models/yolov8n_oiv7_416.tflite",
     labelAssetPath: String = "assets/models/labels_oiv7.txt",
-    private val confThreshold: Float = 0.22f,
+    private val confThreshold: Float = 0.16f,
     private val iouThreshold: Float = 0.45f
 ) {
     private val letterboxGrayNorm = 114.0f / 255.0f
@@ -113,35 +113,14 @@ class NativeYoloEngine(
         context: Context,
         modelBuffer: MappedByteBuffer
     ): Interpreter {
-        var candidateDelegate: GpuDelegate? = null
-        try {
-            val compatList = CompatibilityList()
-            if (compatList.isDelegateSupportedOnThisDevice) {
-                val bestOpts = compatList.bestOptionsForThisDevice.apply {
-                    setPrecisionLossAllowed(true)
-                    try {
-                        setSerializationParams(
-                            context.codeCacheDir.absolutePath,
-                            "blindvision_yolo_oiv7_416_v1"
-                        )
-                    } catch (_: Throwable) {}
-                }
-                candidateDelegate = GpuDelegate(bestOpts)
-                val gpuOptions = Interpreter.Options().apply {
-                    addDelegate(candidateDelegate)
-                }
-                val interp = Interpreter(modelBuffer, gpuOptions)
-                gpuDelegate = candidateDelegate
-                usingGpu = true
-                return interp
-            }
-        } catch (_: Throwable) {
-            try { candidateDelegate?.close() } catch (_: Throwable) {}
-            gpuDelegate = null
-            usingGpu = false
-        }
+        // MediaTek / Mali OpenCL GPU delegate 385 düğümlü OIV7 modelinde 4+ dakika
+        // shader derlemesine takılabildiği için doğrudan 4-çekirdek XNNPACK ARM64 NEON
+        // kullanıyoruz: <0.2 saniyede anında açılır ve takılmadan akıcı FPS verir.
+        usingGpu = false
+        gpuDelegate = null
         val cpuOptions = Interpreter.Options().apply {
             setNumThreads(4)
+            setUseXNNPACK(true)
         }
         return Interpreter(modelBuffer, cpuOptions)
     }

@@ -48,8 +48,8 @@ class DetectionOverlayPainter extends CustomPainter {
       final displayName = engine.getDisplayLabel(
         det.label,
         allowUnknownFallback: !isKnown &&
-            det.confidence >= 0.30 &&
-            (det.boxAreaRatio >= 0.04 || (det.depthProximity ?? 0.0) >= 0.68),
+            det.confidence >= 0.25 &&
+            (det.boxAreaRatio >= 0.035 || (det.depthProximity ?? 0.0) >= 0.65),
       );
       if (displayName == null) continue;
 

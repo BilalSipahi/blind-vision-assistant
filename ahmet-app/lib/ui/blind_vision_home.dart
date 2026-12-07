@@ -186,6 +186,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       sensorReading: _sensorManager.latestReading,
       depthSummary: analysis.depthSummary,
       now: now,
+      speechChannelBusy: _audioCoordinator.isSpeechBusy,
     );
 
     if (mounted) {
@@ -222,6 +223,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       detections: _detections,
       sensorReading: reading,
       depthSummary: _depthSummary,
+      speechChannelBusy: _audioCoordinator.isSpeechBusy,
     );
     if (alert != null && alert.isTransparentObstacleWarning) {
       if (mounted) {
@@ -241,7 +243,11 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       unawaited(_haptics.triggerCriticalObstacle());
     }
     // Kesin Tek Ses Hakemi: Konuşma ve 3B sonar asla aynı anda çakışmaz.
-    await _audioCoordinator.handleObstacleAlert(alert);
+    // Eğer konuşma meşguliyetten elendiyse cooldown'ı geri al ki kanal açılınca hemen konuşsun.
+    final spoke = await _audioCoordinator.handleObstacleAlert(alert);
+    if (alert.shouldSpeak && !spoke) {
+      _decisionEngine.rollbackSpoken(alert);
+    }
   }
 
   void _onOcrResult(OcrScanResult result) {

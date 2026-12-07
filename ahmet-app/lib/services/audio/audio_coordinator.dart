@@ -111,6 +111,12 @@ class AudioCoordinator {
     return _clock().difference(_lastSpeechEndedAt!) < postSpeechGrace;
   }
 
+  /// Ses kanalı şu anda konuşma, dinleme veya konuşma-sonrası sessizlik
+  /// tamponunda meşgulse `true` döner. [DecisionEngine] bu sayede konuşulmayan
+  /// bir uyarının bekleme süresini (cooldown) boşa yakmaz.
+  bool get isSpeechBusy =>
+      _isListening || _isSpeechActiveCallback() || _isInPostSpeechGrace;
+
   /// Tekil Türkçe konuşma isteği (öncelik kurallarına göre çakışmasız yürütülür).
   /// Konuşma kabul edilirse `true`, çakışma önlemek için elenirse `false` döner.
   Future<bool> speak(
@@ -164,23 +170,25 @@ class AudioCoordinator {
   }
 
   /// Karar Motoru'ndan gelen engel uyarısını **yalnızca tek ses** kuralıyla çalar:
-  /// - Konuşma gerekiyorsa YALNIZCA TTS çalar (sonar eşzamanlı çalmaz).
+  /// - Konuşma gerekiyorsa YALNIZCA TTS çalar (sonar eşzamanlı çalmaz) ve
+  ///   gerçekten konuşulduysa `true`, meşguliyetten elendiyse `false` döner.
   /// - Konuşma gerekmiyorsa ve ses kanalı tamamen boşsa YALNIZCA 3B sonar çalar.
-  Future<void> handleObstacleAlert(ObstacleAlert alert) async {
-    if (_isListening) return;
+  Future<bool> handleObstacleAlert(ObstacleAlert alert) async {
+    if (_isListening) return false;
 
     if (alert.shouldSpeak && alert.spokenMessage != null) {
       final priority = alert.urgency == AlertUrgency.critical
           ? AudioPriority.criticalObstacle
           : AudioPriority.normalAnnouncement;
-      await speak(alert.spokenMessage!, priority: priority);
+      final spoke = await speak(alert.spokenMessage!, priority: priority);
       // Aynı karede hem konuşma hem sonar çalınmaz -> sıfır ses çatışması!
-      return;
+      return spoke;
     }
 
     if (alert.shouldPlaySonar) {
       await playSonarIfSilent(alert);
     }
+    return false;
   }
 
   /// Ses kanalı tamamen boşsa (ne konuşma ne dinleme ne de konuşma-sonrası tampon)

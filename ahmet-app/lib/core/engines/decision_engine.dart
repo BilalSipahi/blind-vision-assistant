@@ -20,7 +20,7 @@ import '../models/sensor_reading.dart';
 class DecisionEngine {
   DecisionEngine({
     this.criticalDistanceCm = 100,
-    this.highDistanceCm = 200,
+    this.highDistanceCm = 250,
     this.mediumDistanceCm = 350,
     this.transparentObstacleThresholdCm = 120,
     this.stairConfidenceThreshold = 0.65,
@@ -79,13 +79,16 @@ class DecisionEngine {
     'sofa': 'koltuk',
     'loveseat': 'koltuk',
     'sofa bed': 'koltuk',
+    'studio couch': 'koltuk',
     'koltuk': 'koltuk',
     'bench': 'bank',
+    'training bench': 'bank',
     'bank': 'bank',
     'shelf': 'raf',
     'bookcase': 'raf',
     'raf': 'raf',
     'cabinetry': 'dolap',
+    'bathroom cabinet': 'dolap',
     'wardrobe': 'dolap',
     'chest of drawers': 'dolap',
     'drawer': 'dolap',
@@ -93,10 +96,16 @@ class DecisionEngine {
     'cupboard': 'dolap',
     'closet': 'dolap',
     'furniture': 'mobilya',
+    'cat furniture': 'mobilya',
     'dolap': 'dolap',
     'bed': 'yatak',
+    'infant bed': 'yatak',
     'yatak': 'yatak',
+    'pillow': 'yastık',
     'nightstand': 'komodin',
+    'mirror': 'ayna',
+    'whiteboard': 'tahta',
+    'billiard table': 'masa',
 
     // --- İNSANLAR & CANLILAR ---
     'person': 'insan',
@@ -161,6 +170,7 @@ class DecisionEngine {
     'handbag': 'el çantası',
     'el cantasi': 'el çantası',
     'briefcase': 'çanta',
+    'plastic bag': 'poşet',
     'çanta': 'çanta',
     'umbrella': 'şemsiye',
     'semsiye': 'şemsiye',
@@ -169,12 +179,18 @@ class DecisionEngine {
     'şişe': 'şişe',
     'cup': 'bardak',
     'coffee cup': 'bardak',
+    'measuring cup': 'bardak',
     'mug': 'bardak',
     'bardak': 'bardak',
+    'bowl': 'kase',
+    'plate': 'tabak',
     'mobile phone': 'telefon',
     'cell phone': 'telefon',
+    'telephone': 'telefon',
+    'corded phone': 'telefon',
     'cep telefonu': 'telefon',
     'telefon': 'telefon',
+    'tablet computer': 'tablet',
     'laptop': 'bilgisayar',
     'computer monitor': 'ekran',
     'dizustu bilgisayar': 'bilgisayar',
@@ -183,20 +199,34 @@ class DecisionEngine {
     'tv': 'televizyon',
     'televizyon': 'televizyon',
     'keyboard': 'klavye',
+    'computer keyboard': 'klavye',
     'klavye': 'klavye',
     'mouse': 'fare',
+    'computer mouse': 'fare',
     'fare': 'fare',
+    'headphones': 'kulaklık',
+    'microphone': 'mikrofon',
+    'flashlight': 'el feneri',
+    'light switch': 'elektrik anahtarı',
     'book': 'kitap',
     'kitap': 'kitap',
     'refrigerator': 'buzdolabı',
     'buzdolabi': 'buzdolabı',
     'oven': 'fırın',
     'microwave oven': 'mikrodalga',
+    'dishwasher': 'bulaşık makinesi',
     'washing machine': 'çamaşır makinesi',
+    'home appliance': 'ev aleti',
+    'kitchen appliance': 'mutfak aleti',
+    'heater': 'ısıtıcı',
+    'mechanical fan': 'vantilatör',
     'sink': 'lavabo',
     'lavabo': 'lavabo',
     'toilet': 'tuvalet',
     'clock': 'saat',
+    'wall clock': 'duvar saati',
+    'alarm clock': 'saat',
+    'digital clock': 'saat',
     'saat': 'saat',
     'vase': 'vazo',
     'vazo': 'vazo',
@@ -282,11 +312,16 @@ class DecisionEngine {
 
   /// Anlık YOLO tespitleri, MiDaS monoküler derinlik özeti ve ESP32 ultrasonik
   /// sensör okuması üzerinden en yüksek öncelikli [ObstacleAlert] çıktısını üretir.
+  ///
+  /// [speechChannelBusy] `true` ise (başka bir cümle konuşuluyorsa) acil olmayan
+  /// nesnelerin bekleme süresi (cooldown) boşa yakılmaz; ses kanalı boşaldığı
+  /// ilk karede kullanıcıya hemen bildirilir.
   ObstacleAlert? evaluate({
     required List<DetectionResult> detections,
     SensorReading? sensorReading,
     DepthZoneSummary? depthSummary,
     DateTime? now,
+    bool speechChannelBusy = false,
   }) {
     final currentTime = now ?? DateTime.now();
     final hasFreshUltrasonic =
@@ -300,8 +335,8 @@ class DecisionEngine {
       final isKnown = getDisplayLabel(det.label) != null;
       final isUnknownValid = !isKnown &&
           !det.isUnknownObstacle &&
-          det.confidence >= 0.30 &&
-          (det.boxAreaRatio >= 0.04 || (det.depthProximity ?? 0.0) >= 0.68);
+          det.confidence >= 0.25 &&
+          (det.boxAreaRatio >= 0.035 || (det.depthProximity ?? 0.0) >= 0.65);
 
       final turkishLabel = getDisplayLabel(
         det.label,
@@ -324,7 +359,7 @@ class DecisionEngine {
 
       final isStairs = turkishLabel == 'merdiven';
       var urgency = _urgencyForDistance(distanceCm);
-      // Merdiven tespit edildiğinde (3 metreye kadar bile olsa) en az YÜKSEK,
+      // Merdiven tespit edildiğinde (3.5 metreye kadar bile olsa) en az YÜKSEK,
       // 1.8 metreden yakınsa ACİL öncelik ver.
       if (isStairs) {
         urgency = distanceCm <= 180 ? AlertUrgency.critical : AlertUrgency.high;
@@ -384,8 +419,11 @@ class DecisionEngine {
         ultrasonicCm <= transparentObstacleThresholdCm &&
         !centerHasCameraCandidate) {
       final urgency = _urgencyForDistance(ultrasonicCm);
-      final canSpeak = _lastTransparentAlertTime == null ||
-          currentTime.difference(_lastTransparentAlertTime!) >= criticalCooldown;
+      final allowSpeech = urgency == AlertUrgency.critical || !speechChannelBusy;
+      final canSpeak = allowSpeech &&
+          (_lastTransparentAlertTime == null ||
+              currentTime.difference(_lastTransparentAlertTime!) >=
+                  criticalCooldown);
 
       String? message;
       if (canSpeak) {
@@ -409,29 +447,7 @@ class DecisionEngine {
       );
     }
 
-    // 4. SINIFSIZ MİDAS DERİNLİK ENGEL KORUMASI:
-    // "Tanıyamazsa en azından nesne/engel olduğunu bildirsin"
-    // Sol / Orta / Sağ bölgelerde yakın katı bir kütle (masa kenarı, raf, duvar,
-    // tırabzan) varsa ve YOLO o bölgede hiçbir nesne tanımadıysa hemen uyar!
-    if (depthSummary != null) {
-      final depthFallback = _evaluateUnknownDepthObstacle(
-        depthSummary: depthSummary,
-        yoloCandidates: candidates,
-        now: currentTime,
-      );
-      if (depthFallback != null) {
-        // Eğer YOLO'da daha kritik (<100 cm) bir engel yoksa derinlik uyarısını öne al
-        final hasCriticalYolo =
-            candidates.any((c) => c.urgency == AlertUrgency.critical);
-        if (!hasCriticalYolo) {
-          return depthFallback;
-        }
-      }
-    }
-
-    if (candidates.isEmpty) return null;
-
-    // 5. Öncelik Kuyruğu Sıralaması:
+    // 4. Öncelik Kuyruğu Sıralaması (Tanınan YOLO nesneleri her zaman değerlendirilir):
     // 1) En yüksek tehlike seviyesi (critical > high > medium)
     // 2) Yapısal tehlike önceliği (merdiven / kapı)
     // 3) En yakın mesafe (cm)
@@ -447,56 +463,123 @@ class DecisionEngine {
       return b.detection.boxAreaRatio.compareTo(a.detection.boxAreaRatio);
     });
 
-    final top = candidates.first;
-    final direction = top.detection.shortDirection;
-    final urgency = top.urgency;
+    // 5. SINIFSIZ MİDAS DERİNLİK ENGEL ADAYINI HESAPLA (henüz cooldown yakma):
+    final depthFallback = depthSummary != null
+        ? _evaluateUnknownDepthObstacle(
+            depthSummary: depthSummary,
+            yoloCandidates: candidates,
+            now: currentTime,
+            speechChannelBusy: speechChannelBusy,
+          )
+        : null;
 
-    String? spokenMessage;
-    if (urgency == AlertUrgency.critical || urgency == AlertUrgency.high) {
-      final requiredCooldown =
-          urgency == AlertUrgency.critical ? criticalCooldown : standardCooldown;
-      final lastSpoken = _lastSpokenByObject[top.turkishLabel];
-      final cooldownPassed = lastSpoken == null ||
-          currentTime.difference(lastSpoken) >= requiredCooldown;
-
-      if (cooldownPassed) {
-        final metersText = _formatMeters(top.distanceCm);
-        final prefix = urgency == AlertUrgency.critical ? 'Dikkat! ' : '';
-        final candidateAnnouncement =
-            '$prefix$direction, $metersText metrede ${top.turkishLabel}';
-
-        final isDuplicateRecent =
-            candidateAnnouncement == _lastSpokenAnnouncement &&
-                lastSpoken != null &&
-                currentTime.difference(lastSpoken) < requiredCooldown * 2;
-
-        if (!isDuplicateRecent) {
-          spokenMessage = candidateAnnouncement;
-          _lastSpokenByObject[top.turkishLabel] = currentTime;
-          _lastSpokenAnnouncement = candidateAnnouncement;
-        }
+    // 5a. YOLO hiçbir nesne görmediyse doğrudan MiDaS bilinmeyen engel uyarısını dön
+    if (candidates.isEmpty) {
+      if (depthFallback != null && depthFallback.shouldSpeak) {
+        _lastUnknownDepthAlertTime = currentTime;
       }
+      return depthFallback;
     }
 
+    // 5b. YOLO'da kritik (<100 cm) bir engel yokken MiDaS acil çarpma (<100 cm)
+    //     görüyorsa ve konuşmaya hazırsa öncelik ver; sessiz cooldown derinliği
+    //     asla tanınan YOLO nesnesini bastırmaz!
+    final hasCriticalYolo =
+        candidates.any((c) => c.urgency == AlertUrgency.critical);
+    if (depthFallback != null &&
+        depthFallback.urgency == AlertUrgency.critical &&
+        depthFallback.shouldSpeak &&
+        !hasCriticalYolo) {
+      _lastUnknownDepthAlertTime = currentTime;
+      return depthFallback;
+    }
+
+    // 6. Konuşmaya hazır en yüksek öncelikli YOLO nesnesini seç:
+    //    İlk nesne cooldown içindeyse sıradaki diğer tanınan nesneleri de (örn.
+    //    soldaki masa ardından öndeki kapı veya sağdaki sandalye) kullanıcıya bildir.
+    _ScoredCandidate? chosenForSpeech;
+    String? spokenMessage;
+
+    for (final candidate in candidates) {
+      final urgency = candidate.urgency;
+      if (urgency != AlertUrgency.critical && urgency != AlertUrgency.high) {
+        continue;
+      }
+      if (speechChannelBusy && urgency != AlertUrgency.critical) {
+        // Ses kanalı meşgulken normal anonsun cooldown'ını yakmadan bekle
+        break;
+      }
+
+      final requiredCooldown =
+          urgency == AlertUrgency.critical ? criticalCooldown : standardCooldown;
+      final lastSpoken = _lastSpokenByObject[candidate.turkishLabel];
+      final cooldownPassed = lastSpoken == null ||
+          currentTime.difference(lastSpoken) >= requiredCooldown;
+      if (!cooldownPassed) continue;
+
+      final direction = candidate.detection.shortDirection;
+      final metersText = _formatMeters(candidate.distanceCm);
+      final prefix = urgency == AlertUrgency.critical ? 'Dikkat! ' : '';
+      final candidateAnnouncement =
+          '$prefix$direction, $metersText metrede ${candidate.turkishLabel}';
+
+      final isDuplicateRecent =
+          candidateAnnouncement == _lastSpokenAnnouncement &&
+              lastSpoken != null &&
+              currentTime.difference(lastSpoken) < requiredCooldown * 2;
+      if (isDuplicateRecent) continue;
+
+      chosenForSpeech = candidate;
+      spokenMessage = candidateAnnouncement;
+      _lastSpokenByObject[candidate.turkishLabel] = currentTime;
+      _lastSpokenAnnouncement = candidateAnnouncement;
+      break;
+    }
+
+    final selected = chosenForSpeech ?? candidates.first;
+    final selectedDirection = selected.detection.shortDirection;
+    final selectedUrgency = selected.urgency;
+
     return ObstacleAlert(
-      objectLabel: top.turkishLabel,
-      distanceCm: top.distanceCm,
-      azimuth: top.detection.azimuth,
-      directionText: direction,
-      urgency: urgency,
+      objectLabel: selected.turkishLabel,
+      distanceCm: selected.distanceCm,
+      azimuth: selected.detection.azimuth,
+      directionText: selectedDirection,
+      urgency: selectedUrgency,
       shouldSpeak: spokenMessage != null,
-      shouldVibrate: urgency == AlertUrgency.critical,
-      shouldPlaySonar: urgency != AlertUrgency.low,
-      isUltrasonicFused: top.isUltrasonicFused,
+      shouldVibrate: selectedUrgency == AlertUrgency.critical,
+      shouldPlaySonar: selectedUrgency != AlertUrgency.low,
+      isUltrasonicFused: selected.isUltrasonicFused,
       isTransparentObstacleWarning: false,
       spokenMessage: spokenMessage,
     );
+  }
+
+  /// [AudioCoordinator] konuşmayı meşguliyet nedeniyle elediyse, o uyarının
+  /// boşa yanmış bekleme süresini (cooldown) geri alır; böylece ses kanalı
+  /// boşaldığı an kullanıcıya mutlaka duyurulur.
+  void rollbackSpoken(ObstacleAlert alert) {
+    if (!alert.shouldSpeak) return;
+    if (alert.isTransparentObstacleWarning) {
+      _lastTransparentAlertTime = null;
+    } else if (alert.objectLabel == 'yakın nesne') {
+      _lastUnknownDepthAlertTime = null;
+    } else if (alert.objectLabel == 'merdiven' &&
+        alert.spokenMessage == 'Dikkat! Önünde merdiven veya basamak var') {
+      _lastStairAlertTime = null;
+    } else {
+      _lastSpokenByObject.remove(alert.objectLabel);
+      if (alert.spokenMessage == _lastSpokenAnnouncement) {
+        _lastSpokenAnnouncement = null;
+      }
+    }
   }
 
   ObstacleAlert? _evaluateUnknownDepthObstacle({
     required DepthZoneSummary depthSummary,
     required List<_ScoredCandidate> yoloCandidates,
     required DateTime now,
+    bool speechChannelBusy = false,
   }) {
     final zones = <({
       String direction,
@@ -546,13 +629,14 @@ class DecisionEngine {
     final urgency =
         estimatedCm < criticalDistanceCm ? AlertUrgency.critical : AlertUrgency.high;
 
-    final canSpeak = _lastUnknownDepthAlertTime == null ||
-        now.difference(_lastUnknownDepthAlertTime!) >=
-            const Duration(milliseconds: 2800);
+    final allowSpeech = urgency == AlertUrgency.critical || !speechChannelBusy;
+    final canSpeak = allowSpeech &&
+        (_lastUnknownDepthAlertTime == null ||
+            now.difference(_lastUnknownDepthAlertTime!) >=
+                const Duration(milliseconds: 2800));
 
     String? msg;
     if (canSpeak) {
-      _lastUnknownDepthAlertTime = now;
       final prefix = urgency == AlertUrgency.critical ? 'Dikkat! ' : '';
       msg = '$prefix${closest.direction} yakın nesne var';
     }
@@ -618,7 +702,7 @@ class DecisionEngine {
     if (areaRatio > 0.35) return 55;
     if (areaRatio > 0.18) return 90;
     if (areaRatio > 0.08) return 140;
-    if (areaRatio > 0.03) return 210;
+    if (areaRatio > 0.03) return 185;
     if (areaRatio > 0.012) return 280;
     return 360;
   }

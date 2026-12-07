@@ -78,35 +78,12 @@ class NativeDepthEngine(
         context: Context,
         modelBuffer: MappedByteBuffer
     ): Interpreter {
-        var candidateDelegate: GpuDelegate? = null
-        try {
-            val compatList = CompatibilityList()
-            if (compatList.isDelegateSupportedOnThisDevice) {
-                val bestOpts = compatList.bestOptionsForThisDevice.apply {
-                    setPrecisionLossAllowed(true)
-                    try {
-                        setSerializationParams(
-                            context.codeCacheDir.absolutePath,
-                            "blindvision_midas_v21_small_256_v1"
-                        )
-                    } catch (_: Throwable) {}
-                }
-                candidateDelegate = GpuDelegate(bestOpts)
-                val gpuOptions = Interpreter.Options().apply {
-                    addDelegate(candidateDelegate)
-                }
-                val interp = Interpreter(modelBuffer, gpuOptions)
-                gpuDelegate = candidateDelegate
-                usingGpu = true
-                return interp
-            }
-        } catch (_: Throwable) {
-            try { candidateDelegate?.close() } catch (_: Throwable) {}
-            gpuDelegate = null
-            usingGpu = false
-        }
+        // Anında açılış (<0.2 sn) ve kararlı ARM64 NEON hızı için XNNPACK 4-çekirdek CPU
+        usingGpu = false
+        gpuDelegate = null
         val cpuOptions = Interpreter.Options().apply {
             setNumThreads(4)
+            setUseXNNPACK(true)
         }
         return Interpreter(modelBuffer, cpuOptions)
     }

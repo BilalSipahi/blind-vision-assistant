@@ -59,6 +59,7 @@ class MainActivity : FlutterActivity() {
 
                     aiExecutor.execute {
                         try {
+                            val initStart = System.nanoTime()
                             yoloEngine?.close()
                             yoloEngine = NativeYoloEngine(
                                 context = applicationContext,
@@ -76,9 +77,10 @@ class MainActivity : FlutterActivity() {
                                 Log.w("BlindVisionAI", "MiDaS yüklenemedi: ${e.message}")
                                 null
                             }
+                            val initMs = (System.nanoTime() - initStart) / 1_000_000L
                             Log.i(
                                 "BlindVisionAI",
-                                "Init OK | YOLO(gpu=${yoloEngine?.usingGpu}) | MiDaS(ready=${depthEngine != null}, gpu=${depthEngine?.usingGpu})"
+                                "Init OK in ${initMs}ms | YOLO(gpu=${yoloEngine?.usingGpu}) | MiDaS(ready=${depthEngine != null}, gpu=${depthEngine?.usingGpu})"
                             )
                             frameCounter = 0
                             mainHandler.post { result.success(true) }
@@ -129,7 +131,7 @@ class MainActivity : FlutterActivity() {
                         try {
                             val t0 = System.nanoTime()
                             val depth = depthEngine
-                            val shouldRunDepth = depth != null && (frameCounter % 2 == 0)
+                            val shouldRunDepth = depth != null && (frameCounter % 3 == 0)
                             val currentFrame = frameCounter++
 
                             val depthSummary = if (shouldRunDepth) {
@@ -163,12 +165,15 @@ class MainActivity : FlutterActivity() {
                             )
                             val t2 = System.nanoTime()
 
-                            if (currentFrame % 30 == 0) {
+                            if (currentFrame % 15 == 0) {
                                 val depthMs = (t1 - t0) / 1_000_000L
                                 val yoloMs = (t2 - t1) / 1_000_000L
+                                val topLabels = detections.take(3).joinToString(",") {
+                                    "${it["label"]}:${String.format("%.2f", it["confidence"])}"
+                                }
                                 Log.i(
                                     "BlindVisionAI",
-                                    "Frame #$currentFrame | yolo=${yoloMs}ms | depth=${depthMs}ms | det=${detections.size}"
+                                    "Frame #$currentFrame | yolo=${yoloMs}ms | depth=${depthMs}ms | det=${detections.size} [$topLabels]"
                                 )
                             }
 
