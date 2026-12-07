@@ -31,14 +31,17 @@ class SpatialAudioService {
       StreamController<AudioOutputMode>.broadcast();
 
   StreamSubscription<audio_session.AudioDevicesChangedEvent>? _devicesSub;
+  StreamSubscription<void>? _playerCompleteSub;
   AudioOutputMode _outputMode = AudioOutputMode.speakerSafe;
   DateTime? _lastSonarPlayedAt;
   bool _sonarEnabled = true;
+  bool _isPlaying = false;
   bool _isDisposed = false;
 
   AudioOutputMode get outputMode => _outputMode;
   bool get isHeadphoneConnected => _outputMode == AudioOutputMode.headphones3D;
   bool get sonarEnabled => _sonarEnabled;
+  bool get isPlaying => _isPlaying;
   Stream<AudioOutputMode> get outputModeStream => _outputModeController.stream;
 
   void setSonarEnabled(bool enabled) {
@@ -76,6 +79,9 @@ class SpatialAudioService {
     try {
       await _player.setReleaseMode(ReleaseMode.stop);
       await _player.setPlayerMode(PlayerMode.lowLatency);
+      _playerCompleteSub = _player.onPlayerComplete.listen((_) {
+        _isPlaying = false;
+      });
     } catch (_) {}
   }
 
@@ -110,8 +116,11 @@ class SpatialAudioService {
 
   /// Karar Motoru'ndan gelen [ObstacleAlert] için zamanlama kontrolü yaparak
   /// 3B binaural sonar veya hoparlör acil bip sesi çalar.
+  /// Aynı anda üst üste sonar binmesini engellemek için [_isPlaying] kilidi tutar.
   Future<void> playForAlert(ObstacleAlert alert) async {
-    if (_isDisposed || !_sonarEnabled || !alert.shouldPlaySonar) return;
+    if (_isDisposed || !_sonarEnabled || !alert.shouldPlaySonar || _isPlaying) {
+      return;
+    }
 
     // Kulaklık takılı değilse dış ortamda rahatsızlık vermemek için
     // yalnızca ACİL (< 1 m) tehlikelerde hoparlörden kısa uyarı bip'i ver.
@@ -138,7 +147,23 @@ class SpatialAudioService {
           );
 
     try {
+      _isPlaying = true;
       await _player.play(BytesSource(wavBytes));
+      // Bazı Android cihazlarda lowLatency onPlayerComplete tetiklenmeyebilir;
+      // kısa güvenlik sıfırlaması ekle.
+      Future<void>.delayed(const Duration(milliseconds: 160), () {
+        _isPlaying = false;
+      });
+    } catch (_) {
+      _isPlaying = false;
+    }
+  }
+
+  /// Çalan herhangi bir sonar darbesini anında keser (TTS başlamadan önce çağrılır).
+  Future<void> stop() async {
+    _isPlaying = false;
+    try {
+      await _player.stop();
     } catch (_) {}
   }
 
@@ -148,6 +173,7 @@ class SpatialAudioService {
     int distanceCm = 110,
   }) async {
     if (_isDisposed) return;
+    await stop();
     final wav = _synthesizer.synthesizeSonarWav(
       azimuth: azimuth,
       distanceCm: distanceCm,
@@ -155,12 +181,19 @@ class SpatialAudioService {
       durationMs: 180,
     );
     try {
+      _isPlaying = true;
       await _player.play(BytesSource(wav));
-    } catch (_) {}
+      Future<void>.delayed(const Duration(milliseconds: 220), () {
+        _isPlaying = false;
+      });
+    } catch (_) {
+      _isPlaying = false;
+    }
   }
 
   Future<void> dispose() async {
     _isDisposed = true;
+    await _playerCompleteSub?.cancel();
     await _devicesSub?.cancel();
     await _outputModeController.close();
     try {

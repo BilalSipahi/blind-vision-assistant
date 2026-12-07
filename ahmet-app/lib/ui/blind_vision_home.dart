@@ -10,6 +10,7 @@ import '../core/models/app_mode.dart';
 import '../core/models/detection_result.dart';
 import '../core/models/obstacle_alert.dart';
 import '../core/models/sensor_reading.dart';
+import '../services/audio/audio_coordinator.dart';
 import '../services/audio/haptic_service.dart';
 import '../services/audio/spatial_audio_service.dart';
 import '../services/audio/voice_assistant_service.dart';
@@ -26,8 +27,9 @@ import 'widgets/detection_overlay_painter.dart';
 /// Tek Tam Ekran "Sıfır Karmaşa" Görme Engelli Erişilebilir Ana Ekranı.
 ///
 /// Etkileşim Kuralları (Eyes-Free / TalkBack Uyumlu):
-/// - Açılır açılmaz arka kamera + YOLOv8n (15 FPS) + 3B Mekansal Ses + GPS aktif olur.
-/// - Ekrana KISA DOKUNMA: Mod değiştirir (Nesne -> Metin/İlaç OCR -> TL Para).
+/// - Açılır açılmaz HD arka kamera + Letterbox YOLOv8n + Tek Ses Hakemi + GPS aktif olur.
+/// - Ekrana İKİ KEZ DOKUNMA (Çift Dokunma): Mod değiştirir (Nesne -> Metin/İlaç OCR -> TL Para).
+///   Tek dokunma yanlışlıkla mod değiştirmez.
 /// - Ekrana UZUN BASMA veya SES KISMA / KULAKLIK TUŞU: Bas-Konuş Türkçe asistanı açar.
 /// - Üst çubuktan Harita (GPS + Google Maps yürüme rotası) ve Bağlantı (3B Ses/USB/BT) açılır.
 class BlindVisionHome extends StatefulWidget {
@@ -51,6 +53,10 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
   final SpatialAudioService _spatialAudio = SpatialAudioService();
   final VoiceAssistantService _voiceAssistant = VoiceAssistantService();
+  late final AudioCoordinator _audioCoordinator = AudioCoordinator.fromServices(
+    voice: _voiceAssistant,
+    spatial: _spatialAudio,
+  );
   final HapticService _haptics = HapticService();
   final HardwareKeyService _hardwareKeys = HardwareKeyService();
   final LocationNavigationService _locationService = LocationNavigationService();
@@ -79,7 +85,8 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     if (widget.autoStartPlatformServices) {
       _bootstrapAllSystems();
     } else {
-      _statusBanner = 'Nesne ve Engel Tespiti hazır. Mod için dokun, soru için uzun bas.';
+      _statusBanner =
+          'Nesne ve Engel Tespiti hazır. Mod için iki kez dokun, soru için uzun bas.';
     }
   }
 
@@ -124,12 +131,12 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         setState(() {
           _cameraError = null;
           _statusBanner =
-              'Nesne ve engel tespiti aktif. Mod için dokun, soru sormak için uzun bas.';
+              'Nesne ve engel tespiti aktif. Mod için iki kez dokun, soru için uzun bas.';
         });
       }
-      await _voiceAssistant.speak(
+      await _audioCoordinator.speak(
         'BlindVision hazır. ${_mode.spokenAnnouncement}',
-        force: true,
+        priority: AudioPriority.userInteraction,
       );
     } catch (e) {
       if (mounted) {
@@ -138,9 +145,9 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
           _statusBanner = 'Kamera izni gerekli veya kamera bulunamadı.';
         });
       }
-      await _voiceAssistant.speak(
+      await _audioCoordinator.speak(
         'Kamera başlatılamadı. Lütfen kamera iznini kontrol edin.',
-        force: true,
+        priority: AudioPriority.userInteraction,
       );
     }
   }
@@ -203,15 +210,8 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     if (alert.shouldVibrate) {
       unawaited(_haptics.triggerCriticalObstacle());
     }
-    if (alert.shouldPlaySonar) {
-      unawaited(_spatialAudio.playForAlert(alert));
-    }
-    if (alert.shouldSpeak && alert.spokenMessage != null) {
-      await _voiceAssistant.speak(
-        alert.spokenMessage!,
-        force: alert.urgency == AlertUrgency.critical,
-      );
-    }
+    // Kesin Tek Ses Hakemi: Konuşma ve 3B sonar asla aynı anda çakışmaz.
+    await _audioCoordinator.handleObstacleAlert(alert);
   }
 
   void _onOcrResult(OcrScanResult result) {
@@ -220,7 +220,12 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         if (mounted) {
           setState(() => _statusBanner = 'Para: ${result.currencyText}');
         }
-        _voiceAssistant.speak(result.currencyText!);
+        unawaited(
+          _audioCoordinator.speak(
+            result.currencyText!,
+            priority: AudioPriority.normalAnnouncement,
+          ),
+        );
       }
       return;
     }
@@ -233,11 +238,17 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         if (mounted) {
           setState(() => _statusBanner = 'Metin: $spoken');
         }
-        _voiceAssistant.speak(spoken);
+        unawaited(
+          _audioCoordinator.speak(
+            spoken,
+            priority: AudioPriority.normalAnnouncement,
+          ),
+        );
       }
     }
   }
 
+  /// Ekrana İKİ KEZ DOKUNULDUĞUNDA (onDoubleTap) mod değiştirir.
   Future<void> _cycleMode() async {
     final nextMode = _mode.next;
     _visionPipeline.setMode(nextMode);
@@ -251,13 +262,17 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
     if (widget.autoStartPlatformServices) {
       unawaited(_haptics.triggerModeSwitch());
-      await _voiceAssistant.speak(nextMode.spokenAnnouncement, force: true);
+      await _audioCoordinator.speak(
+        nextMode.spokenAnnouncement,
+        priority: AudioPriority.userInteraction,
+      );
     }
   }
 
   Future<void> _startPushToTalk() async {
     if (_isListening) {
       await _voiceAssistant.stopListening();
+      _audioCoordinator.endListening();
       if (mounted) setState(() => _isListening = false);
       return;
     }
@@ -270,12 +285,14 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
     if (!widget.autoStartPlatformServices) return;
 
+    await _audioCoordinator.beginListening();
     unawaited(_haptics.triggerListeningStart());
     final started = await _voiceAssistant.startListening(
       onPartialResult: (partial) {
         if (mounted) setState(() => _lastTranscript = partial);
       },
       onFinalResult: (question) async {
+        _audioCoordinator.endListening();
         unawaited(_haptics.triggerListeningStop());
         if (mounted) {
           setState(() {
@@ -289,20 +306,24 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     );
 
     if (!started && mounted) {
+      _audioCoordinator.endListening();
       setState(() {
         _isListening = false;
         _statusBanner = 'Mikrofon veya Türkçe konuşma tanıma başlatılamadı.';
       });
-      await _voiceAssistant.speak(
+      await _audioCoordinator.speak(
         'Mikrofon başlatılamadı. Lütfen mikrofon iznini kontrol edin.',
-        force: true,
+        priority: AudioPriority.userInteraction,
       );
     }
   }
 
   Future<void> _handleSpokenQuestion(String question) async {
     if (question.trim().isEmpty) {
-      await _voiceAssistant.speak('Seni duyamadım, tekrar sorar mısın?', force: true);
+      await _audioCoordinator.speak(
+        'Seni duyamadım, tekrar sorar mısın?',
+        priority: AudioPriority.userInteraction,
+      );
       return;
     }
 
@@ -312,7 +333,10 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     if (navDestination != null) {
       final msg = '$navDestination için Google Haritalar yürüme rotası başlatılıyor.';
       if (mounted) setState(() => _statusBanner = msg);
-      await _voiceAssistant.speak(msg, force: true);
+      await _audioCoordinator.speak(
+        msg,
+        priority: AudioPriority.userInteraction,
+      );
       await _locationService.openGoogleMapsWalkingTo(navDestination);
       return;
     }
@@ -331,7 +355,10 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     if (mounted) {
       setState(() => _statusBanner = answer);
     }
-    await _voiceAssistant.speak(answer, force: true);
+    await _audioCoordinator.speak(
+      answer,
+      priority: AudioPriority.userInteraction,
+    );
   }
 
   void _openMapSheet() {
@@ -342,7 +369,12 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       builder: (_) => MapNavigationSheet(
         locationService: _locationService,
         enableMapTiles: widget.autoStartPlatformServices,
-        onSpeak: (text) => _voiceAssistant.speak(text, force: true),
+        onSpeak: (text) async {
+          await _audioCoordinator.speak(
+            text,
+            priority: AudioPriority.userInteraction,
+          );
+        },
         onRequestVoiceDestination: _startPushToTalk,
       ),
     );
@@ -357,6 +389,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         sensorManager: _sensorManager,
         spatialAudio: _spatialAudio,
         volumeTriggerEnabled: _volumeTriggerEnabled,
+        onBeforeTestCue: _audioCoordinator.silenceAll,
         onVolumeTriggerChanged: (enabled) {
           setState(() => _volumeTriggerEnabled = enabled);
           _hardwareKeys.setVolumeKeyTriggerEnabled(enabled);
@@ -365,10 +398,54 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     );
   }
 
+  /// Kamera önizlemesini ve YOLO sınırlayıcı kutularını **birebir aynı yerel
+  /// piksel oranında** (sıfır yamulma, sıfır kayma) tam ekrana oturtur.
+  Widget _buildAlignedCameraAndOverlay(CameraController controller) {
+    final rawPreview = controller.value.previewSize;
+    // Android dikey modda sensör boyutu yatay (genişlik > yükseklik) gelir;
+    // dikey önizleme için en/boy yer değiştirerek birebir doğal oran korunur.
+    final double previewW;
+    final double previewH;
+    if (rawPreview != null && rawPreview.width > 0 && rawPreview.height > 0) {
+      final isPortrait =
+          MediaQuery.of(context).orientation == Orientation.portrait;
+      previewW = isPortrait ? rawPreview.height : rawPreview.width;
+      previewH = isPortrait ? rawPreview.width : rawPreview.height;
+    } else {
+      previewW = 720;
+      previewH = 1280;
+    }
+
+    return ClipRect(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        alignment: Alignment.center,
+        child: SizedBox(
+          width: previewW,
+          height: previewH,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              CameraPreview(controller),
+              if (_mode == AppMode.objectDetection)
+                CustomPaint(
+                  painter: DetectionOverlayPainter(
+                    detections: _detections,
+                    activeAlert: _activeAlert,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!widget.autoStartPlatformServices) return;
     if (state == AppLifecycleState.paused) {
+      _audioCoordinator.silenceAll();
       _visionPipeline.stopStream();
     } else if (state == AppLifecycleState.resumed) {
       _visionPipeline.startStream();
@@ -401,20 +478,20 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            // 1. TAM EKRAN KAMERA + YOLO KUTULARI + EYES-FREE DOKUNMA ALANI
+            // 1. TAM EKRAN ORANTILI KAMERA + KUTU KATMANI + ÇİFT DOKUNMA / UZUN BASMA
             Semantics(
               label:
-                  'Canlı görüş alanı. Aktif mod: ${_mode.title}. Mod değiştirmek için kısa dokun, sesli soru sormak için uzun bas.',
+                  'Canlı görüş alanı. Aktif mod: ${_mode.title}. Mod değiştirmek için iki kez dokun, sesli soru sormak için uzun bas.',
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: _cycleMode,
+                onDoubleTap: _cycleMode,
                 onLongPress: _startPushToTalk,
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
                     if (cameraController != null &&
                         cameraController.value.isInitialized)
-                      CameraPreview(cameraController)
+                      _buildAlignedCameraAndOverlay(cameraController)
                     else
                       Container(
                         color: Colors.black,
@@ -441,13 +518,6 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
                           ],
                         ),
                       ),
-                    if (_mode == AppMode.objectDetection)
-                      CustomPaint(
-                        painter: DetectionOverlayPainter(
-                          detections: _detections,
-                          activeAlert: _activeAlert,
-                        ),
-                      ),
                     if (isCritical)
                       IgnorePointer(
                         child: Container(
@@ -464,78 +534,90 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
               ),
             ),
 
-            // 2. ÜST KOMPAKT ERİŞİLEBİLİR ÇUBUK (Kulaklık + Sensör + Harita + Bağlantı)
+            // 2. ÜST KOMPAKT ERİŞİLEBİLİR ÇUBUK + EKRAN KOORDİNATINDA 3B YÖN RADARI
             Positioned(
               top: 8,
               left: 10,
               right: 10,
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Expanded(
-                    child: StreamBuilder<AudioOutputMode>(
-                      stream: _spatialAudio.outputModeStream,
-                      initialData: _spatialAudio.outputMode,
-                      builder: (context, audioSnap) {
-                        final headphones =
-                            audioSnap.data == AudioOutputMode.headphones3D;
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.78),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: headphones
-                                  ? const Color(0xFF00E676)
-                                  : const Color(0xFFFFD600),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                headphones ? Icons.headphones : Icons.volume_up,
-                                color: headphones
-                                    ? const Color(0xFF00E676)
-                                    : const Color(0xFFFFD600),
-                                size: 18,
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: StreamBuilder<AudioOutputMode>(
+                          stream: _spatialAudio.outputModeStream,
+                          initialData: _spatialAudio.outputMode,
+                          builder: (context, audioSnap) {
+                            final headphones =
+                                audioSnap.data == AudioOutputMode.headphones3D;
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
                               ),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  headphones
-                                      ? '3B Kulaklık • ${_fps.toStringAsFixed(0)} FPS'
-                                      : 'Hoparlör • ${_fps.toStringAsFixed(0)} FPS',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.78),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: headphones
+                                      ? const Color(0xFF00E676)
+                                      : const Color(0xFFFFD600),
                                 ),
                               ),
-                            ],
-                          ),
-                        );
-                      },
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    headphones
+                                        ? Icons.headphones
+                                        : Icons.volume_up,
+                                    color: headphones
+                                        ? const Color(0xFF00E676)
+                                        : const Color(0xFFFFD600),
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      headphones
+                                          ? '3B Kulaklık • ${_fps.toStringAsFixed(0)} FPS'
+                                          : 'Hoparlör • ${_fps.toStringAsFixed(0)} FPS',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _TopActionChip(
+                        key: const Key('open_map_button'),
+                        icon: Icons.map,
+                        label: 'Harita',
+                        onPressed: _openMapSheet,
+                      ),
+                      const SizedBox(width: 6),
+                      _TopActionChip(
+                        key: const Key('open_hardware_button'),
+                        icon: Icons.tune,
+                        label: 'Bağlantı',
+                        onPressed: _openHardwareSheet,
+                      ),
+                    ],
+                  ),
+                  if (_activeAlert != null && _mode == AppMode.objectDetection)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: _AzimuthRadarBar(alert: _activeAlert!),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  _TopActionChip(
-                    key: const Key('open_map_button'),
-                    icon: Icons.map,
-                    label: 'Harita',
-                    onPressed: _openMapSheet,
-                  ),
-                  const SizedBox(width: 6),
-                  _TopActionChip(
-                    key: const Key('open_hardware_button'),
-                    icon: Icons.tune,
-                    label: 'Bağlantı',
-                    onPressed: _openHardwareSheet,
-                  ),
                 ],
               ),
             ),
@@ -689,6 +771,76 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
                   ],
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AzimuthRadarBar extends StatelessWidget {
+  const _AzimuthRadarBar({required this.alert});
+
+  final ObstacleAlert alert;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = alert.urgency == AlertUrgency.critical
+        ? const Color(0xFFFF1744)
+        : const Color(0xFFFFD600);
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.68),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: <Widget>[
+            const Text(
+              'SOL',
+              style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final norm = ((alert.azimuth + 1.0) / 2.0).clamp(0.0, 1.0);
+                  final dotX = (constraints.maxWidth - 14) * norm;
+                  return SizedBox(
+                    height: 14,
+                    child: Stack(
+                      alignment: Alignment.centerLeft,
+                      children: <Widget>[
+                        Container(
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: Colors.white24,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        Positioned(
+                          left: dotX,
+                          child: Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Text(
+              'SAĞ',
+              style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w700),
             ),
           ],
         ),

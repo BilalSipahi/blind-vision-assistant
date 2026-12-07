@@ -4,8 +4,9 @@ import '../../core/engines/decision_engine.dart';
 import '../../core/models/detection_result.dart';
 import '../../core/models/obstacle_alert.dart';
 
-/// Canlı kamera görüntüsü üzerinde YOLOv8n sınırlayıcı kutularını ve
-/// 3B mekansal ses yön (azimuth) çubuğunu çizen yüksek kontrastlı katman.
+/// Canlı kamera görüntüsü üzerinde YOLOv8n sınırlayıcı kutularını çizen
+/// yüksek kontrastlı katman. Kamera önizlemesiyle birebir aynı `SizedBox`
+/// koordinat uzayında çizildiği için sıfır kutu kayması sağlar.
 class DetectionOverlayPainter extends CustomPainter {
   const DetectionOverlayPainter({
     required this.detections,
@@ -18,6 +19,8 @@ class DetectionOverlayPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final engine = DecisionEngine();
+    // FittedBox ölçeklemesinde yazının her çözünürlükte net okunması için orantılı font
+    final scaleFactor = (size.width / 400.0).clamp(1.0, 3.0);
 
     for (final det in detections) {
       final turkish = engine.getDisplayLabel(det.label);
@@ -41,10 +44,10 @@ class DetectionOverlayPainter extends CustomPainter {
       final paint = Paint()
         ..color = strokeColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = isTopAlert ? 4.0 : 2.5;
+        ..strokeWidth = (isTopAlert ? 4.0 : 2.5) * scaleFactor;
 
       canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(8)),
+        RRect.fromRectAndRadius(rect, Radius.circular(8 * scaleFactor)),
         paint,
       );
 
@@ -53,54 +56,33 @@ class DetectionOverlayPainter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: tagText,
-          style: const TextStyle(
+          style: TextStyle(
             color: Colors.black,
-            fontSize: 13,
+            fontSize: 13 * scaleFactor,
             fontWeight: FontWeight.w800,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
 
+      final padX = 5.0 * scaleFactor;
+      final padY = 3.0 * scaleFactor;
       final bgRect = Rect.fromLTWH(
-        rect.left.clamp(4.0, (size.width - tp.width - 12).clamp(4.0, size.width)),
-        (rect.top - tp.height - 8).clamp(4.0, size.height - tp.height - 8),
-        tp.width + 10,
-        tp.height + 6,
+        rect.left.clamp(
+          4.0,
+          (size.width - tp.width - padX * 2 - 4).clamp(4.0, size.width),
+        ),
+        (rect.top - tp.height - padY * 2 - 2)
+            .clamp(4.0, (size.height - tp.height - padY * 2 - 4).clamp(4.0, size.height)),
+        tp.width + padX * 2,
+        tp.height + padY * 2,
       );
 
       canvas.drawRRect(
-        RRect.fromRectAndRadius(bgRect, const Radius.circular(6)),
+        RRect.fromRectAndRadius(bgRect, Radius.circular(6 * scaleFactor)),
         Paint()..color = strokeColor,
       );
-      tp.paint(canvas, Offset(bgRect.left + 5, bgRect.top + 3));
-    }
-
-    // Üst ortada 3B Mekansal Ses yön göstergesi (Sol [-1] .. Merkez [0] .. Sağ [+1])
-    if (activeAlert != null) {
-      final barWidth = size.width * 0.62;
-      final barLeft = (size.width - barWidth) / 2;
-      const barTop = 14.0;
-
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(barLeft, barTop, barWidth, 8),
-          const Radius.circular(4),
-        ),
-        Paint()..color = Colors.white24,
-      );
-
-      final normX = ((activeAlert!.azimuth + 1.0) / 2.0).clamp(0.0, 1.0);
-      final dotX = barLeft + normX * barWidth;
-      final dotColor = activeAlert!.urgency == AlertUrgency.critical
-          ? const Color(0xFFFF1744)
-          : const Color(0xFFFFD600);
-
-      canvas.drawCircle(
-        Offset(dotX, barTop + 4),
-        9,
-        Paint()..color = dotColor,
-      );
+      tp.paint(canvas, Offset(bgRect.left + padX, bgRect.top + padY));
     }
   }
 

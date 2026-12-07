@@ -13,12 +13,14 @@ class HardwareSettingsSheet extends StatefulWidget {
     required this.spatialAudio,
     required this.volumeTriggerEnabled,
     required this.onVolumeTriggerChanged,
+    this.onBeforeTestCue,
   });
 
   final SensorConnectionManager sensorManager;
   final SpatialAudioService spatialAudio;
   final bool volumeTriggerEnabled;
   final ValueChanged<bool> onVolumeTriggerChanged;
+  final Future<void> Function()? onBeforeTestCue;
 
   @override
   State<HardwareSettingsSheet> createState() => _HardwareSettingsSheetState();
@@ -33,6 +35,11 @@ class _HardwareSettingsSheetState extends State<HardwareSettingsSheet> {
     super.initState();
     _sonarEnabled = widget.spatialAudio.sonarEnabled;
     _volumeTrigger = widget.volumeTriggerEnabled;
+  }
+
+  Future<void> _playExclusiveTestCue(double azimuth) async {
+    await widget.onBeforeTestCue?.call();
+    await widget.spatialAudio.playTestCue(azimuth: azimuth);
   }
 
   @override
@@ -121,8 +128,7 @@ class _HardwareSettingsSheetState extends State<HardwareSettingsSheet> {
                                       foregroundColor: Colors.white,
                                       side: const BorderSide(color: Color(0xFFFFD600)),
                                     ),
-                                    onPressed: () =>
-                                        widget.spatialAudio.playTestCue(azimuth: -0.95),
+                                    onPressed: () => _playExclusiveTestCue(-0.95),
                                     child: const Text('◀ SOL'),
                                   ),
                                 ),
@@ -133,8 +139,7 @@ class _HardwareSettingsSheetState extends State<HardwareSettingsSheet> {
                                       foregroundColor: Colors.white,
                                       side: const BorderSide(color: Color(0xFFFFD600)),
                                     ),
-                                    onPressed: () =>
-                                        widget.spatialAudio.playTestCue(azimuth: 0.0),
+                                    onPressed: () => _playExclusiveTestCue(0.0),
                                     child: const Text('▲ ORTA'),
                                   ),
                                 ),
@@ -145,8 +150,7 @@ class _HardwareSettingsSheetState extends State<HardwareSettingsSheet> {
                                       foregroundColor: Colors.white,
                                       side: const BorderSide(color: Color(0xFFFFD600)),
                                     ),
-                                    onPressed: () =>
-                                        widget.spatialAudio.playTestCue(azimuth: 0.95),
+                                    onPressed: () => _playExclusiveTestCue(0.95),
                                     child: const Text('SAĞ ▶'),
                                   ),
                                 ),

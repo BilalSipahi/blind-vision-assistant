@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/models/app_mode.dart';
 import '../../core/models/detection_result.dart';
@@ -71,12 +72,24 @@ class VisionPipelineService {
 
     _cameraController = CameraController(
       _rearCamera!,
-      ResolutionPreset.medium,
+      ResolutionPreset.high,
       enableAudio: false,
       imageFormatGroup: ImageFormatGroup.yuv420,
     );
 
     await _cameraController!.initialize();
+
+    // Netlik ve sabit dikey piksel oranı için sürekli oto-odak, oto-pozlama ve dikey kilit
+    try {
+      await _cameraController!.lockCaptureOrientation(DeviceOrientation.portraitUp);
+    } catch (_) {}
+    try {
+      await _cameraController!.setFocusMode(FocusMode.auto);
+    } catch (_) {}
+    try {
+      await _cameraController!.setExposureMode(ExposureMode.auto);
+    } catch (_) {}
+
     await startStream();
   }
 

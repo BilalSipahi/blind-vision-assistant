@@ -5,8 +5,12 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
 ## Temel Yetenekler
 
 - **Tek Tam Ekran "Sıfır Karmaşa" Erişilebilir Arayüz (TalkBack / VoiceOver uyumlu):**
-  - **Kısa Dokunma:** Mod değiştirir (`Nesne ve Engel Tespiti` → `Metin ve İlaç Okuma` → `TL Para Tanıma`).
+  - **İki Kez Dokunma (Çift Dokunma):** Mod değiştirir (`Nesne ve Engel Tespiti` → `Metin ve İlaç Okuma` → `TL Para Tanıma`). Tek dokunma yanlışlıkla mod değiştirmez.
   - **Uzun Basma / Ses Kısma Tuşu / Kulaklık Medya Tuşu:** Türkçe **Bas-Konuş** asistanını başlatır (*"Elimdeki ilacın son kullanma tarihi ne?"*, *"Sandalye nerede?"*, *"Bu kaç lira?"*, *"Neredeyim?"*, *"Beni Taksim'e götür"*).
+- **Kamera Netliği ve Sıfır Kayma:**
+  - `ResolutionPreset.high` + sürekli oto-odak (`FocusMode.auto`) + oran koruyucu `FittedBox(BoxFit.cover)` + Android Native Letterbox YOLO ile sıfır yamulma ve piksel hassasiyetinde kutu hizalaması.
+- **Kesin Tek Ses Hakemi (`AudioCoordinator`):**
+  - Konuşma (TTS) sürerken ve sonrasındaki 350 ms tamponda 3B sonar tamamen susar; normal uyarılar konuşmayı bölmez; aynı anda yalnızca **tek bir ses** çalar.
 - **Cihaz İçi Gerçek Zamanlı Yapay Zeka:**
   - `assets/models/yolov8n.tflite` (Ultralytics YOLOv8n v8.4.227, 640×640, 80 sınıf) + Türkçe `labels.txt` üzerinde Android Native LiteRT GPU Delegate çıkarımı (~15 FPS).
   - Çevrimdışı Google ML Kit OCR ile tabela/metin okuma, ilaç kutusu `SKT/TETT/EXP` tarih ayıklama ve 5–200 TL banknot tanıma.

@@ -42,7 +42,7 @@ void main() {
   });
 
   group('BlindVision Tek Tam Ekran "Sıfır Karmaşa" Arayüz Testleri', () {
-    testWidgets('uygulama Nesne ve Engel Tespiti modunda açılır ve kısa dokunma ile mod değiştirir',
+    testWidgets('tek dokunma modu değiştirmez; iki kez dokunma (çift dokunma) ile mod değişir',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const BlindVisionApp(autoStartPlatformServices: false),
@@ -51,17 +51,28 @@ void main() {
       expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);
       expect(find.byKey(const Key('push_to_talk_button')), findsOneWidget);
 
-      // Ekranın merkezine kısa dokunma -> Metin ve İlaç Okuma modu
+      // Tek dokunma -> yanlışlıkla mod DEĞİŞMEMELİ
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);
+
+      // İki kez dokunma (çift dokunma) -> Metin ve İlaç Okuma modu
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump(const Duration(milliseconds: 80));
       await tester.tapAt(const Offset(200, 300));
       await tester.pumpAndSettle();
       expect(find.text('Metin ve İlaç Okuma'), findsOneWidget);
 
-      // Tekrar kısa dokunma -> TL Para Tanıma modu
+      // Tekrar çift dokunma -> TL Para Tanıma modu
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump(const Duration(milliseconds: 80));
       await tester.tapAt(const Offset(200, 300));
       await tester.pumpAndSettle();
       expect(find.text('TL Para Tanıma'), findsOneWidget);
 
-      // Tekrar kısa dokunma -> Nesne ve Engel Tespiti modu
+      // Tekrar çift dokunma -> Nesne ve Engel Tespiti modu
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump(const Duration(milliseconds: 80));
       await tester.tapAt(const Offset(200, 300));
       await tester.pumpAndSettle();
       expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);

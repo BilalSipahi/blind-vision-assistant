@@ -5,23 +5,29 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 /// Türkçe Metinden Sese (TTS) ve Bas-Konuş Sesten Metne (STT) servisi.
 ///
-/// Öncelik yönetimi:
-/// - Acil engel uyarıları (`force: true`) mevcut konuşmayı anında keser.
-/// - Bas-Konuş başlatıldığında TTS susturulur, böylece mikrofon kendi sesini dinlemez.
+/// Tek-ses güvenilirliği için:
+/// - Android `QUEUE_FLUSH` (0) modunda çalışır, eski cümleleri arkaya dizip çakıştırmaz.
+/// - Her konuşmanın bitimini hem yerel `completionHandler` hem de emniyet zamanlayıcısı
+///   ile izler; böylece `_isSpeaking` durumu asla kilitli kalmaz.
 class VoiceAssistantService {
   VoiceAssistantService({
     FlutterTts? tts,
     SpeechToText? stt,
+    this.onSpeechFinished,
   })  : _tts = tts ?? FlutterTts(),
         _stt = stt ?? SpeechToText();
 
   final FlutterTts _tts;
   final SpeechToText _stt;
 
+  /// Konuşma tamamlandığında veya kesildiğinde [AudioCoordinator]'ı bilgilendirir.
+  void Function()? onSpeechFinished;
+
   bool _ttsInitialized = false;
   bool _sttAvailable = false;
   bool _isSpeaking = false;
   bool _isListening = false;
+  Timer? _speechWatchdog;
 
   bool get isSpeaking => _isSpeaking;
   bool get isListening => _isListening;
@@ -33,11 +39,19 @@ class VoiceAssistantService {
       await _tts.setSpeechRate(0.54);
       await _tts.setVolume(1.0);
       await _tts.setPitch(1.0);
+      try {
+        await _tts.setQueueMode(0); // QUEUE_FLUSH: asla eski cümleyi arkaya dizme
+      } catch (_) {}
+      try {
+        await _tts.awaitSpeakCompletion(false);
+      } catch (_) {}
 
-      _tts.setStartHandler(() => _isSpeaking = true);
-      _tts.setCompletionHandler(() => _isSpeaking = false);
-      _tts.setCancelHandler(() => _isSpeaking = false);
-      _tts.setErrorHandler((_) => _isSpeaking = false);
+      _tts.setStartHandler(() {
+        _isSpeaking = true;
+      });
+      _tts.setCompletionHandler(_markSpeechDone);
+      _tts.setCancelHandler(_markSpeechDone);
+      _tts.setErrorHandler((_) => _markSpeechDone());
 
       _ttsInitialized = true;
     } catch (_) {
@@ -60,13 +74,21 @@ class VoiceAssistantService {
     }
   }
 
+  void _markSpeechDone() {
+    _speechWatchdog?.cancel();
+    _speechWatchdog = null;
+    if (_isSpeaking) {
+      _isSpeaking = false;
+      onSpeechFinished?.call();
+    }
+  }
+
   /// Türkçe metni seslendirir.
-  /// [force] true ise devam eden konuşmayı anında kesip bu mesajı okur.
+  /// [force] true ise mevcut konuşmayı anında durdurup yalnızca bu metni okur.
   Future<void> speak(String text, {bool force = false}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || !_ttsInitialized) return;
 
-    // Mikrofon dinlerken sadece acil (`force`) uyarılar konuşabilir.
     if (_isListening && !force) return;
 
     if (force) {
@@ -77,14 +99,23 @@ class VoiceAssistantService {
 
     try {
       _isSpeaking = true;
+      _speechWatchdog?.cancel();
+      // Emniyet zamanlayıcısı: OEM Android TTS bitiş olayı düşerse kilidi aç (kelime uzunluğuna göre 1.8s–6.5s)
+      final estMs = (trimmed.length * 75 + 900).clamp(1800, 6500);
+      _speechWatchdog = Timer(Duration(milliseconds: estMs), _markSpeechDone);
       await _tts.speak(trimmed);
     } catch (_) {
-      _isSpeaking = false;
+      _markSpeechDone();
     }
   }
 
   Future<void> stopSpeaking() async {
-    if (!_ttsInitialized) return;
+    _speechWatchdog?.cancel();
+    _speechWatchdog = null;
+    if (!_ttsInitialized) {
+      _isSpeaking = false;
+      return;
+    }
     try {
       await _tts.stop();
     } catch (_) {}
@@ -92,13 +123,11 @@ class VoiceAssistantService {
   }
 
   /// Bas-Konuş Türkçe sesli dinlemeyi başlatır.
-  /// Kullanıcı konuşmayı bitirdiğinde [onFinalResult] tetiklenir.
   Future<bool> startListening({
     required void Function(String recognizedText) onFinalResult,
     void Function(String partialText)? onPartialResult,
   }) async {
     if (!_sttAvailable) {
-      // İzin sonradan verilmiş olabilir; tekrar dene.
       try {
         _sttAvailable = await _stt.initialize();
       } catch (_) {
@@ -148,6 +177,7 @@ class VoiceAssistantService {
   }
 
   Future<void> dispose() async {
+    _speechWatchdog?.cancel();
     await stopListening();
     await stopSpeaking();
   }
