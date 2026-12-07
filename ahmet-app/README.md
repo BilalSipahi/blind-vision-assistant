@@ -4,10 +4,15 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
 
 ## Temel Yetenekler
 
-- **Tek Tam Ekran "Sıfır Karmaşa" Erişilebilir Arayüz (TalkBack / VoiceOver uyumlu):**
-  - **İki Kez Dokunma (Çift Dokunma):** 4 çevrimdışı mod arasında geçer (`Nesne ve Engel Tespiti` → `Detaylı Çevre Tarifi` → `Metin ve İlaç Okuma` → `TL Para Tanıma`). Tek dokunma yanlışlıkla mod değiştirmez.
-  - **Üç Kez Dokunma (veya Sesli Onay):** Karanlık ortam izahı sonrası fener açma onayı sorar / feneri açıp kapatır.
-  - **Uzun Basma / Ses Kısma Tuşu / Kulaklık Medya Tuşu:** Türkçe **Bas-Konuş** asistanını başlatır (*"Elimdeki ilacın son kullanma tarihi ne?"*, *"Etrafımda ne var?"*, *"Feneri aç"*, *"Sandalye nerede?"*, *"Bu kaç lira?"*, *"Neredeyim?"*, *"Beni Taksim'e götür"*).
+- **%100 Gözsüz (Eyes-Free — Sıfır Görsel Buton) Tam Ekran Arayüz:**
+  - Ana ekranda görme engelli kullanıcının arayıp basması gereken hiçbir küçük buton, harita menüsü, metin kutusu veya ayar anahtarı yoktur; **ekranın tamamı tek etkileşim yüzeyidir**.
+  - **Uzun Basma (ekranın herhangi bir yeri) / Ses Kısma Tuşu / Kulaklık Tuşu:** Merkezi Türkçe **Sesli Komut Motorunu (`VoiceCommandRouter`)** açar (*"Neredeyim?"*, *"En yakın eczaneye götür"*, *"Beni Taksim'e götür"*, *"Sensöre bağlan"*, *"Bağlantı durumu"*, *"Ses testi yap"*, *"Detaylı anlat"*, *"Feneri aç"*, *"Sus"*, *"Yardım"*).
+  - **Ses Açma Tuşu:** Tek basışta *"Etrafımda ne var?"* çevrimdışı çevre özetini okur.
+  - **İki Kez Dokunma veya Sağa/Sola Kaydırma:** 4 çevrimdışı mod arasında geçer (`Nesne ve Engel Tespiti` → `Detaylı Çevre Tarifi` → `Metin ve İlaç Okuma` → `TL Para Tanıma`). Tek dokunma yanlışlıkla mod değiştirmez.
+  - **Üç Kez Dokunma:** Sesli onaylı fener kontrolü.
+  - **Yukarı / Aşağı Kaydırma:** Yukarı = anında *"Neredeyim?"* konum okuma; Aşağı = anında Sustur / Devam Et.
+- **Sıfır Ayarlı Otomatik ESP32 Bağlantısı:**
+  - Takılı USB-OTG sensör veya önceden eşli `BlindVision_ESP32` Bluetooth cihazı açılışta otomatik bağlanır ve sesle bildirir; tüm kontrol sesli komutlarla yapılır.
 - **Kamera Netliği ve Sıfır Kayma:**
   - `ResolutionPreset.high` + sürekli oto-odak (`FocusMode.auto`) + oran koruyucu `FittedBox(BoxFit.cover)` + Android Native Letterbox YOLO ile sıfır yamulma ve piksel hassasiyetinde kutu hizalaması.
   - Yalnızca kamera merceği gerçekten kapalıysa uyarı verir (sürekli rahatsız etmez).

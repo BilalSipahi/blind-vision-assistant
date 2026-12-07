@@ -35,6 +35,8 @@ class SensorConnectionManager {
       StreamController<SensorReading>.broadcast();
   final StreamController<SensorConnectionState> _stateController =
       StreamController<SensorConnectionState>.broadcast();
+  final StreamController<String> _spokenStatusController =
+      StreamController<String>.broadcast();
 
   StreamSubscription<dynamic>? _nativeSub;
   Timer? _simulationTimer;
@@ -46,6 +48,7 @@ class SensorConnectionManager {
   SensorReading? get latestReading => _state.latestReading;
   Stream<SensorReading> get readingStream => _readingController.stream;
   Stream<SensorConnectionState> get stateStream => _stateController.stream;
+  Stream<String> get spokenStatusStream => _spokenStatusController.stream;
 
   void initialize() {
     if (!enablePlatformChannels) return;
@@ -173,6 +176,7 @@ class SensorConnectionManager {
       final connected = event['connected'] == true;
       final message = event['message']?.toString() ?? '';
       if (channel == 'usb') {
+        final wasConnected = _state.usbConnected;
         _updateState(
           _state.copyWith(
             usbConnected: connected,
@@ -180,7 +184,17 @@ class SensorConnectionManager {
             activeSource: _resolveActiveSource(usbConnected: connected),
           ),
         );
+        if (connected && !wasConnected) {
+          _emitSpokenStatus('Mesafe sensörü USB kablo ile bağlandı.');
+        } else if (!connected && wasConnected) {
+          _emitSpokenStatus(
+            _state.bluetoothConnected
+                ? 'USB sensör koptu, Bluetooth ile devam ediliyor.'
+                : 'USB sensör bağlantısı kesildi, kamera modunda devam ediliyor.',
+          );
+        }
       } else if (channel == 'bluetooth') {
+        final wasConnected = _state.bluetoothConnected;
         _updateState(
           _state.copyWith(
             bluetoothConnected: connected,
@@ -188,6 +202,13 @@ class SensorConnectionManager {
             activeSource: _resolveActiveSource(bluetoothConnected: connected),
           ),
         );
+        if (connected && !wasConnected) {
+          _emitSpokenStatus('Mesafe sensörü Bluetooth ile bağlandı.');
+        } else if (!connected && wasConnected && !_state.usbConnected) {
+          _emitSpokenStatus(
+            'Bluetooth sensör bağlantısı kesildi, kamera modunda devam ediliyor.',
+          );
+        }
       }
       return;
     }
@@ -249,6 +270,58 @@ class SensorConnectionManager {
     }
   }
 
+  /// Sıfır ayarlı tak-çalıştır ESP32 otomatik bağlantısı:
+  /// 1. Takılı USB-OTG seri sensör varsa hemen bağlar.
+  /// 2. Yoksa eşli Bluetooth listesinde `BlindVision` / `ESP32` arayıp bağlar.
+  /// 3. Hiçbiri yoksa [silentIfNone] `true` ise sessizce kamera modunda kalır.
+  Future<String> autoConnectIfAvailable({bool silentIfNone = true}) async {
+    final usbDevices = await listConnectedUsbDevices();
+    if (usbDevices.isNotEmpty) {
+      await setUsbEnabled(true);
+      return 'USB kablolu sensör algılandı, bağlanılıyor.';
+    }
+
+    final btDevices = await listPairedBluetoothDevices();
+    String? matchedBt;
+    for (final name in btDevices) {
+      final low = name.toLowerCase();
+      if (low.contains('blindvision') || low.contains('esp32')) {
+        matchedBt = name;
+        break;
+      }
+    }
+    if (matchedBt != null) {
+      await setBluetoothEnabled(true, deviceName: matchedBt);
+      return '$matchedBt Bluetooth sensörüne bağlanılıyor.';
+    }
+
+    return silentIfNone
+        ? ''
+        : 'Takılı USB sensör veya eşli BlindVision Bluetooth cihazı bulunamadı. Kamera modu ile devam ediliyor.';
+  }
+
+  /// Sesli "Bağlantı durumu" komutu için kısa Türkçe özet döndürür.
+  String buildSpokenStatusSummary({required bool isHeadphoneConnected}) {
+    final audioPart = isHeadphoneConnected
+        ? 'Kulaklık bağlı, üç boyutlu ses aktif.'
+        : 'Kulaklık takılı değil, hoparlör modundasın.';
+
+    final sensorPart = switch (_state.activeSource) {
+      SensorSource.usbSerial => 'Mesafe sensörü USB kablo ile bağlı.',
+      SensorSource.bluetoothSpp => 'Mesafe sensörü Bluetooth ile bağlı.',
+      SensorSource.simulation => 'Mesafe sensörü simülasyon modunda.',
+      SensorSource.none => 'Harici mesafe sensörü bağlı değil, yalnızca kamera aktif.',
+    };
+
+    return '$audioPart $sensorPart';
+  }
+
+  void _emitSpokenStatus(String text) {
+    if (!_spokenStatusController.isClosed) {
+      _spokenStatusController.add(text);
+    }
+  }
+
   void _publishReading(SensorReading reading) {
     _updateState(
       _state.copyWith(
@@ -298,5 +371,6 @@ class SensorConnectionManager {
     }
     await _readingController.close();
     await _stateController.close();
+    await _spokenStatusController.close();
   }
 }

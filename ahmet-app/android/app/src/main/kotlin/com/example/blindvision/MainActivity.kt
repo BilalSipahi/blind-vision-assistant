@@ -9,6 +9,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
     private val hardwareKeyChannel = "com.blindvision/hardware_keys"
@@ -22,8 +23,11 @@ class MainActivity : FlutterActivity() {
     private var volumeTriggerEnabled: Boolean = true
 
     private val aiExecutor = Executors.newSingleThreadExecutor()
+    private val depthExecutor = Executors.newSingleThreadExecutor()
+    private val depthRunning = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var yoloEngine: NativeYoloEngine? = null
+    @Volatile
     private var depthEngine: NativeDepthEngine? = null
     private var frameCounter: Int = 0
 
@@ -71,24 +75,35 @@ class MainActivity : FlutterActivity() {
                                 modelAssetPath = modelPath,
                                 labelAssetPath = labelPath
                             )
-                            // MiDaS derinlik ağı yükleme (eksik/hata olsa bile YOLO çalışmaya devam eder)
-                            depthEngine?.close()
-                            depthEngine = try {
-                                NativeDepthEngine(
-                                    context = applicationContext,
-                                    modelAssetPath = depthModelPath
-                                )
-                            } catch (e: Throwable) {
-                                Log.w("BlindVisionAI", "MiDaS yüklenemedi: ${e.message}")
-                                null
-                            }
-                            val initMs = (System.nanoTime() - initStart) / 1_000_000L
+                            val yoloInitMs = (System.nanoTime() - initStart) / 1_000_000L
                             Log.i(
                                 "BlindVisionAI",
-                                "Init OK in ${initMs}ms | YOLO(gpu=${yoloEngine?.usingGpu}) | MiDaS(ready=${depthEngine != null}, gpu=${depthEngine?.usingGpu})"
+                                "YOLO Init OK in ${yoloInitMs}ms (XNNPACK CPU) — MiDaS paralel başlatılıyor..."
                             )
                             frameCounter = 0
+                            // YOLO anında hazır olur; kullanıcıyı hiç bekletmeden tespit başlar!
                             mainHandler.post { result.success(true) }
+
+                            // MiDaS ayrı paralel iş parçacığında önbellekli GPU/CPU olarak başlar
+                            depthExecutor.execute {
+                                try {
+                                    val dStart = System.nanoTime()
+                                    depthEngine?.close()
+                                    val loaded = NativeDepthEngine(
+                                        context = applicationContext,
+                                        modelAssetPath = depthModelPath
+                                    )
+                                    depthEngine = loaded
+                                    val dMs = (System.nanoTime() - dStart) / 1_000_000L
+                                    Log.i(
+                                        "BlindVisionAI",
+                                        "MiDaS Init OK in ${dMs}ms (gpu=${loaded.usingGpu})"
+                                    )
+                                } catch (e: Throwable) {
+                                    Log.w("BlindVisionAI", "MiDaS yüklenemedi: ${e.message}")
+                                    depthEngine = null
+                                }
+                            }
                         } catch (e: Exception) {
                             mainHandler.post {
                                 result.error(
@@ -136,25 +151,32 @@ class MainActivity : FlutterActivity() {
                         try {
                             val t0 = System.nanoTime()
                             val depth = depthEngine
-                            val shouldRunDepth = depth != null && (frameCounter % 3 == 0)
                             val currentFrame = frameCounter++
 
-                            val depthSummary = if (shouldRunDepth) {
-                                depth!!.analyzeYuv420(
-                                    yBytes = yBytes,
-                                    uBytes = uBytes,
-                                    vBytes = vBytes,
-                                    width = width,
-                                    height = height,
-                                    yRowStride = yRowStride,
-                                    uvRowStride = uvRowStride,
-                                    uvPixelStride = uvPixelStride,
-                                    rotationDegrees = rotation
-                                )
-                            } else {
-                                depth?.getLastSummary() ?: emptyMap()
+                            // MiDaS ayrı paralel iş parçacığında asenkron güncellenir -> YOLO'yu HİÇ bloklamaz!
+                            if (depth != null && currentFrame % 2 == 0 && depthRunning.compareAndSet(false, true)) {
+                                val yCopy = yBytes.copyOf()
+                                val uCopy = uBytes.copyOf()
+                                val vCopy = vBytes.copyOf()
+                                depthExecutor.execute {
+                                    try {
+                                        depth.analyzeYuv420(
+                                            yBytes = yCopy,
+                                            uBytes = uCopy,
+                                            vBytes = vCopy,
+                                            width = width,
+                                            height = height,
+                                            yRowStride = yRowStride,
+                                            uvRowStride = uvRowStride,
+                                            uvPixelStride = uvPixelStride,
+                                            rotationDegrees = rotation
+                                        )
+                                    } catch (_: Throwable) {
+                                    } finally {
+                                        depthRunning.set(false)
+                                    }
+                                }
                             }
-                            val t1 = System.nanoTime()
 
                             val detections = yolo.detectYuv420(
                                 yBytes = yBytes,
@@ -168,17 +190,17 @@ class MainActivity : FlutterActivity() {
                                 rotationDegrees = rotation,
                                 depthEngine = depth
                             )
-                            val t2 = System.nanoTime()
+                            val depthSummary = depth?.getLastSummary() ?: emptyMap()
+                            val t1 = System.nanoTime()
 
                             if (currentFrame % 15 == 0) {
-                                val depthMs = (t1 - t0) / 1_000_000L
-                                val yoloMs = (t2 - t1) / 1_000_000L
+                                val yoloMs = (t1 - t0) / 1_000_000L
                                 val topLabels = detections.take(3).joinToString(",") {
                                     "${it["label"]}:${String.format("%.2f", it["confidence"])}"
                                 }
                                 Log.i(
                                     "BlindVisionAI",
-                                    "Frame #$currentFrame | yolo=${yoloMs}ms | depth=${depthMs}ms | det=${detections.size} [$topLabels]"
+                                    "Frame #$currentFrame | yolo=${yoloMs}ms | depthReady=${depth != null} | det=${detections.size} [$topLabels]"
                                 )
                             }
 
@@ -218,9 +240,11 @@ class MainActivity : FlutterActivity() {
                     aiExecutor.execute {
                         yoloEngine?.close()
                         yoloEngine = null
+                        mainHandler.post { result.success(null) }
+                    }
+                    depthExecutor.execute {
                         depthEngine?.close()
                         depthEngine = null
-                        mainHandler.post { result.success(null) }
                     }
                 }
 
@@ -349,14 +373,21 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (volumeTriggerEnabled &&
-            (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
-                keyCode == KeyEvent.KEYCODE_HEADSETHOOK)
-        ) {
-            if (event?.repeatCount == 0) {
-                keyChannel?.invokeMethod("onHardwareTrigger", "push_to_talk")
+        if (volumeTriggerEnabled) {
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                keyCode == KeyEvent.KEYCODE_HEADSETHOOK
+            ) {
+                if (event?.repeatCount == 0) {
+                    keyChannel?.invokeMethod("onHardwareTrigger", "push_to_talk")
+                }
+                return true
             }
-            return true
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                if (event?.repeatCount == 0) {
+                    keyChannel?.invokeMethod("onHardwareTrigger", "describe_scene")
+                }
+                return true
+            }
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -368,10 +399,13 @@ class MainActivity : FlutterActivity() {
         aiExecutor.execute {
             yoloEngine?.close()
             yoloEngine = null
+        }
+        depthExecutor.execute {
             depthEngine?.close()
             depthEngine = null
         }
         aiExecutor.shutdown()
+        depthExecutor.shutdown()
         super.onDestroy()
     }
 }

@@ -58,6 +58,8 @@ class NativeYoloEngine(
 
     private var outputNotTransposed: Array<Array<FloatArray>>? = null
     private var outputTransposed: Array<Array<FloatArray>>? = null
+    private lateinit var bestConfBuf: FloatArray
+    private lateinit var bestClsBuf: IntArray
 
     private data class Candidate(
         val label: String,
@@ -107,6 +109,8 @@ class NativeYoloEngine(
         } else {
             outputTransposed = Array(1) { Array(numElements) { FloatArray(numChannels) } }
         }
+        bestConfBuf = FloatArray(numElements)
+        bestClsBuf = IntArray(numElements)
     }
 
     private fun createInterpreterWithFallback(
@@ -428,25 +432,39 @@ class NativeYoloEngine(
             interpreter.run(inputBuffer, output)
             val rows = output[0]
 
-            for (i in 0 until numElements) {
-                var maxConf = confThreshold
-                var maxClassIdx = -1
-                for (c in 4 until numChannels) {
-                    val score = rows[c][i]
-                    if (score > maxConf) {
-                        maxConf = score
-                        maxClassIdx = c - 4
+            // Satır-öncelikli (Row-Major) L1-önbellek dostu tarama (~10x hızlı son-işleme)
+            val bestConf = bestConfBuf
+            val bestCls = bestClsBuf
+            bestConf.fill(confThreshold)
+            bestCls.fill(-1)
+
+            val maxClassCount = min(numChannels - 4, labels.size)
+            for (clsIdx in 0 until maxClassCount) {
+                val clsRow = rows[clsIdx + 4]
+                for (i in 0 until numElements) {
+                    val score = clsRow[i]
+                    if (score > bestConf[i]) {
+                        bestConf[i] = score
+                        bestCls[i] = clsIdx
                     }
                 }
-                if (maxClassIdx in labels.indices) {
+            }
+
+            val cxRow = rows[0]
+            val cyRow = rows[1]
+            val wRow = rows[2]
+            val hRow = rows[3]
+            for (i in 0 until numElements) {
+                val clsIdx = bestCls[i]
+                if (clsIdx >= 0) {
                     addCandidate(
                         candidates,
-                        labels[maxClassIdx],
-                        maxConf,
-                        rows[0][i],
-                        rows[1][i],
-                        rows[2][i],
-                        rows[3][i]
+                        labels[clsIdx],
+                        bestConf[i],
+                        cxRow[i],
+                        cyRow[i],
+                        wRow[i],
+                        hRow[i]
                     )
                 }
             }

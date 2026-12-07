@@ -44,9 +44,10 @@ class NativeDepthEngine(
     private val output3D = Array(1) { Array(inputSize) { FloatArray(inputSize) } }
     private var outputRank = 4
 
-    // Son derinlik haritası (normalize [0..1], yüksek = daha yakın) ve ham istatistikler
-    private val lastNormMap = FloatArray(inputSize * inputSize)
-    private var hasDepthMap = false
+    // Son derinlik haritası (iş parçacığı-güvenli atomik referans) ve ham istatistikler
+    @Volatile
+    private var publishedNormMap: FloatArray? = null
+    @Volatile
     private var lastSummary: Map<String, Any> = emptyMap()
 
     // ImageNet normalizasyon sabitleri (MiDaS standardı)
@@ -85,9 +86,35 @@ class NativeDepthEngine(
         context: Context,
         modelBuffer: MappedByteBuffer
     ): Interpreter {
-        // Anında açılış (<0.2 sn) ve kararlı ARM64 NEON hızı için XNNPACK 4-çekirdek CPU
-        usingGpu = false
-        gpuDelegate = null
+        // MiDaS (136 düğüm) OpenCL GPU'da önbellekli ~0.5 sn açılır ve 63 MB FP32 CPU'ya göre
+        // ~6x hızlı çalışır; GPU desteklemeyen cihazlarda otomatik 4-çekirdek XNNPACK CPU'ya geçer.
+        var candidateDelegate: GpuDelegate? = null
+        try {
+            val compatList = CompatibilityList()
+            if (compatList.isDelegateSupportedOnThisDevice) {
+                val bestOpts = compatList.bestOptionsForThisDevice.apply {
+                    setPrecisionLossAllowed(true)
+                    try {
+                        setSerializationParams(
+                            context.codeCacheDir.absolutePath,
+                            "blindvision_midas_v21_small_256_v2"
+                        )
+                    } catch (_: Throwable) {}
+                }
+                candidateDelegate = GpuDelegate(bestOpts)
+                val gpuOptions = Interpreter.Options().apply {
+                    addDelegate(candidateDelegate)
+                }
+                val interp = Interpreter(modelBuffer, gpuOptions)
+                gpuDelegate = candidateDelegate
+                usingGpu = true
+                return interp
+            }
+        } catch (_: Throwable) {
+            try { candidateDelegate?.close() } catch (_: Throwable) {}
+            gpuDelegate = null
+            usingGpu = false
+        }
         val cpuOptions = Interpreter.Options().apply {
             setNumThreads(4)
             setUseXNNPACK(true)
@@ -153,10 +180,11 @@ class NativeDepthEngine(
             if (v > rawMax) rawMax = v
         }
         val rawRange = max(1e-5f, rawMax - rawMin)
+        val normMap = FloatArray(inputSize * inputSize)
         for (i in rawMap.indices) {
-            lastNormMap[i] = ((rawMap[i] - rawMin) / rawRange).coerceIn(0f, 1f)
+            normMap[i] = ((rawMap[i] - rawMin) / rawRange).coerceIn(0f, 1f)
         }
-        hasDepthMap = true
+        publishedNormMap = normMap
 
         // Gezinilebilir orta dikey bant (y: %22 .. %84 -> tavanı ve ayak ucunu hariç tut)
         val yStart = (inputSize * 0.22f).toInt()
@@ -164,10 +192,10 @@ class NativeDepthEngine(
         val xThird1 = inputSize / 3
         val xThird2 = (inputSize * 2) / 3
 
-        val sceneMedian = sampleZonePercentile(0, inputSize, yStart, yEnd, 0.50f, lastNormMap)
-        val leftNorm = sampleZonePercentile(0, xThird1, yStart, yEnd, 0.88f, lastNormMap)
-        val centerNorm = sampleZonePercentile(xThird1, xThird2, yStart, yEnd, 0.88f, lastNormMap)
-        val rightNorm = sampleZonePercentile(xThird2, inputSize, yStart, yEnd, 0.88f, lastNormMap)
+        val sceneMedian = sampleZonePercentile(0, inputSize, yStart, yEnd, 0.50f, normMap)
+        val leftNorm = sampleZonePercentile(0, xThird1, yStart, yEnd, 0.88f, normMap)
+        val centerNorm = sampleZonePercentile(xThird1, xThird2, yStart, yEnd, 0.88f, normMap)
+        val rightNorm = sampleZonePercentile(xThird2, inputSize, yStart, yEnd, 0.88f, normMap)
 
         val leftRaw = sampleZonePercentile(0, xThird1, yStart, yEnd, 0.88f, rawMap)
         val centerRaw = sampleZonePercentile(xThird1, xThird2, yStart, yEnd, 0.88f, rawMap)
@@ -227,16 +255,16 @@ class NativeDepthEngine(
 
         val unknownObstacles = mutableListOf<Map<String, Any>>()
         if (hasCloseLeft) {
-            buildUnknownBox(0, xThird1, yStart, yEnd, smoothLeft)?.let { unknownObstacles.add(it) }
+            buildUnknownBox(0, xThird1, yStart, yEnd, smoothLeft, normMap)?.let { unknownObstacles.add(it) }
         }
         if (hasCloseCenter) {
-            buildUnknownBox(xThird1, xThird2, yStart, yEnd, smoothCenter)?.let { unknownObstacles.add(it) }
+            buildUnknownBox(xThird1, xThird2, yStart, yEnd, smoothCenter, normMap)?.let { unknownObstacles.add(it) }
         }
         if (hasCloseRight) {
-            buildUnknownBox(xThird2, inputSize, yStart, yEnd, smoothRight)?.let { unknownObstacles.add(it) }
+            buildUnknownBox(xThird2, inputSize, yStart, yEnd, smoothRight, normMap)?.let { unknownObstacles.add(it) }
         }
 
-        val stairConfidence = computeStairConfidence(lumaGrid, lastNormMap)
+        val stairConfidence = computeStairConfidence(lumaGrid, normMap)
         val crosswalkConfidence = computeCrosswalkConfidence(lumaGrid, avgLuma)
 
         lastSummary = mapOf(
@@ -261,7 +289,7 @@ class NativeDepthEngine(
      * ([0.0 uzak .. 1.0 çok yakın]) döndürür.
      */
     fun sampleBoxProximity(left: Float, top: Float, right: Float, bottom: Float): Float? {
-        if (!hasDepthMap) return null
+        val normMap = publishedNormMap ?: return null
         val w = right - left
         val h = bottom - top
         if (w <= 0f || h <= 0f) return null
@@ -271,7 +299,7 @@ class NativeDepthEngine(
         val y0 = ((top + h * 0.20f) * inputSize).toInt().coerceIn(0, inputSize - 1)
         val y1 = ((bottom - h * 0.20f) * inputSize).toInt().coerceIn(y0 + 1, inputSize)
 
-        return sampleZonePercentile(x0, x1, y0, y1, 0.75f, lastNormMap)
+        return sampleZonePercentile(x0, x1, y0, y1, 0.75f, normMap)
     }
 
     private fun buildUnknownBox(
@@ -279,7 +307,8 @@ class NativeDepthEngine(
         x1: Int,
         y0: Int,
         y1: Int,
-        zoneProx: Float
+        zoneProx: Float,
+        normMap: FloatArray
     ): Map<String, Any>? {
         val threshold = max(0.65f, zoneProx - 0.12f)
         var minX = x1
@@ -291,7 +320,7 @@ class NativeDepthEngine(
         for (y in y0 until y1 step 2) {
             val rowOff = y * inputSize
             for (x in x0 until x1 step 2) {
-                if (lastNormMap[rowOff + x] >= threshold) {
+                if (normMap[rowOff + x] >= threshold) {
                     if (x < minX) minX = x
                     if (x > maxX) maxX = x
                     if (y < minY) minY = y

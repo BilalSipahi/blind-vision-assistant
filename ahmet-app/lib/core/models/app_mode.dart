@@ -37,4 +37,17 @@ enum AppMode {
         return AppMode.objectDetection;
     }
   }
+
+  AppMode get previous {
+    switch (this) {
+      case AppMode.objectDetection:
+        return AppMode.currencyRecognition;
+      case AppMode.detailedDescription:
+        return AppMode.objectDetection;
+      case AppMode.textReading:
+        return AppMode.detailedDescription;
+      case AppMode.currencyRecognition:
+        return AppMode.textReading;
+    }
+  }
 }
