@@ -39,8 +39,9 @@ void main() {
       expect(alert.urgency, AlertUrgency.critical);
       expect(alert.shouldVibrate, isTrue);
       expect(alert.shouldSpeak, isTrue);
-      expect(alert.spokenMessage, contains('Dikkat!'));
-      expect(alert.spokenMessage, contains('0.9 metrede sandalye'));
+      expect(alert.spokenMessage, contains('Dikkat'));
+      expect(alert.spokenMessage, contains('sandalye'));
+      expect(alert.spokenMessage, contains('0.9 metre'));
     });
 
     test('kamera hiçbir nesne görmese bile JSN-SR04T < 120 cm okuyunca cam kapı / şeffaf engel uyarısı verir', () {
@@ -66,7 +67,8 @@ void main() {
       expect(alert.shouldVibrate, isTrue);
       expect(alert.shouldPlaySonar, isTrue);
       expect(alert.azimuth, 0.0);
-      expect(alert.spokenMessage, contains('0.7 metrede engel'));
+      expect(alert.spokenMessage, contains('engel'));
+      expect(alert.spokenMessage, contains('0.7 metre'));
     });
 
     test('orta mesafe (200–350 cm) nesnelerde bilişsel yük için konuşmaz, sadece 3B sonar üretir', () {
@@ -128,12 +130,14 @@ void main() {
       expect(alert.azimuth, lessThan(-0.5));
     });
 
-    test('aynı nesne cooldown süresi (3.5 sn) içinde tekrar konuşmaz, yön/mesafe değişince konuşur', () {
+    test('aynı sabit nesne en fazla 3 kez tekrar edilir sonra beklenir; yön veya mesafe değişince tekrar konuşur', () {
       final engine = DecisionEngine();
       final t0 = DateTime(2026, 12, 5, 15, 0, 0);
       final t1 = t0.add(const Duration(seconds: 1));
       final t2 = t0.add(const Duration(seconds: 4));
       final t3 = t0.add(const Duration(seconds: 8));
+      final t4 = t0.add(const Duration(seconds: 12));
+      final t5 = t0.add(const Duration(seconds: 16));
 
       final cup = DetectionResult.fromCenter(
         label: 'bardak',
@@ -141,7 +145,7 @@ void main() {
         cx: 0.50,
         cy: 0.50,
         w: 0.35,
-        h: 0.35, // 0.1225 -> 140 cm (high)
+        h: 0.35, // 140 cm (high)
       );
       final cupMovedLeft = DetectionResult.fromCenter(
         label: 'bardak',
@@ -153,17 +157,18 @@ void main() {
       );
 
       final first = engine.evaluate(detections: <DetectionResult>[cup], now: t0);
-      final second = engine.evaluate(detections: <DetectionResult>[cup], now: t1);
-      final thirdSamePosition = engine.evaluate(detections: <DetectionResult>[cup], now: t2);
-      final thirdMoved = engine.evaluate(detections: <DetectionResult>[cupMovedLeft], now: t2);
-      final fourthAfterDuplicateWindow = engine.evaluate(detections: <DetectionResult>[cup], now: t3);
+      final tooSoon = engine.evaluate(detections: <DetectionResult>[cup], now: t1);
+      final second = engine.evaluate(detections: <DetectionResult>[cup], now: t2);
+      final third = engine.evaluate(detections: <DetectionResult>[cup], now: t3);
+      final fourthSilenced = engine.evaluate(detections: <DetectionResult>[cup], now: t4);
+      final movedResets = engine.evaluate(detections: <DetectionResult>[cupMovedLeft], now: t5);
 
       expect(first!.shouldSpeak, isTrue);
-      expect(second!.shouldSpeak, isFalse);
-      expect(second.shouldPlaySonar, isTrue);
-      expect(thirdSamePosition!.shouldSpeak, isFalse); // aynı cümle 2x cooldown içinde tekrarlanmaz
-      expect(thirdMoved!.shouldSpeak, isTrue); // yön değişince 3.5 sn sonra konuşur
-      expect(fourthAfterDuplicateWindow!.shouldSpeak, isTrue);
+      expect(tooSoon!.shouldSpeak, isFalse);
+      expect(second!.shouldSpeak, isTrue); // 2. tekrar
+      expect(third!.shouldSpeak, isTrue); // 3. tekrar
+      expect(fourthSilenced!.shouldSpeak, isFalse); // 3 tekrardan sonra kullanıcı beklenir!
+      expect(movedResets!.shouldSpeak, isTrue); // yön değişince tekrar konuşur!
     });
 
     test('Open Images V7 merdiven, kapı, masa, tabure ve raf sınıflarını doğru tanır ve merdivene kritik öncelik verir', () {
@@ -240,7 +245,7 @@ void main() {
       expect(alert!.objectLabel, 'yakın nesne');
       expect(alert.directionText, 'Solunda');
       expect(alert.azimuth, lessThan(-0.5));
-      expect(alert.spokenMessage, contains('Solunda yakın nesne var'));
+      expect(alert.spokenMessage!.toLowerCase(), contains('solunda yakın nesne var'));
     });
 
     test('sözlükte olmayan büyük bir YOLO nesnesi "nesne" olarak bildirilir, kıyafet/yüz alt etiketleri filtrelenir', () {
@@ -384,6 +389,114 @@ void main() {
       expect(second.shouldSpeak, isTrue);
       expect(second.spokenMessage, contains('Sağında'));
       expect(second.spokenMessage, contains('sandalye'));
+    });
+
+    test('Serbest Yol Rehberi (#1): ön kapalıyken açık yan koridoru kısa cümleye ekler', () {
+      final engine = DecisionEngine();
+      final now = DateTime(2026, 12, 7, 19, 30, 0);
+
+      final frontDesk = DetectionResult.fromCenter(
+        label: 'Desk',
+        confidence: 0.72,
+        cx: 0.50,
+        cy: 0.55,
+        w: 0.45,
+        h: 0.45, // critical <100 cm
+      );
+      const rightOpenDepth = DepthZoneSummary(
+        leftProximity: 0.72,
+        centerProximity: 0.78,
+        rightProximity: 0.30,
+        hasCloseLeft: true,
+        hasCloseCenter: true,
+        hasCloseRight: false,
+        openDirection: 'right',
+      );
+
+      final alert = engine.evaluate(
+        detections: <DetectionResult>[frontDesk],
+        depthSummary: rightOpenDepth,
+        now: now,
+      );
+      expect(alert, isNotNull);
+      expect(alert!.spokenMessage, contains('masa'));
+      expect(alert.spokenMessage, contains('Sağ taraf açık'));
+    });
+
+    test('Trafik ışığı rengi ve yaya geçidi (#5) ek mod olmadan doğrudan anons edilir', () {
+      final engine = DecisionEngine();
+      final t0 = DateTime(2026, 12, 7, 19, 30, 0);
+      final t1 = t0.add(const Duration(seconds: 1));
+
+      final redLight = DetectionResult.fromCenter(
+        label: 'Traffic light',
+        confidence: 0.65,
+        cx: 0.50,
+        cy: 0.25,
+        w: 0.08,
+        h: 0.16,
+        trafficLightColor: 'red',
+      );
+      final redAlert = engine.evaluate(detections: <DetectionResult>[redLight], now: t0);
+      expect(redAlert!.spokenMessage, 'Karşıda kırmızı ışık, bekle.');
+      expect(redAlert.urgency, AlertUrgency.critical);
+
+      final crosswalkAlert = engine.evaluate(
+        detections: const <DetectionResult>[],
+        depthSummary: const DepthZoneSummary(
+          leftProximity: 0.2,
+          centerProximity: 0.2,
+          rightProximity: 0.2,
+          hasCloseLeft: false,
+          hasCloseCenter: false,
+          hasCloseRight: false,
+          crosswalkConfidence: 0.80,
+        ),
+        now: t1,
+      );
+      expect(crosswalkAlert!.spokenMessage, contains('yaya geçidi'));
+    });
+
+    test('Detaylı Çevre Tarifi (#2) %100 çevrimdışı saat yönü, açık koridor ve OCR özeti üretir', () {
+      final engine = DecisionEngine();
+      final now = DateTime(2026, 12, 7, 19, 30, 0);
+
+      final summary = engine.buildDetailedSceneDescription(
+        detections: <DetectionResult>[
+          DetectionResult.fromCenter(
+            label: 'Table',
+            confidence: 0.80,
+            cx: 0.20,
+            cy: 0.55,
+            w: 0.30,
+            h: 0.30,
+          ),
+          DetectionResult.fromCenter(
+            label: 'Door',
+            confidence: 0.70,
+            cx: 0.52,
+            cy: 0.50,
+            w: 0.25,
+            h: 0.40,
+          ),
+        ],
+        depthSummary: const DepthZoneSummary(
+          leftProximity: 0.70,
+          centerProximity: 0.68,
+          rightProximity: 0.28,
+          hasCloseLeft: true,
+          hasCloseCenter: true,
+          hasCloseRight: false,
+          openDirection: 'right',
+        ),
+        ocrRawText: 'ÇIKIŞ KAPISI',
+        now: now,
+      );
+
+      expect(summary, contains('masa'));
+      expect(summary, contains('kapı'));
+      expect(summary, contains('sağ taraf yürümeye açık'));
+      expect(summary, contains('ÇIKIŞ KAPISI'));
     });
   });
 }

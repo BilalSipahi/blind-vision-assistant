@@ -9,6 +9,7 @@ class DetectionResult {
     required this.bottom,
     this.depthProximity,
     this.isUnknownObstacle = false,
+    this.trafficLightColor,
   });
 
   /// labels_oiv7.txt dosyasından gelen ham etiket veya "tanımlanamayan engel".
@@ -29,6 +30,10 @@ class DetectionResult {
 
   /// YOLO tanımlayamadığı halde derinlik haritasıyla yakalanan genel engel mi?
   final bool isUnknownObstacle;
+
+  /// Trafik ışığı tespit edildiğinde cihaz içi HSV renk analizi sonucu:
+  /// `'red'`, `'yellow'`, `'green'` veya `null`.
+  final String? trafficLightColor;
 
   double get normalizedCenterX => ((left + right) / 2.0).clamp(0.0, 1.0);
   double get normalizedCenterY => ((top + bottom) / 2.0).clamp(0.0, 1.0);
@@ -58,6 +63,18 @@ class DetectionResult {
     return 'Önünde';
   }
 
+  /// Dikey yükseklik konumu: ayak/zemin hizası (`yerde`), baş/üst hiza (`üstte`)
+  /// veya normal gövde hizası (`null`).
+  String? get verticalHint {
+    if (bottom >= 0.86 && normalizedCenterY >= 0.68 && height <= 0.50) {
+      return 'yerde';
+    }
+    if (bottom <= 0.40 && normalizedCenterY <= 0.28) {
+      return 'üstte';
+    }
+    return null;
+  }
+
   factory DetectionResult.fromCenter({
     required String label,
     required double confidence,
@@ -67,6 +84,7 @@ class DetectionResult {
     required double h,
     double? depthProximity,
     bool isUnknownObstacle = false,
+    String? trafficLightColor,
   }) {
     return DetectionResult(
       label: label,
@@ -77,6 +95,7 @@ class DetectionResult {
       bottom: (cy + h / 2.0).clamp(0.0, 1.0),
       depthProximity: depthProximity,
       isUnknownObstacle: isUnknownObstacle,
+      trafficLightColor: trafficLightColor,
     );
   }
 }

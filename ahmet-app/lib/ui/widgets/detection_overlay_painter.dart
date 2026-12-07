@@ -61,12 +61,23 @@ class DetectionOverlayPainter extends CustomPainter {
       );
 
       final isStairs = displayName == 'merdiven';
+      final isTrafficRed =
+          displayName == 'trafik ışığı' && det.trafficLightColor == 'red';
+      final isTrafficGreen =
+          displayName == 'trafik ışığı' && det.trafficLightColor == 'green';
+      final isTrafficYellow =
+          displayName == 'trafik ışığı' && det.trafficLightColor == 'yellow';
       final isTopAlert =
           activeAlert != null && activeAlert!.objectLabel == displayName;
       final Color strokeColor;
       if (isStairs ||
+          isTrafficRed ||
           (isTopAlert && activeAlert!.urgency == AlertUrgency.critical)) {
         strokeColor = const Color(0xFFFF1744);
+      } else if (isTrafficGreen) {
+        strokeColor = const Color(0xFF00E676);
+      } else if (isTrafficYellow) {
+        strokeColor = const Color(0xFFFFD600);
       } else if (isTopAlert) {
         strokeColor = const Color(0xFFFFD600);
       } else if (displayName == 'nesne') {
@@ -78,7 +89,8 @@ class DetectionOverlayPainter extends CustomPainter {
       final paint = Paint()
         ..color = strokeColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = (isTopAlert || isStairs ? 4.0 : 2.5) * scaleFactor;
+        ..strokeWidth = (isTopAlert || isStairs || isTrafficRed ? 4.0 : 2.5) *
+            scaleFactor;
 
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, Radius.circular(8 * scaleFactor)),
@@ -86,7 +98,14 @@ class DetectionOverlayPainter extends CustomPainter {
       );
 
       final confPct = (det.confidence * 100).round();
-      _drawTag(canvas, size, rect, '$displayName %$confPct', strokeColor, scaleFactor);
+      final tagLabel = isTrafficRed
+          ? 'KIRMIZI IŞIK'
+          : isTrafficGreen
+              ? 'YEŞİL IŞIK'
+              : isTrafficYellow
+                  ? 'SARI IŞIK'
+                  : '$displayName %$confPct';
+      _drawTag(canvas, size, rect, tagLabel, strokeColor, scaleFactor);
     }
   }
 

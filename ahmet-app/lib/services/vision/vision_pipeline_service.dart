@@ -26,6 +26,9 @@ class VisionPipelineService {
   AppMode _activeMode = AppMode.objectDetection;
   bool _isStreaming = false;
   bool _yoloReady = false;
+  bool _isTorchOn = false;
+  DateTime _lastAuxOcrAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastAuxYoloAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   List<DetectionResult> _latestDetections = const <DetectionResult>[];
   DepthZoneSummary? _latestDepthSummary;
@@ -46,6 +49,7 @@ class VisionPipelineService {
   CameraController? get cameraController => _cameraController;
   bool get isCameraReady => _cameraController?.value.isInitialized ?? false;
   bool get isYoloReady => _yoloReady;
+  bool get isTorchOn => _isTorchOn;
   AppMode get activeMode => _activeMode;
   List<DetectionResult> get latestDetections => _latestDetections;
   DepthZoneSummary? get latestDepthSummary => _latestDepthSummary;
@@ -59,6 +63,22 @@ class VisionPipelineService {
 
   void setMode(AppMode mode) {
     _activeMode = mode;
+  }
+
+  /// Arka kamera fenerini (flaş/torch) açar veya kapatır.
+  Future<bool> setTorchEnabled(bool enabled) async {
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) {
+      _isTorchOn = false;
+      return false;
+    }
+    try {
+      await controller.setFlashMode(enabled ? FlashMode.torch : FlashMode.off);
+      _isTorchOn = enabled;
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Arka kamerayı hemen açar; Native Android Çift Yapay Zeka (YOLOv8n-OIV7 + MiDaS)
@@ -121,7 +141,10 @@ class VisionPipelineService {
   }
 
   void _handleFrame(CameraImage frame, int orientation) {
-    if (_activeMode == AppMode.objectDetection) {
+    final now = DateTime.now();
+
+    if (_activeMode == AppMode.objectDetection ||
+        _activeMode == AppMode.detailedDescription) {
       _yoloService
           .detectCameraFrame(frame, sensorOrientation: orientation)
           .then((analysis) {
@@ -133,6 +156,19 @@ class VisionPipelineService {
           _analysisController.add(analysis);
         }
       });
+
+      // Detaylı Çevre Tarifi modunda her ~1.4 sn'de bir canlı OCR de çalıştır (%100 çevrimdışı)
+      if (_activeMode == AppMode.detailedDescription &&
+          now.difference(_lastAuxOcrAt) >= const Duration(milliseconds: 1400)) {
+        _lastAuxOcrAt = now;
+        _ocrService
+            .processCameraImage(frame, sensorOrientation: orientation)
+            .then((ocrResult) {
+          if (ocrResult != null && ocrResult.rawFullText.isNotEmpty) {
+            _latestOcrRawText = ocrResult.rawFullText;
+          }
+        });
+      }
     } else {
       // Metin Okuma veya TL Para Tanıma modunda ML Kit On-Device OCR çalışır.
       _ocrService
@@ -145,6 +181,23 @@ class VisionPipelineService {
           _ocrController.add(ocrResult);
         }
       });
+
+      // Metin/OCR kamerasında ek mod açmadan trafik ışığı rengi ve yaya geçidi
+      // kontrolünü doğrudan yürüt (~700 ms aralıkla).
+      if (_activeMode == AppMode.textReading &&
+          now.difference(_lastAuxYoloAt) >= const Duration(milliseconds: 700)) {
+        _lastAuxYoloAt = now;
+        _yoloService
+            .detectCameraFrame(frame, sensorOrientation: orientation)
+            .then((analysis) {
+          if (analysis == null) return;
+          _latestDetections = analysis.detections;
+          _latestDepthSummary = analysis.depthSummary;
+          if (!_analysisController.isClosed) {
+            _analysisController.add(analysis);
+          }
+        });
+      }
     }
   }
 

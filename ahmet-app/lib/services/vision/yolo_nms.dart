@@ -87,6 +87,7 @@ class YoloPostProcessor {
           bottom: bottom.clamp(0.0, 1.0),
           depthProximity: (item['depthProximity'] as num?)?.toDouble().clamp(0.0, 1.0),
           isUnknownObstacle: item['isUnknownObstacle'] == true,
+          trafficLightColor: item['trafficLightColor']?.toString(),
         ),
       );
     }

@@ -157,6 +157,39 @@ class BinauralSynthesizer {
     return out.toBytes();
   }
 
+  /// Telefon yere düştüğünde görme engelli kullanıcının ses yönünü takip ederek
+  /// cihazı kolayca bulmasını sağlayan yüksek ve ayırt edici çift tonlu bulucu sinyal.
+  Uint8List synthesizeDropBeaconWav({int durationMs = 520}) {
+    final numFrames = ((sampleRate * durationMs) / 1000.0).round();
+    final dataByteLength = numFrames * 4;
+    final out = BytesBuilder(copy: false);
+    out.add(_buildWavHeader(dataByteLength));
+
+    final sampleData = ByteData(dataByteLength);
+    var offset = 0;
+    final half = numFrames ~/ 2;
+    for (var n = 0; n < numFrames; n++) {
+      final isSecondHalf = n >= half;
+      final localN = isSecondHalf ? (n - half) : n;
+      final segLen = isSecondHalf ? (numFrames - half) : half;
+      final env = 0.5 * (1.0 - math.cos((2.0 * math.pi * localN) / (segLen - 1)));
+      final freq = isSecondHalf ? 1760.0 : 1175.0;
+      final t = n / sampleRate;
+      final wave = (math.sin(2.0 * math.pi * freq * t) * 0.72 +
+              math.sin(2.0 * math.pi * (freq * 2.0) * t) * 0.28) *
+          env *
+          0.92;
+      final s16 = (wave * 32767.0).round().clamp(-32767, 32767);
+      sampleData.setInt16(offset, s16, Endian.little);
+      offset += 2;
+      sampleData.setInt16(offset, s16, Endian.little);
+      offset += 2;
+    }
+
+    out.add(sampleData.buffer.asUint8List());
+    return out.toBytes();
+  }
+
   double _sampleWave(
     int index,
     int totalFrames,

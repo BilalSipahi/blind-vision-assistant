@@ -1,8 +1,12 @@
-/// Uygulamanın ekrana kısa dokunmayla geçiş yapılan ana algılama modları.
+/// Uygulamanın ekrana iki kez dokunmayla geçiş yapılan ana algılama modları.
 enum AppMode {
   objectDetection(
     title: 'Nesne ve Engel Tespiti',
     spokenAnnouncement: 'Nesne ve engel tespiti modu devrede.',
+  ),
+  detailedDescription(
+    title: 'Detaylı Çevre Tarifi',
+    spokenAnnouncement: 'Detaylı çevre tarifi modu devrede.',
   ),
   textReading(
     title: 'Metin ve İlaç Okuma',
@@ -24,6 +28,8 @@ enum AppMode {
   AppMode get next {
     switch (this) {
       case AppMode.objectDetection:
+        return AppMode.detailedDescription;
+      case AppMode.detailedDescription:
         return AppMode.textReading;
       case AppMode.textReading:
         return AppMode.currencyRecognition;

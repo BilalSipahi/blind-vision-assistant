@@ -2,21 +2,22 @@ import '../models/depth_zone_summary.dart';
 import '../models/detection_result.dart';
 import '../models/obstacle_alert.dart';
 import '../models/sensor_reading.dart';
+import 'scene_tracker.dart';
+import 'text_cleaner.dart';
 
 /// YOLOv8n-OIV7 (601 sınıf) + MiDaS v2.1 Small Monoküler Derinlik +
-/// ESP32 JSN-SR04T Ultrasonik Sensör Füzyonu + Öncelik Kuyruğu Karar Motoru.
+/// ESP32 JSN-SR04T Ultrasonik Sensör Füzyonu + Zamansal Sahne Takipçisi (`SceneTracker`)
+/// + Öncelik Kuyruğu Karar Motoru.
 ///
-/// Görme engelli güvenliği için 4 katmanlı koruma sağlar:
-/// 1. **Yapısal Tehlike Önceliği:** Merdiven (`Stairs` + geometrik basamak
-///    analizi), kapı, masa/tezgah, raf, tırabzan ve direkler en üst önceliktedir.
-/// 2. **Sınıfsız Bilinmeyen Engel Koruması:** YOLO hiçbir sınıfı tanıyamasa bile
-///    MiDaS derinlik haritası Sol/Orta/Sağ bölgede yaklaşan her katı kütleyi
-///    "yakın nesne/engel" olarak bildirir (yanındaki masa, duvar, raf dahil).
-/// 3. **Kısmi/Bilinmeyen YOLO Sınıfı Yedeği:** Sözlükte olmayan ama yakın/büyük
-///    bir nesne tespit edilirse (vücut parçası/kıyafet alt etiketleri hariç)
-///    "nesne" olarak kullanıcıya bildirilir.
-/// 4. **ESP32 JSN-SR04T Cam/Şeffaf Engel Füzyonu:** Bağlıysa merkez mesafeyi
-///    gerçek santimetreyle kalibre eder ve cam kapıları yakalar.
+/// Görme engelli güvenliği için hız ve kesinlik odaklı koruma sağlar:
+/// 1. **Kesintisiz & Kısa Ön-Yüklemeli Uyarılar:** *"Dikkat, önünde masa, 0.8 metre. Sağ taraf açık."*
+/// 2. **Durgunluk 3-Tekrar-Sonra-Bekle Kuralı:** Sabit durulan aynı nesneyi kullanıcı
+///    duyamamış olabilir diye en fazla 3 kez tekrarlar, ardından hareket veya mesafe
+///    değişikliği olana kadar sessizce bekler.
+/// 3. **Yapısal Tehlike & Dış Mekan Koruması:** Merdiven, kapı, trafik ışığı rengi
+///    (kırmızı/sarı/yeşil) ve yaya geçidi doğrudan kamera akışında algılanır.
+/// 4. **Serbest Yol Rehberi & Sınıfsız Derinlik:** Ön kapalıysa açık yan koridoru söyler;
+///    YOLO tanıyamasa bile MiDaS Sol/Orta/Sağ yakın kütleyi "yakın nesne" olarak bildirir.
 class DecisionEngine {
   DecisionEngine({
     this.criticalDistanceCm = 100,
@@ -24,23 +25,23 @@ class DecisionEngine {
     this.mediumDistanceCm = 350,
     this.transparentObstacleThresholdCm = 120,
     this.stairConfidenceThreshold = 0.65,
+    this.crosswalkConfidenceThreshold = 0.65,
     this.standardCooldown = const Duration(milliseconds: 3500),
-    this.criticalCooldown = const Duration(milliseconds: 1200),
-  });
+    this.criticalCooldown = const Duration(milliseconds: 2200),
+    SceneTracker? tracker,
+  }) : _tracker = tracker ?? SceneTracker();
 
   final int criticalDistanceCm;
   final int highDistanceCm;
   final int mediumDistanceCm;
   final int transparentObstacleThresholdCm;
   final double stairConfidenceThreshold;
+  final double crosswalkConfidenceThreshold;
   final Duration standardCooldown;
   final Duration criticalCooldown;
+  final SceneTracker _tracker;
 
-  final Map<String, DateTime> _lastSpokenByObject = <String, DateTime>{};
-  DateTime? _lastTransparentAlertTime;
-  DateTime? _lastStairAlertTime;
-  DateTime? _lastUnknownDepthAlertTime;
-  String? _lastSpokenAnnouncement;
+  SceneTracker get tracker => _tracker;
 
   /// Open Images V7 (601 sınıf) + COCO etiketleri için görme engelli Türkçe sözlüğü.
   static const Map<String, String> validMeaningfulObjects = <String, String>{
@@ -313,9 +314,9 @@ class DecisionEngine {
   /// Anlık YOLO tespitleri, MiDaS monoküler derinlik özeti ve ESP32 ultrasonik
   /// sensör okuması üzerinden en yüksek öncelikli [ObstacleAlert] çıktısını üretir.
   ///
-  /// [speechChannelBusy] `true` ise (başka bir cümle konuşuluyorsa) acil olmayan
-  /// nesnelerin bekleme süresi (cooldown) boşa yakılmaz; ses kanalı boşaldığı
-  /// ilk karede kullanıcıya hemen bildirilir.
+  /// [speechChannelBusy] `true` ise (herhangi bir cümle konuşuluyorsa) HİÇBİR
+  /// uyarının tekrar sayacı veya bekleme süresi yakılmaz; mevcut cümle %100
+  /// bittiği ilk karede en güncel engel eksiksiz okunur.
   ObstacleAlert? evaluate({
     required List<DetectionResult> detections,
     SensorReading? sensorReading,
@@ -328,8 +329,9 @@ class DecisionEngine {
         sensorReading != null && sensorReading.isFresh(now: currentTime);
     final ultrasonicCm = hasFreshUltrasonic ? sensorReading.filteredCm : -1;
 
-    // 1. Aday listesini oluştur (Bilinen sınıflar + güvenilir bilinmeyen YOLO nesneleri)
-    final candidates = <_ScoredCandidate>[];
+    // 1. Ham adayları sınıf-duyarlı eşiklerle topla
+    final rawCandidates =
+        <({DetectionResult detection, String turkishLabel, int rawDistanceCm})>[];
 
     for (final det in detections) {
       final isKnown = getDisplayLabel(det.label) != null;
@@ -355,14 +357,46 @@ class DecisionEngine {
               depthProximity: det.depthProximity,
             );
 
-      if (distanceCm <= 0 || distanceCm > mediumDistanceCm) continue;
+      // Trafik ışığı uzak olsa bile (4.5 m'ye kadar) rengi biliniyorsa bildir
+      final isTrafficLightWithColor =
+          turkishLabel == 'trafik ışığı' && det.trafficLightColor != null;
+      if (!isTrafficLightWithColor &&
+          (distanceCm <= 0 || distanceCm > mediumDistanceCm)) {
+        continue;
+      }
+
+      rawCandidates.add((
+        detection: det,
+        turkishLabel: turkishLabel,
+        rawDistanceCm: distanceCm.clamp(25, 450),
+      ));
+    }
+
+    // 2. Zamansal doğrulama + çakışan etiket birleştirme + EMA mesafe yumuşatma
+    final tracked = _tracker.updateAndFilter(
+      rawCandidates: rawCandidates,
+      now: currentTime,
+    );
+
+    final candidates = <_ScoredCandidate>[];
+    for (final item in tracked) {
+      final det = item.detection;
+      final turkishLabel = item.turkishLabel;
+      final isCenterCone =
+          det.normalizedCenterX >= 0.30 && det.normalizedCenterX <= 0.70;
+      final useUltrasonic = isCenterCone && hasFreshUltrasonic;
+      final distanceCm = useUltrasonic ? ultrasonicCm : item.smoothedDistanceCm;
 
       final isStairs = turkishLabel == 'merdiven';
+      final isColoredTrafficLight =
+          turkishLabel == 'trafik ışığı' && det.trafficLightColor != null;
       var urgency = _urgencyForDistance(distanceCm);
-      // Merdiven tespit edildiğinde (3.5 metreye kadar bile olsa) en az YÜKSEK,
-      // 1.8 metreden yakınsa ACİL öncelik ver.
       if (isStairs) {
         urgency = distanceCm <= 180 ? AlertUrgency.critical : AlertUrgency.high;
+      } else if (isColoredTrafficLight) {
+        urgency = det.trafficLightColor == 'red'
+            ? AlertUrgency.critical
+            : AlertUrgency.high;
       }
 
       candidates.add(
@@ -372,26 +406,37 @@ class DecisionEngine {
           distanceCm: distanceCm,
           urgency: urgency,
           isUltrasonicFused: useUltrasonic,
-          isPriorityHazard: isStairs || turkishLabel == 'kapı',
+          isPriorityHazard:
+              isStairs || turkishLabel == 'kapı' || isColoredTrafficLight,
         ),
       );
     }
 
-    // 2. GEOMETRİK + DERİNLİK MERDİVEN KORUMASI:
-    // YOLO henüz merdiven kutusu çizemese bile (ör. doğrudan aşağı bakarken)
-    // basamak kenar + derinlik gradyan dedektörü yüksek güven veriyorsa ACİL uyar!
+    // 3. GEOMETRİK + DERİNLİK MERDİVEN KORUMASI:
     final yoloAlreadySawStairs =
         candidates.any((c) => c.turkishLabel == 'merdiven');
     if (!yoloAlreadySawStairs &&
         depthSummary != null &&
         depthSummary.stairConfidence >= stairConfidenceThreshold) {
-      final canSpeak = _lastStairAlertTime == null ||
-          currentTime.difference(_lastStairAlertTime!) >=
-              const Duration(milliseconds: 2500);
+      const stairKey = '__geo_stairs__';
       String? msg;
-      if (canSpeak) {
-        _lastStairAlertTime = currentTime;
-        msg = 'Dikkat! Önünde merdiven veya basamak var';
+      if (!speechChannelBusy &&
+          _tracker.canAnnounce(
+            objectKey: stairKey,
+            direction: 'Önünde',
+            distanceCm: 95,
+            cooldown: const Duration(milliseconds: 2600),
+            now: currentTime,
+          )) {
+        _tracker.recordSpoken(
+          objectKey: stairKey,
+          direction: 'Önünde',
+          distanceCm: 95,
+          now: currentTime,
+        );
+        msg = 'Dikkat, önünde merdiven var.';
+      } else {
+        _tracker.markSeen(stairKey, currentTime);
       }
       return ObstacleAlert(
         objectLabel: 'merdiven',
@@ -408,7 +453,7 @@ class DecisionEngine {
       );
     }
 
-    // 3. ŞEFFAF ENGEL / KÖR NOKTA KORUMASI (ESP32 JSN-SR04T < 120 cm)
+    // 4. ŞEFFAF ENGEL / KÖR NOKTA KORUMASI (ESP32 JSN-SR04T < 120 cm)
     final centerHasCameraCandidate = candidates.any(
       (c) =>
           c.detection.normalizedCenterX >= 0.30 &&
@@ -418,18 +463,30 @@ class DecisionEngine {
     if (hasFreshUltrasonic &&
         ultrasonicCm <= transparentObstacleThresholdCm &&
         !centerHasCameraCandidate) {
+      const transparentKey = '__transparent_obstacle__';
+      _tracker.markSeen(transparentKey, currentTime);
       final urgency = _urgencyForDistance(ultrasonicCm);
-      final allowSpeech = urgency == AlertUrgency.critical || !speechChannelBusy;
-      final canSpeak = allowSpeech &&
-          (_lastTransparentAlertTime == null ||
-              currentTime.difference(_lastTransparentAlertTime!) >=
-                  criticalCooldown);
 
       String? message;
-      if (canSpeak) {
-        _lastTransparentAlertTime = currentTime;
-        final metersText = _formatMeters(ultrasonicCm);
-        message = 'Dikkat! Önünde $metersText metrede engel var';
+      if (!speechChannelBusy &&
+          _tracker.canAnnounce(
+            objectKey: transparentKey,
+            direction: 'Önünde',
+            distanceCm: ultrasonicCm,
+            cooldown: criticalCooldown,
+            now: currentTime,
+          )) {
+        _tracker.recordSpoken(
+          objectKey: transparentKey,
+          direction: 'Önünde',
+          distanceCm: ultrasonicCm,
+          now: currentTime,
+        );
+        final distText = formatTurkishDistance(ultrasonicCm);
+        final sideHint = depthSummary?.sideClearanceHint;
+        message = sideHint != null
+            ? 'Dikkat, önünde engel, $distText. $sideHint'
+            : 'Dikkat, önünde engel, $distText.';
       }
 
       return ObstacleAlert(
@@ -447,11 +504,7 @@ class DecisionEngine {
       );
     }
 
-    // 4. Öncelik Kuyruğu Sıralaması (Tanınan YOLO nesneleri her zaman değerlendirilir):
-    // 1) En yüksek tehlike seviyesi (critical > high > medium)
-    // 2) Yapısal tehlike önceliği (merdiven / kapı)
-    // 3) En yakın mesafe (cm)
-    // 4) Kamerada en fazla alan kaplayan nesne
+    // 5. Öncelik Kuyruğu Sıralaması:
     candidates.sort((a, b) {
       final urgencyCmp = b.urgency.weight.compareTo(a.urgency.weight);
       if (urgencyCmp != 0) return urgencyCmp;
@@ -463,7 +516,7 @@ class DecisionEngine {
       return b.detection.boxAreaRatio.compareTo(a.detection.boxAreaRatio);
     });
 
-    // 5. SINIFSIZ MİDAS DERİNLİK ENGEL ADAYINI HESAPLA (henüz cooldown yakma):
+    // 6. SINIFSIZ MİDAS DERİNLİK ENGEL ADAYI (henüz sayacı artırma)
     final depthFallback = depthSummary != null
         ? _evaluateUnknownDepthObstacle(
             depthSummary: depthSummary,
@@ -473,67 +526,94 @@ class DecisionEngine {
           )
         : null;
 
-    // 5a. YOLO hiçbir nesne görmediyse doğrudan MiDaS bilinmeyen engel uyarısını dön
+    // 6a. YOLO hiçbir nesne görmediyse: önce MiDaS yakın engel, yoksa yaya geçidi kontrolü
     if (candidates.isEmpty) {
-      if (depthFallback != null && depthFallback.shouldSpeak) {
-        _lastUnknownDepthAlertTime = currentTime;
+      if (depthFallback != null) {
+        if (depthFallback.shouldSpeak) {
+          _tracker.recordSpoken(
+            objectKey: '__depth_${depthFallback.directionText}__',
+            direction: depthFallback.directionText,
+            distanceCm: depthFallback.distanceCm,
+            now: currentTime,
+          );
+        }
+        return depthFallback;
       }
-      return depthFallback;
+      return _evaluateCrosswalk(depthSummary, currentTime, speechChannelBusy);
     }
 
-    // 5b. YOLO'da kritik (<100 cm) bir engel yokken MiDaS acil çarpma (<100 cm)
-    //     görüyorsa ve konuşmaya hazırsa öncelik ver; sessiz cooldown derinliği
-    //     asla tanınan YOLO nesnesini bastırmaz!
+    // 6b. YOLO'da kritik (<100 cm) engel yokken MiDaS acil (<100 cm) çarpma görüyorsa
     final hasCriticalYolo =
         candidates.any((c) => c.urgency == AlertUrgency.critical);
     if (depthFallback != null &&
         depthFallback.urgency == AlertUrgency.critical &&
         depthFallback.shouldSpeak &&
         !hasCriticalYolo) {
-      _lastUnknownDepthAlertTime = currentTime;
+      _tracker.recordSpoken(
+        objectKey: '__depth_${depthFallback.directionText}__',
+        direction: depthFallback.directionText,
+        distanceCm: depthFallback.distanceCm,
+        now: currentTime,
+      );
       return depthFallback;
     }
 
-    // 6. Konuşmaya hazır en yüksek öncelikli YOLO nesnesini seç:
-    //    İlk nesne cooldown içindeyse sıradaki diğer tanınan nesneleri de (örn.
-    //    soldaki masa ardından öndeki kapı veya sağdaki sandalye) kullanıcıya bildir.
+    // 7. Konuşmaya hazır en yüksek öncelikli YOLO nesnesini seç (3-tekrar-sonra-bekle kuralı!)
     _ScoredCandidate? chosenForSpeech;
     String? spokenMessage;
 
-    for (final candidate in candidates) {
-      final urgency = candidate.urgency;
-      if (urgency != AlertUrgency.critical && urgency != AlertUrgency.high) {
-        continue;
-      }
-      if (speechChannelBusy && urgency != AlertUrgency.critical) {
-        // Ses kanalı meşgulken normal anonsun cooldown'ını yakmadan bekle
+    if (!speechChannelBusy) {
+      for (final candidate in candidates) {
+        final urgency = candidate.urgency;
+        if (urgency != AlertUrgency.critical && urgency != AlertUrgency.high) {
+          continue;
+        }
+
+        final direction = candidate.detection.shortDirection;
+        final requiredCooldown =
+            urgency == AlertUrgency.critical ? criticalCooldown : standardCooldown;
+        final objectKey = candidate.turkishLabel == 'trafik ışığı' &&
+                candidate.detection.trafficLightColor != null
+            ? 'trafik_isigi_${candidate.detection.trafficLightColor}'
+            : candidate.turkishLabel;
+
+        if (!_tracker.canAnnounce(
+          objectKey: objectKey,
+          direction: direction,
+          distanceCm: candidate.distanceCm,
+          cooldown: requiredCooldown,
+          now: currentTime,
+        )) {
+          continue;
+        }
+
+        spokenMessage = _buildConciseAnnouncement(
+          candidate: candidate,
+          depthSummary: depthSummary,
+        );
+        chosenForSpeech = candidate;
+        _tracker.recordSpoken(
+          objectKey: objectKey,
+          direction: direction,
+          distanceCm: candidate.distanceCm,
+          now: currentTime,
+        );
         break;
       }
+    }
 
-      final requiredCooldown =
-          urgency == AlertUrgency.critical ? criticalCooldown : standardCooldown;
-      final lastSpoken = _lastSpokenByObject[candidate.turkishLabel];
-      final cooldownPassed = lastSpoken == null ||
-          currentTime.difference(lastSpoken) >= requiredCooldown;
-      if (!cooldownPassed) continue;
+    // Kadrajda görünmeye devam eden tüm adayları güncelle (yok olup dönme takibi için)
+    for (final c in candidates) {
+      _tracker.markSeen(c.turkishLabel, currentTime);
+    }
 
-      final direction = candidate.detection.shortDirection;
-      final metersText = _formatMeters(candidate.distanceCm);
-      final prefix = urgency == AlertUrgency.critical ? 'Dikkat! ' : '';
-      final candidateAnnouncement =
-          '$prefix$direction, $metersText metrede ${candidate.turkishLabel}';
-
-      final isDuplicateRecent =
-          candidateAnnouncement == _lastSpokenAnnouncement &&
-              lastSpoken != null &&
-              currentTime.difference(lastSpoken) < requiredCooldown * 2;
-      if (isDuplicateRecent) continue;
-
-      chosenForSpeech = candidate;
-      spokenMessage = candidateAnnouncement;
-      _lastSpokenByObject[candidate.turkishLabel] = currentTime;
-      _lastSpokenAnnouncement = candidateAnnouncement;
-      break;
+    // Eğer hiçbir YOLO adayı konuşmayacaksa ve önde yaya geçidi varsa bildir
+    if (spokenMessage == null) {
+      final crosswalk =
+          _evaluateCrosswalk(depthSummary, currentTime, speechChannelBusy);
+      if (crosswalk != null && crosswalk.shouldSpeak) {
+        return crosswalk;
+      }
     }
 
     final selected = chosenForSpeech ?? candidates.first;
@@ -555,23 +635,253 @@ class DecisionEngine {
     );
   }
 
+  /// Hızlı, kısa ve ön-yüklemeli normal seyir Türkçe anonsu üretir:
+  /// - Merdiven: `"Dikkat, önünde merdiven!"`
+  /// - Trafik ışığı: `"Karşıda kırmızı ışık, bekle."`
+  /// - Yakın/normal engel: `"Dikkat, önünde masa, 0.8 metre. Sağ taraf açık."`
+  String _buildConciseAnnouncement({
+    required _ScoredCandidate candidate,
+    required DepthZoneSummary? depthSummary,
+  }) {
+    final det = candidate.detection;
+    final label = candidate.turkishLabel;
+    final direction = det.shortDirection;
+
+    // Trafik ışığı rengi
+    if (label == 'trafik ışığı' && det.trafficLightColor != null) {
+      switch (det.trafficLightColor) {
+        case 'red':
+          return 'Karşıda kırmızı ışık, bekle.';
+        case 'green':
+          return 'Karşıda yeşil ışık.';
+        case 'yellow':
+          return 'Karşıda sarı ışık, dikkat.';
+      }
+    }
+
+    // Merdiven acil uyarısı
+    if (label == 'merdiven' && candidate.urgency == AlertUrgency.critical) {
+      return 'Dikkat, ${direction.toLowerCase()} merdiven!';
+    }
+
+    final distText = formatTurkishDistance(candidate.distanceCm);
+    final vertical = det.verticalHint;
+    final locationPart = vertical != null ? '$direction $vertical' : direction;
+    final prefix = candidate.urgency == AlertUrgency.critical ? 'Dikkat, ' : '';
+    final locFormatted = prefix.isNotEmpty
+        ? locationPart.toLowerCase()
+        : locationPart;
+
+    // Serbest Yol Rehberi (#1): Önümüz yakında kapalıysa yürümeye açık yan tarafı hemen ekle
+    final isFrontBlocked = direction == 'Önünde' && candidate.distanceCm <= 150;
+    final sideHint = isFrontBlocked ? depthSummary?.sideClearanceHint : null;
+
+    if (sideHint != null) {
+      return '$prefix$locFormatted $label, $distText. $sideHint';
+    }
+    return '$prefix$locFormatted $label, $distText.';
+  }
+
+  ObstacleAlert? _evaluateCrosswalk(
+    DepthZoneSummary? depthSummary,
+    DateTime now,
+    bool speechChannelBusy,
+  ) {
+    if (depthSummary == null ||
+        depthSummary.crosswalkConfidence < crosswalkConfidenceThreshold) {
+      return null;
+    }
+    const key = '__crosswalk__';
+    _tracker.markSeen(key, now);
+    String? msg;
+    if (!speechChannelBusy &&
+        _tracker.canAnnounce(
+          objectKey: key,
+          direction: 'Önünde',
+          distanceCm: 150,
+          cooldown: const Duration(seconds: 5),
+          now: now,
+        )) {
+      _tracker.recordSpoken(
+        objectKey: key,
+        direction: 'Önünde',
+        distanceCm: 150,
+        now: now,
+      );
+      msg = 'Önünde yaya geçidi var.';
+    }
+    return ObstacleAlert(
+      objectLabel: 'yaya geçidi',
+      distanceCm: 150,
+      azimuth: 0.0,
+      directionText: 'Önünde',
+      urgency: AlertUrgency.high,
+      shouldSpeak: msg != null,
+      shouldVibrate: false,
+      shouldPlaySonar: false,
+      isUltrasonicFused: false,
+      isTransparentObstacleWarning: false,
+      spokenMessage: msg,
+    );
+  }
+
+  /// **%100 Çevrimdışı Detaylı Çevre Tarifi (#2):**
+  /// Harici bulut/VLM API'sine ihtiyaç duymadan YOLO 601-sınıf + saat yönü +
+  /// dikey konum (`yerde`/`üstte`) + MiDaS açık koridor + OCR + GPS bilgisini
+  /// akıcı Türkçe paragraf olarak özetler.
+  String buildDetailedSceneDescription({
+    required List<DetectionResult> detections,
+    DepthZoneSummary? depthSummary,
+    SensorReading? sensorReading,
+    String? ocrRawText,
+    String? currentAddress,
+    DateTime? now,
+    bool includeAddress = false,
+  }) {
+    final currentTime = now ?? DateTime.now();
+    final hasSensor =
+        sensorReading != null && sensorReading.isFresh(now: currentTime);
+    final parts = <String>[];
+
+    // 1. Acil merdiven / yaya geçidi / trafik ışığı özeti
+    if (depthSummary != null &&
+        depthSummary.stairConfidence >= stairConfidenceThreshold &&
+        !detections.any((d) => getDisplayLabel(d.label) == 'merdiven')) {
+      parts.add('Dikkat, tam önünde merdiven görünüyor.');
+    }
+
+    // 2. Anlamlı nesneleri tekilleştirip en yakından uzağa saat yönüyle listele
+    final rawItems = <({DetectionResult det, String label, int distCm})>[];
+    for (final det in detections) {
+      final isKnown = getDisplayLabel(det.label) != null;
+      final label = getDisplayLabel(
+        det.label,
+        allowUnknownFallback: !isKnown &&
+            !det.isUnknownObstacle &&
+            det.confidence >= 0.28 &&
+            det.boxAreaRatio >= 0.04,
+      );
+      if (label == null) continue;
+      final isCenter =
+          det.normalizedCenterX >= 0.30 && det.normalizedCenterX <= 0.70;
+      final distCm = (isCenter && hasSensor)
+          ? sensorReading.filteredCm
+          : estimateDistance(
+              areaRatio: det.boxAreaRatio,
+              depthProximity: det.depthProximity,
+            );
+      rawItems.add((det: det, label: label, distCm: distCm));
+    }
+
+    rawItems.sort((a, b) => a.distCm.compareTo(b.distCm));
+    final seenLabelDir = <String>{};
+    final describedObjects = <String>[];
+    for (final item in rawItems) {
+      final key = '${item.label}|${item.det.shortDirection}';
+      if (!seenLabelDir.add(key)) continue;
+
+      if (item.label == 'trafik ışığı' && item.det.trafficLightColor != null) {
+        final cTr = switch (item.det.trafficLightColor) {
+          'red' => 'kırmızı',
+          'green' => 'yeşil',
+          'yellow' => 'sarı',
+          _ => '',
+        };
+        if (cTr.isNotEmpty) {
+          describedObjects.add('${item.det.clockDirection} $cTr trafik ışığı');
+          continue;
+        }
+      }
+
+      final distText = formatTurkishDistance(item.distCm);
+      final vHint = item.det.verticalHint;
+      final vPart = vHint != null ? ' $vHint' : '';
+      describedObjects.add(
+        '${item.det.clockDirection}$vPart $distText mesafede ${item.label}',
+      );
+      if (describedObjects.length >= 4) break;
+    }
+
+    if (describedObjects.isNotEmpty) {
+      parts.add('Çevrende ${describedObjects.join(', ')} var.');
+    } else if (hasSensor && sensorReading.filteredCm <= 150) {
+      parts.add(
+        'Kamera nesne seçemedi ama sensör tam önünde ${sensorReading.meters.toStringAsFixed(1)} metrede bir engel algılıyor. Cam kapı veya duvar olabilir.',
+      );
+    } else if (depthSummary != null &&
+        (depthSummary.hasCloseCenter ||
+            depthSummary.hasCloseLeft ||
+            depthSummary.hasCloseRight)) {
+      final closeSides = <String>[];
+      if (depthSummary.hasCloseCenter) closeSides.add('önünde');
+      if (depthSummary.hasCloseLeft) closeSides.add('solunda');
+      if (depthSummary.hasCloseRight) closeSides.add('sağında');
+      parts.add(
+        '${closeSides.join(' ve ')} tanımlanamayan yakın bir katı engel bulunuyor.',
+      );
+    } else {
+      parts.add('Önünde belirgin bir engel görünmüyor.');
+    }
+
+    // 3. Yaya geçidi + Serbest Yol / Açık Koridor Rehberi (#1)
+    if (depthSummary != null) {
+      if (depthSummary.crosswalkConfidence >= crosswalkConfidenceThreshold) {
+        parts.add('Zeminde yaya geçidi çizgileri görünüyor.');
+      }
+      switch (depthSummary.openDirection) {
+        case 'center':
+          parts.add('Ön taraf yürümeye açık.');
+          break;
+        case 'right':
+          parts.add('Önün dar veya kapalı, sağ taraf yürümeye açık.');
+          break;
+        case 'left':
+          parts.add('Önün dar veya kapalı, sol taraf yürümeye açık.');
+          break;
+        case 'none':
+          parts.add('Önün ve yanların kapalı, yavaş ilerle.');
+          break;
+      }
+    }
+
+    // 4. Canlı OCR metin özeti (varsa)
+    if (ocrRawText != null && ocrRawText.trim().isNotEmpty) {
+      final cleanText = TextCleaner.cleanAndValidate(ocrRawText);
+      if (cleanText != null && cleanText.length >= 3) {
+        final snippet =
+            cleanText.length > 60 ? '${cleanText.substring(0, 60)}...' : cleanText;
+        parts.add('Görüş alanında şu yazı var: $snippet.');
+      }
+    }
+
+    // 5. İstenirse GPS adres bilgisi
+    if (includeAddress &&
+        currentAddress != null &&
+        currentAddress.trim().isNotEmpty) {
+      parts.add('Konumun: $currentAddress.');
+    }
+
+    return parts.join(' ');
+  }
+
   /// [AudioCoordinator] konuşmayı meşguliyet nedeniyle elediyse, o uyarının
-  /// boşa yanmış bekleme süresini (cooldown) geri alır; böylece ses kanalı
-  /// boşaldığı an kullanıcıya mutlaka duyurulur.
+  /// boşa yanmış tekrar sayacını geri alır; kanal açılınca anında yeniden konuşur.
   void rollbackSpoken(ObstacleAlert alert) {
     if (!alert.shouldSpeak) return;
     if (alert.isTransparentObstacleWarning) {
-      _lastTransparentAlertTime = null;
+      _tracker.rollbackSpoken('__transparent_obstacle__');
     } else if (alert.objectLabel == 'yakın nesne') {
-      _lastUnknownDepthAlertTime = null;
+      _tracker.rollbackSpoken('__depth_${alert.directionText}__');
+    } else if (alert.objectLabel == 'yaya geçidi') {
+      _tracker.rollbackSpoken('__crosswalk__');
     } else if (alert.objectLabel == 'merdiven' &&
-        alert.spokenMessage == 'Dikkat! Önünde merdiven veya basamak var') {
-      _lastStairAlertTime = null;
+        alert.spokenMessage == 'Dikkat, önünde merdiven var.') {
+      _tracker.rollbackSpoken('__geo_stairs__');
     } else {
-      _lastSpokenByObject.remove(alert.objectLabel);
-      if (alert.spokenMessage == _lastSpokenAnnouncement) {
-        _lastSpokenAnnouncement = null;
-      }
+      _tracker.rollbackSpoken(alert.objectLabel);
+      _tracker.rollbackSpoken('trafik_isigi_red');
+      _tracker.rollbackSpoken('trafik_isigi_green');
+      _tracker.rollbackSpoken('trafik_isigi_yellow');
     }
   }
 
@@ -621,24 +931,38 @@ class DecisionEngine {
         zones.where((z) => z.isClose && !z.coveredByYolo).toList();
     if (uncoveredClose.isEmpty) return null;
 
-    // En yakın (en yüksek proximity) bölgeyi seç
     uncoveredClose.sort((a, b) => b.proximity.compareTo(a.proximity));
     final closest = uncoveredClose.first;
 
     final estimatedCm = _distanceFromDepthProximity(closest.proximity);
-    final urgency =
-        estimatedCm < criticalDistanceCm ? AlertUrgency.critical : AlertUrgency.high;
+    // MiDaS yalnız çok belirgin yakınlıkta (`>= 0.85` -> <100 cm) acil olur
+    final urgency = closest.proximity >= 0.85
+        ? AlertUrgency.critical
+        : AlertUrgency.high;
 
-    final allowSpeech = urgency == AlertUrgency.critical || !speechChannelBusy;
-    final canSpeak = allowSpeech &&
-        (_lastUnknownDepthAlertTime == null ||
-            now.difference(_lastUnknownDepthAlertTime!) >=
-                const Duration(milliseconds: 2800));
+    final depthKey = '__depth_${closest.direction}__';
+    _tracker.markSeen(depthKey, now);
+
+    final canSpeak = !speechChannelBusy &&
+        _tracker.canAnnounce(
+          objectKey: depthKey,
+          direction: closest.direction,
+          distanceCm: estimatedCm,
+          cooldown: const Duration(milliseconds: 3000),
+          now: now,
+        );
 
     String? msg;
     if (canSpeak) {
-      final prefix = urgency == AlertUrgency.critical ? 'Dikkat! ' : '';
-      msg = '$prefix${closest.direction} yakın nesne var';
+      final prefix = urgency == AlertUrgency.critical ? 'Dikkat, ' : '';
+      final dirPart =
+          prefix.isNotEmpty ? closest.direction.toLowerCase() : closest.direction;
+      final sideHint = closest.direction == 'Önünde'
+          ? depthSummary.sideClearanceHint
+          : null;
+      msg = sideHint != null
+          ? '$prefix$dirPart yakın nesne var. $sideHint'
+          : '$prefix$dirPart yakın nesne var.';
     }
 
     return ObstacleAlert(
@@ -663,10 +987,13 @@ class DecisionEngine {
     return AlertUrgency.low;
   }
 
-  /// IEEE-754 yuvarlama sapmasını (0.85 -> 0.8) önleyerek cm değerini metreye çevirir.
-  static String _formatMeters(int distanceCm) {
+  /// Doğal ve kısa Türkçe mesafe biçimlendirmesi (`0.9 metre`, `1 metre`, `1.5 metre`).
+  static String formatTurkishDistance(int distanceCm) {
     final tenths = (distanceCm / 10.0).round();
-    return (tenths / 10.0).toStringAsFixed(1);
+    if (tenths % 10 == 0) {
+      return '${tenths ~/ 10} metre';
+    }
+    return '${(tenths / 10.0).toStringAsFixed(1)} metre';
   }
 
   /// MiDaS monoküler derinlik yakınlığı mevcutsa kutu alanıyla harmanlayarak
@@ -708,11 +1035,7 @@ class DecisionEngine {
   }
 
   void resetCooldowns() {
-    _lastSpokenByObject.clear();
-    _lastTransparentAlertTime = null;
-    _lastStairAlertTime = null;
-    _lastUnknownDepthAlertTime = null;
-    _lastSpokenAnnouncement = null;
+    _tracker.reset();
   }
 }
 

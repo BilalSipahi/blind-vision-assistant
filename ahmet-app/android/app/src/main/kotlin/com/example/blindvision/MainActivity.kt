@@ -15,6 +15,8 @@ class MainActivity : FlutterActivity() {
     private val yoloChannelName = "com.blindvision/yolo"
     private val sensorControlChannelName = "com.blindvision/sensor_control"
     private val sensorStreamChannelName = "com.blindvision/sensor_stream"
+    private val deviceSensorsStreamChannelName = "com.blindvision/device_sensors"
+    private val deviceSensorsControlChannelName = "com.blindvision/device_sensors_control"
 
     private var keyChannel: MethodChannel? = null
     private var volumeTriggerEnabled: Boolean = true
@@ -28,6 +30,9 @@ class MainActivity : FlutterActivity() {
     private var sensorEventSink: EventChannel.EventSink? = null
     private var bluetoothSppBridge: NativeBluetoothSppBridge? = null
     private var usbSerialBridge: NativeUsbSerialBridge? = null
+
+    private var deviceSensorsEventSink: EventChannel.EventSink? = null
+    private var deviceSensorsBridge: NativeDeviceSensorsBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -280,6 +285,47 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // 4. Dahili Telefon İvmeölçeri (Düşme Algılama -> Bulucu Sinyal)
+        deviceSensorsBridge = NativeDeviceSensorsBridge(
+            context = applicationContext,
+            onEvent = { type, extra ->
+                val payload = HashMap<String, Any>(extra)
+                payload["type"] = type
+                mainHandler.post {
+                    deviceSensorsEventSink?.success(payload)
+                }
+            }
+        )
+
+        EventChannel(messenger, deviceSensorsStreamChannelName).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    deviceSensorsEventSink = events
+                    deviceSensorsBridge?.start()
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    deviceSensorsEventSink = null
+                    deviceSensorsBridge?.stop()
+                }
+            }
+        )
+
+        MethodChannel(messenger, deviceSensorsControlChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> result.success(deviceSensorsBridge?.start() ?: false)
+                "stop" -> {
+                    deviceSensorsBridge?.stop()
+                    result.success(true)
+                }
+                "acknowledgePickup" -> {
+                    deviceSensorsBridge?.acknowledgePickup()
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     private fun emitSensorEvent(
@@ -318,6 +364,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         bluetoothSppBridge?.stop()
         usbSerialBridge?.stop()
+        deviceSensorsBridge?.stop()
         aiExecutor.execute {
             yoloEngine?.close()
             yoloEngine = null

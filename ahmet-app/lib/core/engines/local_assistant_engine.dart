@@ -201,55 +201,15 @@ class LocalAssistantEngine {
   }
 
   String _answerSceneSummary(SceneSnapshot snapshot, DateTime now) {
-    final meaningful = <MapEntry<DetectionResult, String>>[];
-    for (final det in snapshot.detections) {
-      final label = _decisionEngine.getDisplayLabel(det.label);
-      if (label != null) {
-        meaningful.add(MapEntry(det, label));
-      }
-    }
-
-    final sensor = snapshot.sensorReading;
-    final hasSensor = sensor != null && sensor.isFresh(now: now);
-    final depth = snapshot.depthSummary;
-
-    if (depth != null && depth.stairConfidence >= 0.65 &&
-        !meaningful.any((m) => m.value == 'merdiven')) {
-      return 'Dikkat! Tam önünde merdiven veya basamak görünüyor, yavaş ilerle.';
-    }
-
-    if (meaningful.isEmpty) {
-      if (hasSensor && sensor.filteredCm <= 150) {
-        return 'Kamera nesne seçemedi ama sensör tam önünde ${sensor.meters.toStringAsFixed(1)} metrede bir engel algılıyor. Cam kapı veya duvar olabilir.';
-      }
-      if (depth != null) {
-        if (depth.hasCloseCenter) {
-          return 'Tam önünde tanımlanamayan yakın bir nesne veya engel var, dikkatli ol.';
-        }
-        if (depth.hasCloseLeft) {
-          return 'Sol tarafında yakın bir nesne veya masa kenarı gibi bir engel var.';
-        }
-        if (depth.hasCloseRight) {
-          return 'Sağ tarafında yakın bir nesne veya engel var.';
-        }
-      }
-      return 'Önünde belirgin bir engel görünmüyor, yol açık.';
-    }
-
-    meaningful.sort((a, b) => b.key.boxAreaRatio.compareTo(a.key.boxAreaRatio));
-    final topItems = meaningful.take(3).map((entry) {
-      final det = entry.key;
-      final label = entry.value;
-      final isCenter =
-          det.normalizedCenterX >= 0.30 && det.normalizedCenterX <= 0.70;
-      final distCm = (isCenter && hasSensor)
-          ? sensor.filteredCm
-          : DecisionEngine.estimateDistanceFromBox(det.boxAreaRatio);
-      final meters = (distCm / 100.0).toStringAsFixed(1);
-      return '${det.clockDirection} $meters metrede $label';
-    }).join('; ');
-
-    return 'Çevrende şunlar var: $topItems.';
+    return _decisionEngine.buildDetailedSceneDescription(
+      detections: snapshot.detections,
+      depthSummary: snapshot.depthSummary,
+      sensorReading: snapshot.sensorReading,
+      ocrRawText: snapshot.ocrRawText,
+      currentAddress: snapshot.currentAddress,
+      now: now,
+      includeAddress: true,
+    );
   }
 
   static String _normalizeTurkish(String input) {

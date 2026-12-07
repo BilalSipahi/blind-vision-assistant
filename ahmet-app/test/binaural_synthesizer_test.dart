@@ -93,6 +93,15 @@ void main() {
       expect(firstLeft.abs(), lessThan(5));
       expect(lastLeft.abs(), lessThan(5));
     });
+
+    test('telefon düşme bulucu sinyali yüksek ve geçerli çift-tonlu WAV üretir', () {
+      final wav = synth.synthesizeDropBeaconWav();
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
+      final rms = _stereoRms(wav);
+      expect(rms.left, greaterThan(6000));
+      expect(rms.right, greaterThan(6000));
+    });
   });
 }
 

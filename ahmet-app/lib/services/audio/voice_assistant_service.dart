@@ -36,7 +36,7 @@ class VoiceAssistantService {
   Future<void> initialize() async {
     try {
       await _tts.setLanguage('tr-TR');
-      await _tts.setSpeechRate(0.54);
+      await _tts.setSpeechRate(0.58);
       await _tts.setVolume(1.0);
       await _tts.setPitch(1.0);
       try {

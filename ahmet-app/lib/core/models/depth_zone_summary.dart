@@ -14,7 +14,11 @@ class DepthZoneSummary {
     required this.hasCloseLeft,
     required this.hasCloseCenter,
     required this.hasCloseRight,
+    this.openDirection = 'center',
+    this.avgLuma = 128.0,
+    this.lumaStd = 32.0,
     this.stairConfidence = 0.0,
+    this.crosswalkConfidence = 0.0,
     this.unknownObstacles = const <DetectionResult>[],
   });
 
@@ -32,11 +36,36 @@ class DepthZoneSummary {
   final bool hasCloseCenter;
   final bool hasCloseRight;
 
+  /// Serbest Yol Rehberi: en açık geçiş yönü (`'left'`, `'center'`, `'right'`, `'none'`).
+  final String openDirection;
+
+  /// Kamera karesi ortalama parlaklığı [0..255] (karanlık ortam & kapalı lens tespiti).
+  final double avgLuma;
+
+  /// Kamera karesi parlaklık standart sapması (doku/kontrast; lens örtülünce ~0 olur).
+  final double lumaStd;
+
   /// Yatay paralel basamak kenarları + derinlik gradyanına dayalı merdiven güveni [0.0, 1.0].
   final double stairConfidence;
 
+  /// Dış mekan zemin paralel beyaz şerit yaya geçidi güveni [0.0, 1.0].
+  final double crosswalkConfidence;
+
   /// YOLO tanımasa bile derinlik haritasında öne çıkan bilinmeyen nesne kutuları.
   final List<DetectionResult> unknownObstacles;
+
+  /// Kamera merceği el/kıyafet/çanta ile tamamen kapanmış gibi mi?
+  bool get isLensLikelyBlocked => avgLuma < 12.0 && lumaStd < 5.0;
+
+  /// Ortam fener gerektirecek kadar karanlık mı (lens kapalı değilken)?
+  bool get isDarkEnvironment => avgLuma >= 12.0 && avgLuma < 42.0;
+
+  /// Ön kapalıysa yürümeye açık yan koridoru kısa Türkçe ipucu olarak döndürür.
+  String? get sideClearanceHint {
+    if (openDirection == 'right') return 'Sağ taraf açık.';
+    if (openDirection == 'left') return 'Sol taraf açık.';
+    return null;
+  }
 
   factory DepthZoneSummary.fromMap(Map<dynamic, dynamic>? map) {
     if (map == null) {
@@ -85,7 +114,12 @@ class DepthZoneSummary {
       hasCloseLeft: map['hasCloseLeft'] == true,
       hasCloseCenter: map['hasCloseCenter'] == true,
       hasCloseRight: map['hasCloseRight'] == true,
+      openDirection: map['openDirection']?.toString() ?? 'center',
+      avgLuma: ((map['avgLuma'] as num?)?.toDouble() ?? 128.0).clamp(0.0, 255.0),
+      lumaStd: ((map['lumaStd'] as num?)?.toDouble() ?? 32.0).clamp(0.0, 128.0),
       stairConfidence: ((map['stairConfidence'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0),
+      crosswalkConfidence:
+          ((map['crosswalkConfidence'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0),
       unknownObstacles: obstacles,
     );
   }

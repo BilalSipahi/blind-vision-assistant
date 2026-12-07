@@ -29,7 +29,7 @@ class NativeYoloEngine(
     context: Context,
     modelAssetPath: String = "assets/models/yolov8n_oiv7_416.tflite",
     labelAssetPath: String = "assets/models/labels_oiv7.txt",
-    private val confThreshold: Float = 0.16f,
+    private val confThreshold: Float = 0.15f,
     private val iouThreshold: Float = 0.45f
 ) {
     private val letterboxGrayNorm = 114.0f / 255.0f
@@ -148,7 +148,100 @@ class NativeYoloEngine(
             uvPixelStride = uvPixelStride,
             rotation = rotationDegrees
         )
-        return runInference(depthEngine)
+        val rawResults = runInference(depthEngine)
+        // Trafik ışığı tespit edildiyse kutu içinden doğrudan kırmızı/sarı/yeşil renk tespiti (<0.2 ms)
+        val rotNorm = ((rotationDegrees % 360) + 360) % 360
+        val rotW = if (rotNorm == 90 || rotNorm == 270) height else width
+        val rotH = if (rotNorm == 90 || rotNorm == 270) width else height
+
+        return rawResults.map { item ->
+            val label = item["label"] as? String ?: ""
+            if (label.equals("Traffic light", ignoreCase = true)) {
+                val left = (item["left"] as? Double)?.toFloat() ?: 0f
+                val top = (item["top"] as? Double)?.toFloat() ?: 0f
+                val right = (item["right"] as? Double)?.toFloat() ?: 0f
+                val bottom = (item["bottom"] as? Double)?.toFloat() ?: 0f
+                val lightColor = classifyTrafficLightColor(
+                    left, top, right, bottom,
+                    width, height, rotNorm, rotW, rotH,
+                    yBytes, uBytes, vBytes, yRowStride, uvRowStride, uvPixelStride
+                )
+                if (lightColor != null) {
+                    val mutable = HashMap(item)
+                    mutable["trafficLightColor"] = lightColor
+                    mutable
+                } else {
+                    item
+                }
+            } else {
+                item
+            }
+        }
+    }
+
+    private fun classifyTrafficLightColor(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        srcW: Int,
+        srcH: Int,
+        rotNorm: Int,
+        rotW: Int,
+        rotH: Int,
+        yBytes: ByteArray,
+        uBytes: ByteArray,
+        vBytes: ByteArray,
+        yRowStride: Int,
+        uvRowStride: Int,
+        uvPixelStride: Int
+    ): String? {
+        val bw = right - left
+        val bh = bottom - top
+        if (bw <= 0.01f || bh <= 0.02f) return null
+
+        var redScore = 0
+        var yellowScore = 0
+        var greenScore = 0
+
+        val stepsX = 8
+        val stepsY = 15
+        for (iy in 1 until stepsY) {
+            val fy = top + bh * (iy.toFloat() / stepsY)
+            val ry = (fy * rotH).toInt().coerceIn(0, rotH - 1)
+            for (ix in 1 until stepsX) {
+                val fx = left + bw * (ix.toFloat() / stepsX)
+                val rx = (fx * rotW).toInt().coerceIn(0, rotW - 1)
+                val rgb = sampleRgbFast(
+                    rx, ry, srcW, srcH, rotNorm,
+                    yBytes, uBytes, vBytes, yRowStride, uvRowStride, uvPixelStride
+                )
+                val r = (rgb shr 16) and 0xFF
+                val g = (rgb shr 8) and 0xFF
+                val b = rgb and 0xFF
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                val delta = maxC - minC
+                // Yalnızca parlak ve doygun ışık piksellerini say
+                if (maxC < 150 || delta < 60) continue
+
+                if (r > g + 45 && r > b + 45) {
+                    redScore += if (iy <= stepsY / 2) 2 else 1
+                } else if (g > r + 25 && g > b + 20) {
+                    greenScore += if (iy >= stepsY / 2) 2 else 1
+                } else if (r > 170 && g > 140 && b < 110) {
+                    yellowScore++
+                }
+            }
+        }
+
+        val best = max(redScore, max(yellowScore, greenScore))
+        if (best < 4) return null
+        return when (best) {
+            redScore -> "red"
+            greenScore -> "green"
+            else -> "yellow"
+        }
     }
 
     fun detectJpeg(jpegBytes: ByteArray): List<Map<String, Any>> {

@@ -135,7 +135,7 @@ void main() {
       expect(spoken, <String>['Önünde masa', 'Metin okuma modu devrede.']);
     });
 
-    test('acil uyarı normal anonsu keser ancak 2 saniye içinde kendini tekrar kesip kekeleme yapmaz', () async {
+    test('hiçbir engel uyarısı (acil dahil) devam eden cümleyi yarıda kesmez; cümle bitince ve tampon geçince konuşur', () async {
       var now = DateTime(2026, 12, 7, 14, 30, 0);
       var speaking = false;
       final spoken = <String>[];
@@ -153,26 +153,36 @@ void main() {
         clock: () => now,
       );
 
-      await coordinator.speak('Sağında bardak', priority: AudioPriority.normalAnnouncement);
+      // 1. İlk acil uyarı başladı ("Dikkat, önünde masa, 0.8 metre.")
       expect(
-        await coordinator.speak('Dikkat! Önünde 0.6 metrede araba', priority: AudioPriority.criticalObstacle),
+        await coordinator.speak('Dikkat, önünde masa, 0.8 metre.', priority: AudioPriority.criticalObstacle),
         isTrue,
       );
 
-      // 500 ms sonra gelen başka bir acil kare devam eden acil uyarıyı bölmez
+      // 2. 500 ms ve 2.5 sn sonra yeni acil uyarı gelse bile cümle bitmeden ASLA kesmez!
       now = now.add(const Duration(milliseconds: 500));
       expect(
-        await coordinator.speak('Dikkat! Önünde 0.5 metrede araba', priority: AudioPriority.criticalObstacle),
+        await coordinator.speak('Dikkat, solunda yakın nesne var.', priority: AudioPriority.criticalObstacle),
+        isFalse,
+      );
+      now = now.add(const Duration(milliseconds: 2000));
+      expect(
+        await coordinator.speak('Dikkat, önünde merdiven!', priority: AudioPriority.criticalObstacle),
         isFalse,
       );
 
-      // 2.2 sn sonra yeni acil uyarı geçebilir
-      now = now.add(const Duration(milliseconds: 1700));
+      // 3. Cümle %100 tamamlanıp 400 ms nefes boşluğu geçince sıradaki uyarı net okunur
+      speaking = false;
+      coordinator.notifySpeechEnded();
+      now = now.add(const Duration(milliseconds: 400));
       expect(
-        await coordinator.speak('Dikkat! Önünde 0.4 metrede araba', priority: AudioPriority.criticalObstacle),
+        await coordinator.speak('Dikkat, önünde merdiven!', priority: AudioPriority.criticalObstacle),
         isTrue,
       );
-      expect(spoken.length, 3);
+      expect(spoken, <String>[
+        'Dikkat, önünde masa, 0.8 metre.',
+        'Dikkat, önünde merdiven!',
+      ]);
     });
 
     test('Bas-Konuş dinleme sırasında tüm arka plan sesleri ve sonar susar', () async {

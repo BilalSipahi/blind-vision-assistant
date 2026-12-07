@@ -37,11 +37,14 @@ class SpatialAudioService {
   bool _sonarEnabled = true;
   bool _isPlaying = false;
   bool _isDisposed = false;
+  Timer? _dropBeaconTimer;
+  bool _isDropBeaconActive = false;
 
   AudioOutputMode get outputMode => _outputMode;
   bool get isHeadphoneConnected => _outputMode == AudioOutputMode.headphones3D;
   bool get sonarEnabled => _sonarEnabled;
   bool get isPlaying => _isPlaying;
+  bool get isDropBeaconActive => _isDropBeaconActive;
   Stream<AudioOutputMode> get outputModeStream => _outputModeController.stream;
 
   void setSonarEnabled(bool enabled) {
@@ -191,8 +194,40 @@ class SpatialAudioService {
     }
   }
 
+  /// Telefon düştüğünde kullanıcının telefonu sesten bulabilmesi için ayırt edici
+  /// yüksek çift-tonlu bulucu sinyali periyodik olarak başlatır.
+  Future<void> startDropBeacon() async {
+    if (_isDisposed || _isDropBeaconActive) return;
+    _isDropBeaconActive = true;
+    await stop();
+    final beaconWav = _synthesizer.synthesizeDropBeaconWav();
+
+    Future<void> playPulse() async {
+      if (_isDisposed || !_isDropBeaconActive) return;
+      try {
+        await _player.play(BytesSource(beaconWav), volume: 1.0);
+      } catch (_) {}
+    }
+
+    await playPulse();
+    _dropBeaconTimer?.cancel();
+    _dropBeaconTimer = Timer.periodic(const Duration(milliseconds: 1150), (_) {
+      unawaited(playPulse());
+    });
+  }
+
+  /// Telefon bulucu sinyali durdurur (kullanıcı telefonu eline aldığında veya ekrana dokunduğunda).
+  Future<void> stopDropBeacon() async {
+    _isDropBeaconActive = false;
+    _dropBeaconTimer?.cancel();
+    _dropBeaconTimer = null;
+    await stop();
+  }
+
   Future<void> dispose() async {
     _isDisposed = true;
+    _isDropBeaconActive = false;
+    _dropBeaconTimer?.cancel();
     await _playerCompleteSub?.cancel();
     await _devicesSub?.cancel();
     await _outputModeController.close();

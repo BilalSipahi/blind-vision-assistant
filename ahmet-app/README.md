@@ -5,12 +5,17 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
 ## Temel Yetenekler
 
 - **Tek Tam Ekran "Sıfır Karmaşa" Erişilebilir Arayüz (TalkBack / VoiceOver uyumlu):**
-  - **İki Kez Dokunma (Çift Dokunma):** Mod değiştirir (`Nesne ve Engel Tespiti` → `Metin ve İlaç Okuma` → `TL Para Tanıma`). Tek dokunma yanlışlıkla mod değiştirmez.
-  - **Uzun Basma / Ses Kısma Tuşu / Kulaklık Medya Tuşu:** Türkçe **Bas-Konuş** asistanını başlatır (*"Elimdeki ilacın son kullanma tarihi ne?"*, *"Sandalye nerede?"*, *"Bu kaç lira?"*, *"Neredeyim?"*, *"Beni Taksim'e götür"*).
+  - **İki Kez Dokunma (Çift Dokunma):** 4 çevrimdışı mod arasında geçer (`Nesne ve Engel Tespiti` → `Detaylı Çevre Tarifi` → `Metin ve İlaç Okuma` → `TL Para Tanıma`). Tek dokunma yanlışlıkla mod değiştirmez.
+  - **Üç Kez Dokunma (veya Sesli Onay):** Karanlık ortam izahı sonrası fener açma onayı sorar / feneri açıp kapatır.
+  - **Uzun Basma / Ses Kısma Tuşu / Kulaklık Medya Tuşu:** Türkçe **Bas-Konuş** asistanını başlatır (*"Elimdeki ilacın son kullanma tarihi ne?"*, *"Etrafımda ne var?"*, *"Feneri aç"*, *"Sandalye nerede?"*, *"Bu kaç lira?"*, *"Neredeyim?"*, *"Beni Taksim'e götür"*).
 - **Kamera Netliği ve Sıfır Kayma:**
   - `ResolutionPreset.high` + sürekli oto-odak (`FocusMode.auto`) + oran koruyucu `FittedBox(BoxFit.cover)` + Android Native Letterbox YOLO ile sıfır yamulma ve piksel hassasiyetinde kutu hizalaması.
-- **Kesin Tek Ses Hakemi (`AudioCoordinator`):**
-  - Konuşma (TTS) sürerken ve sonrasındaki 350 ms tamponda 3B sonar tamamen susar; normal uyarılar konuşmayı bölmez; aynı anda yalnızca **tek bir ses** çalar.
+  - Yalnızca kamera merceği gerçekten kapalıysa uyarı verir (sürekli rahatsız etmez).
+- **Kesintisiz Tek Ses Hakemi (`AudioCoordinator`) + Zamansal `SceneTracker`:**
+  - Hiçbir engel uyarısı devam eden bir cümleyi ortadan kesmez; yalnızca kullanıcının kendi komutu kesebilir.
+  - Ön-yüklemeli kısa cümleler (*"Dikkat, önünde masa, 0.8 metre. Sağ taraf açık."*), 2-kare hayalet eleme, çakışan etiket birleştirme (`Furniture` + `Table` → `masa`) ve **durgunluk 3-tekrar-sonra-bekle** kuralı.
+  - **Telefon Düşme Bulucu:** Dahili ivmeölçer telefonun yere düştüğünü algılayınca yüksek çift-tonlu bulucu sinyal ve sesli yönlendirme başlatır; eline alınınca veya dokununca durur.
+  - **Serbest Yol Rehberi + Trafik Işığı & Yaya Geçidi:** Ön kapalıysa MiDaS ile açık yan koridoru söyler; trafik ışığı rengi (kırmızı/sarı/yeşil) ve yaya geçidi ayrı mod gerekmeden doğrudan kamera/OCR hattında çalışır.
 - **Cihaz İçi Çift Yapay Zeka (YOLOv8n-OIV7 + MiDaS Derinlik + Merdiven Dedektörü):**
   - `assets/models/yolov8n_oiv7_416.tflite` (**601 Open Images V7 sınıfı**, 416×416, 6.76 MB FP16) + `labels_oiv7.txt`: **merdiven (`Stairs`), kapı (`Door`), masa (`Table/Desk`), tezgah (`Countertop`), tabure (`Stool`), raf (`Shelf`), dolap (`Cabinetry`), pencere, sokak lambası, çöp kutusu** dahil 601 sınıfı cihaz içinde tanır.
   - `assets/models/midas_v21_small_256.tflite` (**Intel ISL MiDaS v2.1 Small**, 256×256 monoküler derinlik) + **geometrik paralel basamak dedektörü**: YOLO'nun tanıyamadığı tüm yakın engelleri (yan masa, raf, tırabzan, duvar, direk) sınıf-bağımsız olarak **Sol / Orta / Sağ** bölgelerde **"yakın nesne"** şeklinde bildirir ve merdiven iniş/çıkışlarını çift katmanlı doğrular.

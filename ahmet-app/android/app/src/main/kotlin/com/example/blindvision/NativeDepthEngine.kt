@@ -57,10 +57,17 @@ class NativeDepthEngine(
     private val invStdG = 1.0f / 57.12f
     private val invStdB = 1.0f / 57.375f
 
-    // MiDaS v2.1 Small ham ters-derinlik kalibrasyon eşikleri
-    // (Gerçek oda/masa/merdiven görüntüleri üzerinde deneysel olarak kalibre edilmiştir)
-    private val minRawCloseDepth = 680.0f
+    // MiDaS v2.1 Small ham ters-derinlik kalibrasyon eşikleri + 3-kare EMA histerezis
+    private val minRawCloseDepth = 700.0f
     private val minRawDynamicRange = 240.0f
+
+    private var hasSmoothState = false
+    private var smoothLeft = 0.0f
+    private var smoothCenter = 0.0f
+    private var smoothRight = 0.0f
+    private var prevCloseLeft = false
+    private var prevCloseCenter = false
+    private var prevCloseRight = false
 
     init {
         val loader = FlutterInjector.instance().flutterLoader()
@@ -166,41 +173,84 @@ class NativeDepthEngine(
         val centerRaw = sampleZonePercentile(xThird1, xThird2, yStart, yEnd, 0.88f, rawMap)
         val rightRaw = sampleZonePercentile(xThird2, inputSize, yStart, yEnd, 0.88f, rawMap)
 
+        // 3-kare EMA yumuşatma (dururken 0.77 <-> 0.81 sıçramasıyla sahte "Dikkat!" üretmeyi engeller)
+        if (!hasSmoothState) {
+            smoothLeft = leftNorm
+            smoothCenter = centerNorm
+            smoothRight = rightNorm
+            hasSmoothState = true
+        } else {
+            smoothLeft = smoothLeft * 0.55f + leftNorm * 0.45f
+            smoothCenter = smoothCenter * 0.55f + centerNorm * 0.45f
+            smoothRight = smoothRight * 0.55f + rightNorm * 0.45f
+        }
+
         val hasStrongRange = rawRange >= minRawDynamicRange
+        val leftEnter = if (prevCloseLeft) 0.58f else 0.67f
+        val centerEnter = if (prevCloseCenter) 0.58f else 0.67f
+        val rightEnter = if (prevCloseRight) 0.58f else 0.67f
+
         val hasCloseLeft = hasStrongRange &&
             leftRaw >= minRawCloseDepth &&
-            leftNorm >= 0.64f &&
-            (leftNorm - sceneMedian) >= 0.18f
+            smoothLeft >= leftEnter &&
+            (smoothLeft - sceneMedian) >= 0.17f
         val hasCloseCenter = hasStrongRange &&
             centerRaw >= minRawCloseDepth &&
-            centerNorm >= 0.64f &&
-            (centerNorm - sceneMedian) >= 0.18f
+            smoothCenter >= centerEnter &&
+            (smoothCenter - sceneMedian) >= 0.17f
         val hasCloseRight = hasStrongRange &&
             rightRaw >= minRawCloseDepth &&
-            rightNorm >= 0.64f &&
-            (rightNorm - sceneMedian) >= 0.18f
+            smoothRight >= rightEnter &&
+            (smoothRight - sceneMedian) >= 0.17f
+
+        prevCloseLeft = hasCloseLeft
+        prevCloseCenter = hasCloseCenter
+        prevCloseRight = hasCloseRight
+
+        // Serbest Yol / Açık Koridor analizi ("Önün kapalı, sağ taraf açık")
+        val openDirection = when {
+            !hasCloseCenter && smoothCenter <= 0.56f -> "center"
+            !hasCloseLeft && !hasCloseRight -> {
+                when {
+                    smoothLeft + 0.06f < smoothRight -> "left"
+                    smoothRight + 0.06f < smoothLeft -> "right"
+                    else -> if (smoothLeft <= smoothRight) "left" else "right"
+                }
+            }
+            !hasCloseLeft && hasCloseRight -> "left"
+            !hasCloseRight && hasCloseLeft -> "right"
+            else -> "none"
+        }
+
+        // Parlaklık (karanlık ortam -> fener onayı) & doku standart sapması (lens kapalı/örtülü mü?)
+        val (avgLuma, lumaStd) = computeLumaStats(lumaGrid)
 
         val unknownObstacles = mutableListOf<Map<String, Any>>()
         if (hasCloseLeft) {
-            buildUnknownBox(0, xThird1, yStart, yEnd, leftNorm)?.let { unknownObstacles.add(it) }
+            buildUnknownBox(0, xThird1, yStart, yEnd, smoothLeft)?.let { unknownObstacles.add(it) }
         }
         if (hasCloseCenter) {
-            buildUnknownBox(xThird1, xThird2, yStart, yEnd, centerNorm)?.let { unknownObstacles.add(it) }
+            buildUnknownBox(xThird1, xThird2, yStart, yEnd, smoothCenter)?.let { unknownObstacles.add(it) }
         }
         if (hasCloseRight) {
-            buildUnknownBox(xThird2, inputSize, yStart, yEnd, rightNorm)?.let { unknownObstacles.add(it) }
+            buildUnknownBox(xThird2, inputSize, yStart, yEnd, smoothRight)?.let { unknownObstacles.add(it) }
         }
 
         val stairConfidence = computeStairConfidence(lumaGrid, lastNormMap)
+        val crosswalkConfidence = computeCrosswalkConfidence(lumaGrid, avgLuma)
 
         lastSummary = mapOf(
-            "leftProximity" to leftNorm.toDouble(),
-            "centerProximity" to centerNorm.toDouble(),
-            "rightProximity" to rightNorm.toDouble(),
+            "leftProximity" to smoothLeft.toDouble(),
+            "centerProximity" to smoothCenter.toDouble(),
+            "rightProximity" to smoothRight.toDouble(),
             "hasCloseLeft" to hasCloseLeft,
             "hasCloseCenter" to hasCloseCenter,
             "hasCloseRight" to hasCloseRight,
+            "openDirection" to openDirection,
+            "avgLuma" to avgLuma.toDouble(),
+            "lumaStd" to lumaStd.toDouble(),
             "stairConfidence" to stairConfidence.toDouble(),
+            "crosswalkConfidence" to crosswalkConfidence.toDouble(),
             "unknownObstacles" to unknownObstacles
         )
         return lastSummary
@@ -321,6 +371,77 @@ class NativeDepthEngine(
         val rowRatio = (horizDominantRows.toFloat() / 12.0f).coerceIn(0f, 1f)
         val slopeScore = (depthSlope / 0.45f).coerceIn(0f, 1f)
         return (0.35f * peakScore + 0.25f * rowRatio + 0.40f * slopeScore).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Ortalama parlaklık (avgLuma) ve standart sapma (lumaStd) hesaplar:
+     * - Karanlık ortam (avgLuma < 42) -> sesli onaylı fener önerisi
+     * - Kamera merceği kapalı (avgLuma < 12 && lumaStd < 5) -> tek net uyarı
+     */
+    private fun computeLumaStats(luma: IntArray): Pair<Float, Float> {
+        var sum = 0.0
+        var sumSq = 0.0
+        var count = 0
+        for (i in luma.indices step 16) {
+            val v = luma[i].toDouble()
+            sum += v
+            sumSq += v * v
+            count++
+        }
+        if (count == 0) return Pair(128f, 32f)
+        val mean = sum / count
+        val variance = max(0.0, (sumSq / count) - mean * mean)
+        return Pair(mean.toFloat(), kotlin.math.sqrt(variance).toFloat())
+    }
+
+    /**
+     * Dış mekan alt zemin bölgesinde (y: %58..%92) yüksek kontrastlı paralel
+     * beyaz-koyu yaya geçidi (zebra) şerit geçişlerini arar.
+     */
+    private fun computeCrosswalkConfidence(luma: IntArray, avgLuma: Float): Float {
+        // Yalnızca açık/dış mekan aydınlığında çalıştır (karanlık iç mekanda yanlış alarmı önle)
+        if (avgLuma < 75f) return 0f
+        val xStart = (inputSize * 0.14f).toInt()
+        val xEnd = (inputSize * 0.86f).toInt()
+        val yStart = (inputSize * 0.60f).toInt()
+        val yEnd = (inputSize * 0.90f).toInt()
+
+        var zebraRows = 0
+        var checkedRows = 0
+        for (y in yStart until yEnd step 4) {
+            checkedRows++
+            val rowOff = y * inputSize
+            var rowMin = 255
+            var rowMax = 0
+            for (x in xStart until xEnd step 2) {
+                val v = luma[rowOff + x]
+                if (v < rowMin) rowMin = v
+                if (v > rowMax) rowMax = v
+            }
+            if (rowMax - rowMin < 85 || rowMax < 165) continue
+
+            val highThr = rowMin + ((rowMax - rowMin) * 0.68f).toInt()
+            val lowThr = rowMin + ((rowMax - rowMin) * 0.35f).toInt()
+            var state = 0 // 1=bright, -1=dark
+            var transitions = 0
+            var brightRuns = 0
+            for (x in xStart until xEnd step 2) {
+                val v = luma[rowOff + x]
+                if (v >= highThr && state != 1) {
+                    if (state == -1) transitions++
+                    state = 1
+                    brightRuns++
+                } else if (v <= lowThr && state != -1) {
+                    if (state == 1) transitions++
+                    state = -1
+                }
+            }
+            if (transitions >= 5 && brightRuns in 3..9) {
+                zebraRows++
+            }
+        }
+        if (checkedRows == 0 || zebraRows < 4) return 0f
+        return (zebraRows.toFloat() / (checkedRows * 0.55f)).coerceIn(0f, 1f)
     }
 
     private fun sampleZonePercentile(

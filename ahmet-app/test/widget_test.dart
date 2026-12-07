@@ -42,7 +42,7 @@ void main() {
   });
 
   group('BlindVision Tek Tam Ekran "Sıfır Karmaşa" Arayüz Testleri', () {
-    testWidgets('tek dokunma modu değiştirmez; iki kez dokunma (çift dokunma) ile mod değişir',
+    testWidgets('tek dokunma modu değiştirmez; 2 dokunma 4 modu döndürür; 3 dokunma fener onayı ister',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const BlindVisionApp(autoStartPlatformServices: false),
@@ -53,29 +53,51 @@ void main() {
 
       // Tek dokunma -> yanlışlıkla mod DEĞİŞMEMELİ
       await tester.tapAt(const Offset(200, 300));
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);
 
-      // İki kez dokunma (çift dokunma) -> Metin ve İlaç Okuma modu
+      // 2 dokunma -> Detaylı Çevre Tarifi (4. çevrimdışı mod #2)
       await tester.tapAt(const Offset(200, 300));
       await tester.pump(const Duration(milliseconds: 80));
       await tester.tapAt(const Offset(200, 300));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Detaylı Çevre Tarifi'), findsOneWidget);
+
+      // 2 dokunma -> Metin ve İlaç Okuma modu
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Metin ve İlaç Okuma'), findsOneWidget);
 
-      // Tekrar çift dokunma -> TL Para Tanıma modu
+      // 2 dokunma -> TL Para Tanıma modu
       await tester.tapAt(const Offset(200, 300));
       await tester.pump(const Duration(milliseconds: 80));
       await tester.tapAt(const Offset(200, 300));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('TL Para Tanıma'), findsOneWidget);
 
-      // Tekrar çift dokunma -> Nesne ve Engel Tespiti modu
+      // 2 dokunma -> Nesne ve Engel Tespiti modu
       await tester.tapAt(const Offset(200, 300));
       await tester.pump(const Duration(milliseconds: 80));
       await tester.tapAt(const Offset(200, 300));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);
+
+      // 3 dokunma -> Önce fener açılsın mı diye sorar (#3), tekrar 3 dokunma ile açar
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(const Offset(200, 300));
+        await tester.pump(const Duration(milliseconds: 70));
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('Feneri açayım mı?'), findsOneWidget);
+
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(const Offset(200, 300));
+        await tester.pump(const Duration(milliseconds: 70));
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('Fener açıldı'), findsOneWidget);
     });
 
     testWidgets('Bağlantı paneli USB, Bluetooth SPP, Simülasyon ve 3B Ses test butonlarını gösterir',

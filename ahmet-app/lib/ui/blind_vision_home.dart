@@ -15,6 +15,7 @@ import '../services/audio/audio_coordinator.dart';
 import '../services/audio/haptic_service.dart';
 import '../services/audio/spatial_audio_service.dart';
 import '../services/audio/voice_assistant_service.dart';
+import '../services/hardware/device_sensors_service.dart';
 import '../services/hardware/hardware_key_service.dart';
 import '../services/location/location_navigation_service.dart';
 import '../services/sensor/sensor_connection_manager.dart';
@@ -61,6 +62,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   );
   final HapticService _haptics = HapticService();
   final HardwareKeyService _hardwareKeys = HardwareKeyService();
+  final DeviceSensorsService _deviceSensors = DeviceSensorsService();
   final LocationNavigationService _locationService = LocationNavigationService();
   late final SensorConnectionManager _sensorManager = SensorConnectionManager(
     enablePlatformChannels: widget.autoStartPlatformServices,
@@ -72,6 +74,19 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   DepthZoneSummary? _depthSummary;
   ObstacleAlert? _activeAlert;
   DateTime _lastAlertAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastDetailedSpokenAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime? _darkSince;
+  DateTime _lastDarkPromptAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime? _awaitingTorchConsentUntil;
+  DateTime? _blockedLensSince;
+  DateTime _lastBlockedLensAlertAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _isTorchOn = false;
+  bool _isDropBeaconActive = false;
+
+  // 1 / 2 / 3 dokunma ayrıştırıcısı (çift dokunma = mod, üçlü dokunma = fener onayı)
+  int _pendingTapCount = 0;
+  Timer? _tapDecisionTimer;
+
   String _statusBanner = 'BlindVision başlatılıyor...';
   String _lastTranscript = '';
   bool _isListening = false;
@@ -126,6 +141,9 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         }
       }),
     );
+    _subs.add(
+      _deviceSensors.events.listen(_onDeviceSensorEvent),
+    );
   }
 
   Future<void> _bootstrapAllSystems() async {
@@ -134,6 +152,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     await _spatialAudio.initialize();
     await _voiceAssistant.initialize();
     _hardwareKeys.initialize();
+    _deviceSensors.start();
     _sensorManager.initialize();
 
     // GPS konum izni ile harita ve adres bilgisini arka planda hemen aç
@@ -181,37 +200,312 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
   void _onFrameAnalysis(FrameAnalysisResult analysis) {
     final now = DateTime.now();
+    final depth = analysis.depthSummary;
+
+    // 1. Kamera kapalı/örtülü (#7 — habire uyarmaz, sadece gerçekten kapalıysa)
+    //    ve karanlık ortam -> sesli onaylı fener önerisi (#3)
+    _checkCameraHealthAndLighting(depth, now);
+
+    // 2. Metin/OCR modundayken ek mod açmadan trafik ışığı rengi ve yaya geçidi kontrolü (#5)
+    if (_mode == AppMode.textReading) {
+      final trafficOrCrosswalk = analysis.detections.where((d) {
+        final mapped = _decisionEngine.getDisplayLabel(d.label);
+        return mapped == 'trafik ışığı' && d.trafficLightColor != null;
+      }).toList();
+      final hasCrosswalk =
+          depth.crosswalkConfidence >= _decisionEngine.crosswalkConfidenceThreshold;
+      if (trafficOrCrosswalk.isNotEmpty || hasCrosswalk) {
+        final alert = _decisionEngine.evaluate(
+          detections: trafficOrCrosswalk,
+          depthSummary: DepthZoneSummary(
+            leftProximity: 0,
+            centerProximity: 0,
+            rightProximity: 0,
+            hasCloseLeft: false,
+            hasCloseCenter: false,
+            hasCloseRight: false,
+            crosswalkConfidence: depth.crosswalkConfidence,
+          ),
+          now: now,
+          speechChannelBusy: _audioCoordinator.isSpeechBusy,
+        );
+        if (alert != null && alert.shouldSpeak) {
+          if (mounted) {
+            setState(() {
+              _activeAlert = alert;
+              _statusBanner = alert.spokenMessage ?? _statusBanner;
+            });
+          }
+          _dispatchAlertFeedback(alert);
+        }
+      }
+      return;
+    }
+
+    // 3. Nesne Tespiti veya Detaylı Çevre Tarifi modu değerlendirmesi
     final alert = _decisionEngine.evaluate(
       detections: analysis.detections,
       sensorReading: _sensorManager.latestReading,
-      depthSummary: analysis.depthSummary,
+      depthSummary: depth,
       now: now,
       speechChannelBusy: _audioCoordinator.isSpeechBusy,
     );
 
+    if (_mode == AppMode.detailedDescription) {
+      if (mounted) {
+        setState(() {
+          _detections = analysis.detections;
+          _depthSummary = depth;
+          _activeAlert = alert;
+        });
+      }
+
+      // Acil (<100 cm / merdiven) tehlike varsa önce hemen bildir
+      if (alert != null &&
+          alert.urgency == AlertUrgency.critical &&
+          alert.shouldSpeak) {
+        if (mounted) {
+          setState(() {
+            _lastAlertAt = now;
+            _statusBanner = alert.spokenMessage ?? _statusBanner;
+          });
+        }
+        _dispatchAlertFeedback(alert);
+        return;
+      }
+
+      // Periyodik (%100 çevrimdışı) zengin Türkçe sahne tarifi (~5.5 sn aralıkla)
+      if (!_isListening &&
+          !_isDropBeaconActive &&
+          !_audioCoordinator.isSpeechBusy &&
+          now.difference(_lastDetailedSpokenAt) >=
+              const Duration(milliseconds: 5500)) {
+        _lastDetailedSpokenAt = now;
+        final detailed = _decisionEngine.buildDetailedSceneDescription(
+          detections: analysis.detections,
+          depthSummary: depth,
+          sensorReading: _sensorManager.latestReading,
+          ocrRawText: _visionPipeline.latestOcrRawText,
+          currentAddress: _locationService.snapshot.address,
+          now: now,
+          includeAddress: false,
+        );
+        if (mounted) {
+          setState(() {
+            _lastAlertAt = now;
+            _statusBanner = detailed;
+          });
+        }
+        unawaited(
+          _audioCoordinator.speak(
+            detailed,
+            priority: AudioPriority.normalAnnouncement,
+          ),
+        );
+      }
+      return;
+    }
+
     if (mounted) {
       setState(() {
         _detections = analysis.detections;
-        _depthSummary = analysis.depthSummary;
+        _depthSummary = depth;
         _activeAlert = alert;
         if (alert != null) {
           _lastAlertAt = now;
           if (alert.spokenMessage != null) {
             _statusBanner = alert.spokenMessage!;
           } else {
-            final meters = (alert.distanceCm / 100.0).toStringAsFixed(1);
-            _statusBanner = '${alert.directionText}, ~$meters m: ${alert.objectLabel}';
+            final dist = DecisionEngine.formatTurkishDistance(alert.distanceCm);
+            _statusBanner = '${alert.directionText} ${alert.objectLabel}, $dist';
           }
         } else if (!_isListening &&
+            !_isDropBeaconActive &&
             now.difference(_lastAlertAt) >= const Duration(milliseconds: 2200)) {
-          // Eski tespit metninin ekranda donup kalmasını önle
           _statusBanner = 'Önün açık — çevre taranıyor.';
         }
       });
     }
 
-    if (alert != null) {
+    if (alert != null && !_isDropBeaconActive) {
       _dispatchAlertFeedback(alert);
+    }
+  }
+
+  /// Kamera kapalı/örtülü uyarısı (#7) ve sesli onaylı düşük ışık fener önerisi (#3).
+  void _checkCameraHealthAndLighting(DepthZoneSummary depth, DateTime now) {
+    if (_isDropBeaconActive || _isListening) return;
+
+    // 1. Kamera merceği tamamen kapalıysa (sadece 2.5 sn kesintisiz kapanmada, 20 sn bekleme)
+    if (depth.isLensLikelyBlocked) {
+      _blockedLensSince ??= now;
+      _darkSince = null;
+      if (now.difference(_blockedLensSince!) >= const Duration(milliseconds: 2500) &&
+          now.difference(_lastBlockedLensAlertAt) >= const Duration(seconds: 20) &&
+          !_audioCoordinator.isSpeechBusy) {
+        _lastBlockedLensAlertAt = now;
+        const msg = 'Kamera önü kapalı görünüyor, elini veya kılıfı kontrol et.';
+        if (mounted) setState(() => _statusBanner = msg);
+        unawaited(
+          _audioCoordinator.speak(
+            msg,
+            priority: AudioPriority.normalAnnouncement,
+          ),
+        );
+      }
+      return;
+    } else {
+      _blockedLensSince = null;
+    }
+
+    // 2. Karanlık ortamda kullanıcıya önce durumu izah edip fener onayı iste (#3)
+    if (!_isTorchOn && depth.isDarkEnvironment) {
+      _darkSince ??= now;
+      if (now.difference(_darkSince!) >= const Duration(milliseconds: 2500) &&
+          now.difference(_lastDarkPromptAt) >= const Duration(seconds: 35) &&
+          !_audioCoordinator.isSpeechBusy) {
+        _lastDarkPromptAt = now;
+        _awaitingTorchConsentUntil = now.add(const Duration(seconds: 25));
+        const msg =
+            'Ortam oldukça karanlık, çevreyi net göremiyorum. Feneri açmamı ister misin? Açmak için ekrana üç kez dokun veya feneri aç de.';
+        if (mounted) setState(() => _statusBanner = msg);
+        unawaited(
+          _audioCoordinator.speak(
+            msg,
+            priority: AudioPriority.normalAnnouncement,
+          ),
+        );
+      }
+    } else {
+      _darkSince = null;
+    }
+  }
+
+  /// Dahili ivmeölçerden gelen düşme / yerden alma olayları (#6).
+  Future<void> _onDeviceSensorEvent(DeviceSensorEvent event) async {
+    if (event.type == DeviceSensorEventType.dropDetected) {
+      if (_isDropBeaconActive) return;
+      if (mounted) {
+        setState(() {
+          _isDropBeaconActive = true;
+          _statusBanner =
+              'TELEFON DÜŞTÜ! Bulmak için sesi takip et (Durdurmak için dokun)';
+        });
+      }
+      unawaited(_haptics.triggerCriticalObstacle());
+      await _audioCoordinator.speak(
+        'Telefon düştü! Beni bulmak için sesi takip et. Durdurmak için ekrana dokun veya beni eline al.',
+        priority: AudioPriority.userInteraction,
+      );
+      // Cümle okunduktan hemen sonra yüksek sesli bulucu sinyali başlat (çakışmasız)
+      Future<void>.delayed(const Duration(milliseconds: 2800), () {
+        if (mounted && _isDropBeaconActive) {
+          unawaited(_spatialAudio.startDropBeacon());
+        }
+      });
+    } else if (event.type == DeviceSensorEventType.pickedUp) {
+      await _stopDropBeacon(announce: true);
+    }
+  }
+
+  Future<void> _stopDropBeacon({bool announce = true}) async {
+    if (!_isDropBeaconActive) return;
+    await _spatialAudio.stopDropBeacon();
+    await _deviceSensors.acknowledgePickup();
+    if (mounted) {
+      setState(() {
+        _isDropBeaconActive = false;
+        _statusBanner = 'Telefon alındı, bulucu ses durduruldu.';
+      });
+    }
+    if (announce) {
+      await _audioCoordinator.speak(
+        'Telefon alındı, bulucu ses durduruldu.',
+        priority: AudioPriority.userInteraction,
+      );
+    }
+  }
+
+  /// 1 / 2 / 3 dokunma ayrıştırıcısı:
+  /// - 1 dokunma: Düşme bulucu aktifse durdurur; normalde yanlışlıkla mod DEĞİŞTİRMEZ.
+  /// - 2 dokunma: Mod değiştirir (Nesne -> Detaylı Tarif -> Metin/OCR -> TL Para).
+  /// - 3 dokunma: Fener onayı sorar veya feneri açar/kapatır (#3).
+  void _handleScreenTap() {
+    if (_isDropBeaconActive) {
+      _pendingTapCount = 0;
+      _tapDecisionTimer?.cancel();
+      unawaited(_stopDropBeacon(announce: true));
+      return;
+    }
+
+    _pendingTapCount++;
+    _tapDecisionTimer?.cancel();
+
+    if (_pendingTapCount >= 3) {
+      _pendingTapCount = 0;
+      unawaited(_handleTripleTapTorch());
+      return;
+    }
+
+    _tapDecisionTimer = Timer(const Duration(milliseconds: 280), () {
+      final taps = _pendingTapCount;
+      _pendingTapCount = 0;
+      if (taps == 2) {
+        unawaited(_cycleMode());
+      }
+    });
+  }
+
+  /// 3 kez dokunma -> Fener kapalıysa önce sorar (veya karanlık onayı bekleniyorsa açar),
+  /// açıksa kapatır.
+  Future<void> _handleTripleTapTorch() async {
+    final now = DateTime.now();
+    if (_isTorchOn) {
+      await _setTorch(false, spoken: 'Fener kapatıldı.');
+      return;
+    }
+
+    final hasPendingConsent = _awaitingTorchConsentUntil != null &&
+        now.isBefore(_awaitingTorchConsentUntil!);
+
+    if (hasPendingConsent) {
+      _awaitingTorchConsentUntil = null;
+      await _setTorch(true, spoken: 'Fener açıldı.');
+      return;
+    }
+
+    // İlk üçlü dokunuşta önce kullanıcıya sor ve 15 sn onay penceresi aç
+    _awaitingTorchConsentUntil = now.add(const Duration(seconds: 15));
+    const askMsg =
+        'Feneri açayım mı? Onaylamak için tekrar üç kez dokun veya feneri aç de.';
+    if (mounted) setState(() => _statusBanner = askMsg);
+    if (widget.autoStartPlatformServices) {
+      unawaited(_haptics.triggerModeSwitch());
+      await _audioCoordinator.speak(
+        askMsg,
+        priority: AudioPriority.userInteraction,
+      );
+    }
+  }
+
+  Future<void> _setTorch(bool enable, {required String spoken}) async {
+    if (widget.autoStartPlatformServices) {
+      final ok = await _visionPipeline.setTorchEnabled(enable);
+      if (mounted) {
+        setState(() {
+          _isTorchOn = ok ? enable : _isTorchOn;
+          _statusBanner = ok ? spoken : 'Bu cihazda kamera feneri açılamadı.';
+        });
+      }
+      await _audioCoordinator.speak(
+        ok ? spoken : 'Bu cihazda kamera feneri açılamadı.',
+        priority: AudioPriority.userInteraction,
+      );
+    } else if (mounted) {
+      setState(() {
+        _isTorchOn = enable;
+        _statusBanner = spoken;
+      });
     }
   }
 
@@ -363,6 +657,44 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       return;
     }
 
+    // 0. Sesli fener açma / kapatma ve karanlık ortam onayı (#3)
+    final qLow = question
+        .toLowerCase()
+        .replaceAll('ı', 'i')
+        .replaceAll('İ', 'i')
+        .replaceAll('ş', 's')
+        .replaceAll('ç', 'c')
+        .replaceAll('ğ', 'g')
+        .replaceAll('ö', 'o')
+        .replaceAll('ü', 'u')
+        .trim();
+    final waitingTorchConsent = _awaitingTorchConsentUntil != null &&
+        DateTime.now().isBefore(_awaitingTorchConsentUntil!);
+
+    if (qLow.contains('feneri ac') ||
+        qLow.contains('isigi ac') ||
+        qLow.contains('flasi ac') ||
+        (waitingTorchConsent &&
+            (qLow.contains('evet') || qLow.contains('ac') || qLow.contains('olur')))) {
+      _awaitingTorchConsentUntil = null;
+      await _setTorch(true, spoken: 'Fener açıldı.');
+      return;
+    }
+    if (qLow.contains('feneri kapat') ||
+        qLow.contains('isigi kapat') ||
+        qLow.contains('flasi kapat')) {
+      _awaitingTorchConsentUntil = null;
+      await _setTorch(false, spoken: 'Fener kapatıldı.');
+      return;
+    }
+    if (waitingTorchConsent && qLow.contains('hayir')) {
+      _awaitingTorchConsentUntil = null;
+      const msg = 'Tamam, fener kapalı kalacak.';
+      if (mounted) setState(() => _statusBanner = msg);
+      await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
+      return;
+    }
+
     // 1. Önce sesli Google Maps yürüme rotası isteği mi kontrol et
     final navDestination =
         LocationNavigationService.extractNavigationDestination(question);
@@ -464,7 +796,8 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
             fit: StackFit.expand,
             children: <Widget>[
               CameraPreview(controller),
-              if (_mode == AppMode.objectDetection)
+              if (_mode == AppMode.objectDetection ||
+                  _mode == AppMode.detailedDescription)
                 CustomPaint(
                   painter: DetectionOverlayPainter(
                     detections: _detections,
@@ -493,10 +826,12 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
   @override
   void dispose() {
+    _tapDecisionTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     for (final sub in _subs) {
       sub.cancel();
     }
+    _deviceSensors.dispose();
     _visionPipeline.dispose();
     _spatialAudio.dispose();
     _voiceAssistant.dispose();
@@ -517,13 +852,13 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            // 1. TAM EKRAN ORANTILI KAMERA + KUTU KATMANI + ÇİFT DOKUNMA / UZUN BASMA
+            // 1. TAM EKRAN ORANTILI KAMERA + KUTU KATMANI + ÇİFT/ÜÇLÜ DOKUNMA / UZUN BASMA
             Semantics(
               label:
-                  'Canlı görüş alanı. Aktif mod: ${_mode.title}. Mod değiştirmek için iki kez dokun, sesli soru sormak için uzun bas.',
+                  'Canlı görüş alanı. Aktif mod: ${_mode.title}. Mod için iki kez, fener için üç kez dokun, soru için uzun bas.',
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onDoubleTap: _cycleMode,
+                onTap: _handleScreenTap,
                 onLongPress: _startPushToTalk,
                 child: Stack(
                   fit: StackFit.expand,

@@ -82,8 +82,9 @@ class AudioCoordinator {
 
   AudioPriority _activeSpeechPriority = AudioPriority.sonar;
   DateTime? _lastSpeechEndedAt;
-  DateTime? _lastCriticalSpokenAt;
   bool _manualListeningLock = false;
+
+  AudioPriority get activeSpeechPriority => _activeSpeechPriority;
 
   /// TTS motoru konuşmayı bitirdiğinde çağrılır; 350 ms sessizlik tamponu başlatır.
   void notifySpeechEnded() {
@@ -118,7 +119,13 @@ class AudioCoordinator {
       _isListening || _isSpeechActiveCallback() || _isInPostSpeechGrace;
 
   /// Tekil Türkçe konuşma isteği (öncelik kurallarına göre çakışmasız yürütülür).
-  /// Konuşma kabul edilirse `true`, çakışma önlemek için elenirse `false` döner.
+  ///
+  /// **Kesintisiz Cümle Kuralı:**
+  /// - Devam eden bir konuşmayı (normal veya acil fark etmeksizin) hiçbir arka plan
+  ///   uyarısı yarıda kesemez; her cümle %100 tamamlanır.
+  /// - Yalnızca kullanıcının doğrudan komutu ([AudioPriority.userInteraction]:
+  ///   çift/üçlü dokunma, Bas-Konuş, Harita, düşme bulucu) devam eden konuşmayı kesebilir.
+  /// - Konuşma kabul edilirse `true`, kanal meşgul olduğu için beklemeye alındıysa `false` döner.
   Future<bool> speak(
     String text, {
     required AudioPriority priority,
@@ -133,38 +140,23 @@ class AudioCoordinator {
 
     final currentlySpeaking = _isSpeechActiveCallback();
     if (currentlySpeaking) {
-      // Kullanıcı komutu konuşuyorsa arka plandaki HİÇBİR uyarı onu bölemez
-      if (_activeSpeechPriority == AudioPriority.userInteraction &&
-          priority != AudioPriority.userInteraction) {
+      // Yalnızca doğrudan kullanıcı etkileşimi devam eden cümleyi kesebilir!
+      // Arka plan engel uyarıları (acil bile olsa) cümleyi asla ortadan bölmez.
+      if (priority != AudioPriority.userInteraction) {
         return false;
       }
-
-      // Normal anonslar devam eden hiçbir konuşmayı kesmez (kuyruğa da yığmaz)
-      if (priority == AudioPriority.normalAnnouncement) {
-        return false;
-      }
-
-      // Acil engel uyarısı: başka bir acil uyarıyı 2 sn dolmadan kesip kekeleme yapma
-      if (priority == AudioPriority.criticalObstacle &&
-          _activeSpeechPriority == AudioPriority.criticalObstacle) {
-        final now = _clock();
-        if (_lastCriticalSpokenAt != null &&
-            now.difference(_lastCriticalSpokenAt!) < criticalInterruptCooldown) {
-          return false;
-        }
-      }
+    } else if (_isInPostSpeechGrace && priority != AudioPriority.userInteraction) {
+      // İki cümle arasında kısa nefes boşluğu (350 ms) bırak
+      return false;
     }
 
     // Kesin tek ses: Konuşma başlamadan önce çalan sonarı mutlaka durdur
     await _stopSonarCallback();
     _activeSpeechPriority = priority;
-    if (priority == AudioPriority.criticalObstacle) {
-      _lastCriticalSpokenAt = _clock();
-    }
 
     await _speakCallback(
       trimmed,
-      force: priority.weight >= AudioPriority.criticalObstacle.weight,
+      force: priority == AudioPriority.userInteraction,
     );
     return true;
   }
