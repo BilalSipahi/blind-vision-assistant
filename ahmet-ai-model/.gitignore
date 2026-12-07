@@ -1,2 +1,4 @@
 # Kök dizindeki *.tflite ignore kuralını bu model klasörü için geçersiz kıl
 !*.tflite
+# 63 MB MiDaS derinlik ağı repoda tutulmaz; training/download_midas.py ile indirilir
+midas_v21_small_256.tflite

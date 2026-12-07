@@ -1,0 +1,32 @@
+# BlindVision Özel Görme Engelli Veri Seti Şablonu (RTX 3050 Ti Fine-Tune)
+# Kendi etiketlediğiniz (Roboflow / LabelImg / CVAT) görüntüleri aşağıdaki klasörlere koyun.
+path: ./dataset
+train: images/train
+val: images/val
+
+names:
+  0: merdiven
+  1: kapi
+  2: cam_kapi
+  3: masa
+  4: sandalye
+  5: raf_dolap
+  6: korkuluk
+  7: direk
+  8: cop_kutusu
+  9: kaldirim
+  10: cukur
+  11: insan
+  12: araba
+  13: otobus
+  14: kamyon
+  15: bisiklet
+  16: motosiklet
+  17: kopek
+  18: trafik_isigi
+  19: dur_tabelasi
+  20: sise
+  21: bardak
+  22: canta
+  23: bavul
+  24: engel
