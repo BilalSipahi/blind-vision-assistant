@@ -1,3 +1,4 @@
+import '../models/depth_zone_summary.dart';
 import '../models/detection_result.dart';
 import '../models/sensor_reading.dart';
 import 'currency_parser.dart';
@@ -10,6 +11,7 @@ class SceneSnapshot {
     this.detections = const <DetectionResult>[],
     this.ocrRawText,
     this.sensorReading,
+    this.depthSummary,
     this.currentAddress,
     this.timestamp,
   });
@@ -17,6 +19,7 @@ class SceneSnapshot {
   final List<DetectionResult> detections;
   final String? ocrRawText;
   final SensorReading? sensorReading;
+  final DepthZoneSummary? depthSummary;
   final String? currentAddress;
   final DateTime? timestamp;
 }
@@ -208,10 +211,27 @@ class LocalAssistantEngine {
 
     final sensor = snapshot.sensorReading;
     final hasSensor = sensor != null && sensor.isFresh(now: now);
+    final depth = snapshot.depthSummary;
+
+    if (depth != null && depth.stairConfidence >= 0.65 &&
+        !meaningful.any((m) => m.value == 'merdiven')) {
+      return 'Dikkat! Tam önünde merdiven veya basamak görünüyor, yavaş ilerle.';
+    }
 
     if (meaningful.isEmpty) {
       if (hasSensor && sensor.filteredCm <= 150) {
         return 'Kamera nesne seçemedi ama sensör tam önünde ${sensor.meters.toStringAsFixed(1)} metrede bir engel algılıyor. Cam kapı veya duvar olabilir.';
+      }
+      if (depth != null) {
+        if (depth.hasCloseCenter) {
+          return 'Tam önünde tanımlanamayan yakın bir nesne veya engel var, dikkatli ol.';
+        }
+        if (depth.hasCloseLeft) {
+          return 'Sol tarafında yakın bir nesne veya masa kenarı gibi bir engel var.';
+        }
+        if (depth.hasCloseRight) {
+          return 'Sağ tarafında yakın bir nesne veya engel var.';
+        }
       }
       return 'Önünde belirgin bir engel görünmüyor, yol açık.';
     }

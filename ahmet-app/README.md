@@ -1,6 +1,6 @@
 # BlindVision — Mobil Uygulama, 3B Mekansal Ses ve Erişilebilirlik (`ahmet-app`)
 
-Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; kablolu kulaklıkla **3B mekansal ses (ITD + ILD + frekans modülasyonu)**, **YOLOv8n (Android Native TFLite + GPU Delegate ~15 FPS)**, **çevrimdışı ML Kit OCR / ilaç SKT & TL para tanıma**, **API Key gerektirmeyen canlı GPS harita + Google Maps sesli yürüme navigasyonu** ve **ESP32 (USB Kablo + Bluetooth SPP ayrı ayrı)** destekli mobil yardımcı uygulama.
+Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; kablolu kulaklıkla **3B mekansal ses (ITD + ILD + frekans modülasyonu)**, **YOLOv8n-OIV7 (601 sınıf — merdiven, kapı, masa, raf) + Intel MiDaS v2.1 monoküler derinlik (sınıf-bağımsız bilinmeyen engel tespiti)**, **çevrimdışı ML Kit OCR / ilaç SKT & TL para tanıma**, **API Key gerektirmeyen canlı GPS harita + Google Maps sesli yürüme navigasyonu** ve **ESP32 (USB Kablo + Bluetooth SPP ayrı ayrı)** destekli mobil yardımcı uygulama.
 
 ## Temel Yetenekler
 
@@ -11,8 +11,11 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
   - `ResolutionPreset.high` + sürekli oto-odak (`FocusMode.auto`) + oran koruyucu `FittedBox(BoxFit.cover)` + Android Native Letterbox YOLO ile sıfır yamulma ve piksel hassasiyetinde kutu hizalaması.
 - **Kesin Tek Ses Hakemi (`AudioCoordinator`):**
   - Konuşma (TTS) sürerken ve sonrasındaki 350 ms tamponda 3B sonar tamamen susar; normal uyarılar konuşmayı bölmez; aynı anda yalnızca **tek bir ses** çalar.
-- **Cihaz İçi Gerçek Zamanlı Yapay Zeka:**
-  - `assets/models/yolov8n.tflite` (Ultralytics YOLOv8n v8.4.227, 640×640, 80 sınıf) + Türkçe `labels.txt` üzerinde Android Native LiteRT GPU Delegate çıkarımı (~15 FPS).
+- **Cihaz İçi Çift Yapay Zeka (YOLOv8n-OIV7 + MiDaS Derinlik + Merdiven Dedektörü):**
+  - `assets/models/yolov8n_oiv7_416.tflite` (**601 Open Images V7 sınıfı**, 416×416, 6.76 MB FP16) + `labels_oiv7.txt`: **merdiven (`Stairs`), kapı (`Door`), masa (`Table/Desk`), tezgah (`Countertop`), tabure (`Stool`), raf (`Shelf`), dolap (`Cabinetry`), pencere, sokak lambası, çöp kutusu** dahil 601 sınıfı cihaz içinde tanır.
+  - `assets/models/midas_v21_small_256.tflite` (**Intel ISL MiDaS v2.1 Small**, 256×256 monoküler derinlik) + **geometrik paralel basamak dedektörü**: YOLO'nun tanıyamadığı tüm yakın engelleri (yan masa, raf, tırabzan, duvar, direk) sınıf-bağımsız olarak **Sol / Orta / Sağ** bölgelerde **"yakın nesne"** şeklinde bildirir ve merdiven iniş/çıkışlarını çift katmanlı doğrular.
+  - Hızlandırılmış tam sayı (fixed-point) YUV→RGB ön işleme + GPU Delegate (otomatik 4-çekirdek CPU yedekli) + her 2 karede bir dönüşümlü derinlik çıkarımı.
+  - `ai_training/`: RTX 3050 Ti (4 GB VRAM) için özel merdiven/masa/kapı fine-tuning (`train_blindvision_rtx3050ti.py`), veri seti şablonu (`blindvision_dataset.yaml`) ve TFLite dışa aktarım (`export_oiv7_416.py`) betikleri.
   - Çevrimdışı Google ML Kit OCR ile tabela/metin okuma, ilaç kutusu `SKT/TETT/EXP` tarih ayıklama ve 5–200 TL banknot tanıma.
   - PC veya bulut API gerektirmeyen yerel Türkçe soru-cevap motoru (`LocalAssistantEngine`).
 - **3B Mekansal Ses & Bilişsel Yük Kontrolü:**
@@ -28,8 +31,11 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
 
 ## Geliştirme ve Test Komutları
 
+> **Not:** `yolov8n_oiv7_416.tflite` (6.76 MB) doğrudan depodadır. 63 MB boyutundaki Intel MiDaS v2.1 derinlik modelini derleme öncesi tek komutla indirin:
+
 ```bash
 cd ahmet-app
+python ai_training/download_midas.py
 flutter pub get
 flutter analyze
 flutter test

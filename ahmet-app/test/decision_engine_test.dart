@@ -1,4 +1,5 @@
 import 'package:blindvision/core/engines/decision_engine.dart';
+import 'package:blindvision/core/models/depth_zone_summary.dart';
 import 'package:blindvision/core/models/detection_result.dart';
 import 'package:blindvision/core/models/obstacle_alert.dart';
 import 'package:blindvision/core/models/sensor_reading.dart';
@@ -163,6 +164,109 @@ void main() {
       expect(thirdSamePosition!.shouldSpeak, isFalse); // aynı cümle 2x cooldown içinde tekrarlanmaz
       expect(thirdMoved!.shouldSpeak, isTrue); // yön değişince 3.5 sn sonra konuşur
       expect(fourthAfterDuplicateWindow!.shouldSpeak, isTrue);
+    });
+
+    test('Open Images V7 merdiven, kapı, masa, tabure ve raf sınıflarını doğru tanır ve merdivene kritik öncelik verir', () {
+      final engine = DecisionEngine();
+      final now = DateTime(2026, 12, 7, 16, 30, 0);
+
+      expect(engine.getDisplayLabel('Stairs'), 'merdiven');
+      expect(engine.getDisplayLabel('Door'), 'kapı');
+      expect(engine.getDisplayLabel('Desk'), 'masa');
+      expect(engine.getDisplayLabel('Countertop'), 'tezgah');
+      expect(engine.getDisplayLabel('Stool'), 'tabure');
+      expect(engine.getDisplayLabel('Shelf'), 'raf');
+
+      final stairs = DetectionResult.fromCenter(
+        label: 'Stairs',
+        confidence: 0.62,
+        cx: 0.50,
+        cy: 0.65,
+        w: 0.45,
+        h: 0.40,
+      );
+      final alert = engine.evaluate(detections: <DetectionResult>[stairs], now: now);
+
+      expect(alert, isNotNull);
+      expect(alert!.objectLabel, 'merdiven');
+      expect(alert.urgency, AlertUrgency.critical);
+      expect(alert.shouldVibrate, isTrue);
+      expect(alert.spokenMessage, contains('merdiven'));
+    });
+
+    test('YOLO merdiven göremediğinde geometrik basamak+derinlik dedektörü kritik merdiven uyarısı verir', () {
+      final engine = DecisionEngine();
+      final now = DateTime(2026, 12, 7, 16, 30, 0);
+
+      final alert = engine.evaluate(
+        detections: const <DetectionResult>[],
+        depthSummary: const DepthZoneSummary(
+          leftProximity: 0.4,
+          centerProximity: 0.6,
+          rightProximity: 0.4,
+          hasCloseLeft: false,
+          hasCloseCenter: false,
+          hasCloseRight: false,
+          stairConfidence: 0.78,
+        ),
+        now: now,
+      );
+
+      expect(alert, isNotNull);
+      expect(alert!.objectLabel, 'merdiven');
+      expect(alert.urgency, AlertUrgency.critical);
+      expect(alert.shouldVibrate, isTrue);
+      expect(alert.spokenMessage, contains('merdiven'));
+    });
+
+    test('YOLO hiçbir nesne tanımasa bile MiDaS derinlik haritası soldaki yakın masa/engeli "yakın nesne" olarak bildirir', () {
+      final engine = DecisionEngine();
+      final now = DateTime(2026, 12, 7, 16, 30, 0);
+
+      final alert = engine.evaluate(
+        detections: const <DetectionResult>[],
+        depthSummary: const DepthZoneSummary(
+          leftProximity: 0.89,
+          centerProximity: 0.40,
+          rightProximity: 0.35,
+          hasCloseLeft: true,
+          hasCloseCenter: false,
+          hasCloseRight: false,
+        ),
+        now: now,
+      );
+
+      expect(alert, isNotNull);
+      expect(alert!.objectLabel, 'yakın nesne');
+      expect(alert.directionText, 'Solunda');
+      expect(alert.azimuth, lessThan(-0.5));
+      expect(alert.spokenMessage, contains('Solunda yakın nesne var'));
+    });
+
+    test('sözlükte olmayan büyük bir YOLO nesnesi "nesne" olarak bildirilir, kıyafet/yüz alt etiketleri filtrelenir', () {
+      final engine = DecisionEngine();
+      final now = DateTime(2026, 12, 7, 16, 30, 0);
+
+      expect(engine.getDisplayLabel('Clothing', allowUnknownFallback: true), isNull);
+      expect(engine.getDisplayLabel('Human face', allowUnknownFallback: true), isNull);
+      expect(engine.getDisplayLabel('Treadmill', allowUnknownFallback: true), 'nesne');
+
+      final unknownSolid = DetectionResult.fromCenter(
+        label: 'Treadmill',
+        confidence: 0.55,
+        cx: 0.25,
+        cy: 0.55,
+        w: 0.40,
+        h: 0.40,
+      );
+      final alert = engine.evaluate(
+        detections: <DetectionResult>[unknownSolid],
+        now: now,
+      );
+
+      expect(alert, isNotNull);
+      expect(alert!.objectLabel, 'nesne');
+      expect(alert.spokenMessage, contains('nesne'));
     });
   });
 }

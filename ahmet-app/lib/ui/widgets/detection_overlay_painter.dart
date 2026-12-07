@@ -4,27 +4,54 @@ import '../../core/engines/decision_engine.dart';
 import '../../core/models/detection_result.dart';
 import '../../core/models/obstacle_alert.dart';
 
-/// Canlı kamera görüntüsü üzerinde YOLOv8n sınırlayıcı kutularını çizen
-/// yüksek kontrastlı katman. Kamera önizlemesiyle birebir aynı `SizedBox`
-/// koordinat uzayında çizildiği için sıfır kutu kayması sağlar.
+/// Canlı kamera görüntüsü üzerinde hem YOLOv8n-OIV7 (601 sınıf) tespitlerini
+/// hem de MiDaS derinlik haritasının yakaladığı bilinmeyen yakın nesneleri çizer.
 class DetectionOverlayPainter extends CustomPainter {
   const DetectionOverlayPainter({
     required this.detections,
+    this.unknownObstacles = const <DetectionResult>[],
     this.activeAlert,
   });
 
   final List<DetectionResult> detections;
+  final List<DetectionResult> unknownObstacles;
   final ObstacleAlert? activeAlert;
 
   @override
   void paint(Canvas canvas, Size size) {
     final engine = DecisionEngine();
-    // FittedBox ölçeklemesinde yazının her çözünürlükte net okunması için orantılı font
     final scaleFactor = (size.width / 400.0).clamp(1.0, 3.0);
 
+    // 1. Bilinmeyen yakın derinlik engelleri (turuncu çerçeve + "YAKIN NESNE")
+    for (final obs in unknownObstacles) {
+      final rect = Rect.fromLTRB(
+        obs.left * size.width,
+        obs.top * size.height,
+        obs.right * size.width,
+        obs.bottom * size.height,
+      );
+      const amber = Color(0xFFFF9100);
+      final paint = Paint()
+        ..color = amber
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.0 * scaleFactor;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(10 * scaleFactor)),
+        paint,
+      );
+      _drawTag(canvas, size, rect, 'YAKIN NESNE', amber, scaleFactor);
+    }
+
+    // 2. YOLOv8n-OIV7 tespitleri (Bilinen sınıf -> Türkçe adı, sözlük dışı -> "nesne")
     for (final det in detections) {
-      final turkish = engine.getDisplayLabel(det.label);
-      if (turkish == null) continue;
+      final isKnown = engine.getDisplayLabel(det.label) != null;
+      final displayName = engine.getDisplayLabel(
+        det.label,
+        allowUnknownFallback: !isKnown &&
+            det.confidence >= 0.30 &&
+            (det.boxAreaRatio >= 0.04 || (det.depthProximity ?? 0.0) >= 0.68),
+      );
+      if (displayName == null) continue;
 
       final rect = Rect.fromLTRB(
         det.left * size.width,
@@ -33,18 +60,25 @@ class DetectionOverlayPainter extends CustomPainter {
         det.bottom * size.height,
       );
 
+      final isStairs = displayName == 'merdiven';
       final isTopAlert =
-          activeAlert != null && activeAlert!.objectLabel == turkish;
-      final strokeColor = isTopAlert
-          ? (activeAlert!.urgency == AlertUrgency.critical
-              ? const Color(0xFFFF1744)
-              : const Color(0xFFFFD600))
-          : const Color(0xFF00E676);
+          activeAlert != null && activeAlert!.objectLabel == displayName;
+      final Color strokeColor;
+      if (isStairs ||
+          (isTopAlert && activeAlert!.urgency == AlertUrgency.critical)) {
+        strokeColor = const Color(0xFFFF1744);
+      } else if (isTopAlert) {
+        strokeColor = const Color(0xFFFFD600);
+      } else if (displayName == 'nesne') {
+        strokeColor = const Color(0xFFFF9100);
+      } else {
+        strokeColor = const Color(0xFF00E676);
+      }
 
       final paint = Paint()
         ..color = strokeColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = (isTopAlert ? 4.0 : 2.5) * scaleFactor;
+        ..strokeWidth = (isTopAlert || isStairs ? 4.0 : 2.5) * scaleFactor;
 
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, Radius.circular(8 * scaleFactor)),
@@ -52,43 +86,56 @@ class DetectionOverlayPainter extends CustomPainter {
       );
 
       final confPct = (det.confidence * 100).round();
-      final tagText = '$turkish %$confPct';
-      final tp = TextPainter(
-        text: TextSpan(
-          text: tagText,
-          style: TextStyle(
-            color: Colors.black,
-            fontSize: 13 * scaleFactor,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-
-      final padX = 5.0 * scaleFactor;
-      final padY = 3.0 * scaleFactor;
-      final bgRect = Rect.fromLTWH(
-        rect.left.clamp(
-          4.0,
-          (size.width - tp.width - padX * 2 - 4).clamp(4.0, size.width),
-        ),
-        (rect.top - tp.height - padY * 2 - 2)
-            .clamp(4.0, (size.height - tp.height - padY * 2 - 4).clamp(4.0, size.height)),
-        tp.width + padX * 2,
-        tp.height + padY * 2,
-      );
-
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(bgRect, Radius.circular(6 * scaleFactor)),
-        Paint()..color = strokeColor,
-      );
-      tp.paint(canvas, Offset(bgRect.left + padX, bgRect.top + padY));
+      _drawTag(canvas, size, rect, '$displayName %$confPct', strokeColor, scaleFactor);
     }
+  }
+
+  void _drawTag(
+    Canvas canvas,
+    Size size,
+    Rect rect,
+    String text,
+    Color bgColor,
+    double scaleFactor,
+  ) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: Colors.black,
+          fontSize: 13 * scaleFactor,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final padX = 5.0 * scaleFactor;
+    final padY = 3.0 * scaleFactor;
+    final bgRect = Rect.fromLTWH(
+      rect.left.clamp(
+        4.0,
+        (size.width - tp.width - padX * 2 - 4).clamp(4.0, size.width),
+      ),
+      (rect.top - tp.height - padY * 2 - 2).clamp(
+        4.0,
+        (size.height - tp.height - padY * 2 - 4).clamp(4.0, size.height),
+      ),
+      tp.width + padX * 2,
+      tp.height + padY * 2,
+    );
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(bgRect, Radius.circular(6 * scaleFactor)),
+      Paint()..color = bgColor,
+    );
+    tp.paint(canvas, Offset(bgRect.left + padX, bgRect.top + padY));
   }
 
   @override
   bool shouldRepaint(covariant DetectionOverlayPainter oldDelegate) {
     return oldDelegate.detections != detections ||
+        oldDelegate.unknownObstacles != unknownObstacles ||
         oldDelegate.activeAlert != activeAlert;
   }
 }

@@ -1,12 +1,25 @@
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
 import 'yolo_nms.dart';
 
-/// Android Native Kotlin TFLite + GPU Delegate YOLOv8n (`yolov8n_float16.tflite`)
-/// köprüsü. Maksimum hız (~15 FPS / 66 ms aralık) ve kare yığılmasına karşı
-/// meşguliyet (busy-drop) koruması ile çalışır.
+/// Tek kamera karesi için Çift Yapay Zeka çıktısı:
+/// - [detections]: YOLOv8n-OIV7 (601 sınıf) tespitleri (+ her kutunun MiDaS derinliği)
+/// - [depthSummary]: MiDaS v2.1 Small Sol/Orta/Sağ bilinmeyen engel + merdiven basamak özeti
+class FrameAnalysisResult {
+  const FrameAnalysisResult({
+    required this.detections,
+    required this.depthSummary,
+  });
+
+  final List<DetectionResult> detections;
+  final DepthZoneSummary depthSummary;
+}
+
+/// Android Native Kotlin Çift Yapay Zeka (YOLOv8n-OIV7 416x416 + MiDaS 256x256)
+/// LiteRT + GPU Delegate köprüsü.
 class YoloService {
   static const MethodChannel _channel = MethodChannel('com.blindvision/yolo');
 
@@ -14,7 +27,7 @@ class YoloService {
   bool _isBusy = false;
   DateTime _lastInferenceAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  /// Maksimum ~15 FPS hedef aralığı (66 ms).
+  /// Hedef hız: ~12–15 FPS (66 ms minimum kare aralığı).
   final Duration minInterval;
 
   YoloService({
@@ -25,8 +38,9 @@ class YoloService {
   bool get isBusy => _isBusy;
 
   Future<bool> initialize({
-    String modelPath = 'assets/models/yolov8n.tflite',
-    String labelPath = 'assets/models/labels.txt',
+    String modelPath = 'assets/models/yolov8n_oiv7_416.tflite',
+    String labelPath = 'assets/models/labels_oiv7.txt',
+    String depthModelPath = 'assets/models/midas_v21_small_256.tflite',
   }) async {
     try {
       final ok = await _channel.invokeMethod<bool>(
@@ -34,6 +48,7 @@ class YoloService {
         <String, dynamic>{
           'modelPath': modelPath,
           'labelPath': labelPath,
+          'depthModelPath': depthModelPath,
         },
       );
       _isInitialized = ok ?? false;
@@ -44,9 +59,9 @@ class YoloService {
     }
   }
 
-  /// Canlı kamera YUV420 karesini Android Native TFLite motoruna gönderir.
-  /// Motor meşgulse veya 66 ms geçmediyse kareyi düşürerek UI'ı akıcı tutar.
-  Future<List<DetectionResult>?> detectCameraImage(
+  /// Canlı kamera YUV420 karesini tek çağrıda hem YOLOv8n-OIV7 hem MiDaS
+  /// derinlik motorundan geçirir.
+  Future<FrameAnalysisResult?> detectCameraFrame(
     CameraImage image, {
     required int sensorOrientation,
   }) async {
@@ -62,8 +77,8 @@ class YoloService {
     _isBusy = true;
     _lastInferenceAt = now;
     try {
-      final raw = await _channel.invokeMethod<List<dynamic>>(
-        'detectYuv420',
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'detectFrameWithDepth',
         <String, dynamic>{
           'yBytes': image.planes[0].bytes,
           'uBytes': image.planes[1].bytes,
@@ -76,7 +91,18 @@ class YoloService {
           'rotation': sensorOrientation,
         },
       );
-      return YoloPostProcessor.parseNativePayload(raw);
+      if (raw == null) return null;
+
+      final detections = YoloPostProcessor.parseNativePayload(
+        raw['detections'] as List<dynamic>?,
+      );
+      final depthSummary = DepthZoneSummary.fromMap(
+        raw['depth'] as Map<dynamic, dynamic>?,
+      );
+      return FrameAnalysisResult(
+        detections: detections,
+        depthSummary: depthSummary,
+      );
     } catch (_) {
       return null;
     } finally {

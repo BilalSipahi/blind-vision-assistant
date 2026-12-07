@@ -47,5 +47,6 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Keep bundled YOLOv8n TFLite model tracked in git (overrides root *.tflite ignore)
+# Keep compact YOLOv8n-OIV7 TFLite model (6.76 MB) tracked in git; fetch large 63 MB MiDaS via ai_training/download_midas.py
 !assets/models/*.tflite
+assets/models/midas_v21_small_256.tflite

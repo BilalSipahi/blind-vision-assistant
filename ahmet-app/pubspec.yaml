@@ -78,7 +78,9 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/models/yolov8n.tflite
+    - assets/models/yolov8n_oiv7_416.tflite
+    - assets/models/labels_oiv7.txt
+    - assets/models/midas_v21_small_256.tflite
     - assets/models/labels.txt
 
   # An image asset can refer to one or more resolution-specific "variants", see

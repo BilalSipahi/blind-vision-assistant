@@ -2,6 +2,7 @@ package com.example.blindvision
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,9 +19,11 @@ class MainActivity : FlutterActivity() {
     private var keyChannel: MethodChannel? = null
     private var volumeTriggerEnabled: Boolean = true
 
-    private val yoloExecutor = Executors.newSingleThreadExecutor()
+    private val aiExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var yoloEngine: NativeYoloEngine? = null
+    private var depthEngine: NativeDepthEngine? = null
+    private var frameCounter: Int = 0
 
     private var sensorEventSink: EventChannel.EventSink? = null
     private var bluetoothSppBridge: NativeBluetoothSppBridge? = null
@@ -43,15 +46,18 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // 2. Android Native YOLOv8n TFLite + GPU Delegate Kanalı (15 FPS)
+        // 2. Çift Yapay Zeka Kanalı: YOLOv8n-OIV7 (416x416, 601 sınıf) + MiDaS v2.1 Small (256x256 Derinlik)
         MethodChannel(messenger, yoloChannelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "initialize" -> {
                     val modelPath = call.argument<String>("modelPath")
-                        ?: "assets/models/yolov8n.tflite"
+                        ?: "assets/models/yolov8n_oiv7_416.tflite"
                     val labelPath = call.argument<String>("labelPath")
-                        ?: "assets/models/labels.txt"
-                    yoloExecutor.execute {
+                        ?: "assets/models/labels_oiv7.txt"
+                    val depthModelPath = call.argument<String>("depthModelPath")
+                        ?: "assets/models/midas_v21_small_256.tflite"
+
+                    aiExecutor.execute {
                         try {
                             yoloEngine?.close()
                             yoloEngine = NativeYoloEngine(
@@ -59,12 +65,28 @@ class MainActivity : FlutterActivity() {
                                 modelAssetPath = modelPath,
                                 labelAssetPath = labelPath
                             )
+                            // MiDaS derinlik ağı yükleme (eksik/hata olsa bile YOLO çalışmaya devam eder)
+                            depthEngine?.close()
+                            depthEngine = try {
+                                NativeDepthEngine(
+                                    context = applicationContext,
+                                    modelAssetPath = depthModelPath
+                                )
+                            } catch (e: Throwable) {
+                                Log.w("BlindVisionAI", "MiDaS yüklenemedi: ${e.message}")
+                                null
+                            }
+                            Log.i(
+                                "BlindVisionAI",
+                                "Init OK | YOLO(gpu=${yoloEngine?.usingGpu}) | MiDaS(ready=${depthEngine != null}, gpu=${depthEngine?.usingGpu})"
+                            )
+                            frameCounter = 0
                             mainHandler.post { result.success(true) }
                         } catch (e: Exception) {
                             mainHandler.post {
                                 result.error(
                                     "YOLO_INIT_ERROR",
-                                    e.localizedMessage ?: "TFLite model yüklenemedi",
+                                    e.localizedMessage ?: "LiteRT model yüklenemedi",
                                     null
                                 )
                             }
@@ -72,10 +94,15 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
-                "detectYuv420" -> {
-                    val engine = yoloEngine
-                    if (engine == null) {
-                        result.success(emptyList<Map<String, Any>>())
+                "detectFrameWithDepth" -> {
+                    val yolo = yoloEngine
+                    if (yolo == null) {
+                        result.success(
+                            mapOf(
+                                "detections" to emptyList<Map<String, Any>>(),
+                                "depth" to emptyMap<String, Any>()
+                            )
+                        )
                         return@setMethodCallHandler
                     }
                     val yBytes = call.argument<ByteArray>("yBytes")
@@ -89,13 +116,40 @@ class MainActivity : FlutterActivity() {
                     val rotation = call.argument<Int>("rotation") ?: 90
 
                     if (yBytes == null || uBytes == null || vBytes == null || width <= 0 || height <= 0) {
-                        result.success(emptyList<Map<String, Any>>())
+                        result.success(
+                            mapOf(
+                                "detections" to emptyList<Map<String, Any>>(),
+                                "depth" to emptyMap<String, Any>()
+                            )
+                        )
                         return@setMethodCallHandler
                     }
 
-                    yoloExecutor.execute {
+                    aiExecutor.execute {
                         try {
-                            val detections = engine.detectYuv420(
+                            val t0 = System.nanoTime()
+                            val depth = depthEngine
+                            val shouldRunDepth = depth != null && (frameCounter % 2 == 0)
+                            val currentFrame = frameCounter++
+
+                            val depthSummary = if (shouldRunDepth) {
+                                depth!!.analyzeYuv420(
+                                    yBytes = yBytes,
+                                    uBytes = uBytes,
+                                    vBytes = vBytes,
+                                    width = width,
+                                    height = height,
+                                    yRowStride = yRowStride,
+                                    uvRowStride = uvRowStride,
+                                    uvPixelStride = uvPixelStride,
+                                    rotationDegrees = rotation
+                                )
+                            } else {
+                                depth?.getLastSummary() ?: emptyMap()
+                            }
+                            val t1 = System.nanoTime()
+
+                            val detections = yolo.detectYuv420(
                                 yBytes = yBytes,
                                 uBytes = uBytes,
                                 vBytes = vBytes,
@@ -104,27 +158,43 @@ class MainActivity : FlutterActivity() {
                                 yRowStride = yRowStride,
                                 uvRowStride = uvRowStride,
                                 uvPixelStride = uvPixelStride,
-                                rotationDegrees = rotation
+                                rotationDegrees = rotation,
+                                depthEngine = depth
                             )
-                            mainHandler.post { result.success(detections) }
+                            val t2 = System.nanoTime()
+
+                            if (currentFrame % 30 == 0) {
+                                val depthMs = (t1 - t0) / 1_000_000L
+                                val yoloMs = (t2 - t1) / 1_000_000L
+                                Log.i(
+                                    "BlindVisionAI",
+                                    "Frame #$currentFrame | yolo=${yoloMs}ms | depth=${depthMs}ms | det=${detections.size}"
+                                )
+                            }
+
+                            val payload = mapOf(
+                                "detections" to detections,
+                                "depth" to depthSummary
+                            )
+                            mainHandler.post { result.success(payload) }
                         } catch (e: Exception) {
                             mainHandler.post {
-                                result.error("YOLO_INFER_ERROR", e.localizedMessage, null)
+                                result.error("AI_INFER_ERROR", e.localizedMessage, null)
                             }
                         }
                     }
                 }
 
                 "detectJpeg" -> {
-                    val engine = yoloEngine
+                    val yolo = yoloEngine
                     val jpegBytes = call.argument<ByteArray>("bytes")
-                    if (engine == null || jpegBytes == null) {
+                    if (yolo == null || jpegBytes == null) {
                         result.success(emptyList<Map<String, Any>>())
                         return@setMethodCallHandler
                     }
-                    yoloExecutor.execute {
+                    aiExecutor.execute {
                         try {
-                            val detections = engine.detectJpeg(jpegBytes)
+                            val detections = yolo.detectJpeg(jpegBytes)
                             mainHandler.post { result.success(detections) }
                         } catch (e: Exception) {
                             mainHandler.post {
@@ -135,9 +205,11 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "dispose" -> {
-                    yoloExecutor.execute {
+                    aiExecutor.execute {
                         yoloEngine?.close()
                         yoloEngine = null
+                        depthEngine?.close()
+                        depthEngine = null
                         mainHandler.post { result.success(null) }
                     }
                 }
@@ -241,11 +313,13 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         bluetoothSppBridge?.stop()
         usbSerialBridge?.stop()
-        yoloExecutor.execute {
+        aiExecutor.execute {
             yoloEngine?.close()
             yoloEngine = null
+            depthEngine?.close()
+            depthEngine = null
         }
-        yoloExecutor.shutdown()
+        aiExecutor.shutdown()
         super.onDestroy()
     }
 }

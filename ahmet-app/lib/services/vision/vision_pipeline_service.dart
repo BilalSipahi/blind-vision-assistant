@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/models/app_mode.dart';
+import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
 import 'ocr_vision_service.dart';
 import 'yolo_service.dart';
@@ -27,38 +28,43 @@ class VisionPipelineService {
   bool _yoloReady = false;
 
   List<DetectionResult> _latestDetections = const <DetectionResult>[];
+  DepthZoneSummary? _latestDepthSummary;
   String _latestOcrRawText = '';
   double _currentFps = 0.0;
   int _framesInSecond = 0;
   DateTime _fpsWindowStart = DateTime.now();
 
-  final StreamController<List<DetectionResult>> _detectionsController =
-      StreamController<List<DetectionResult>>.broadcast();
+  final StreamController<FrameAnalysisResult> _analysisController =
+      StreamController<FrameAnalysisResult>.broadcast();
   final StreamController<OcrScanResult> _ocrController =
       StreamController<OcrScanResult>.broadcast();
   final StreamController<double> _fpsController =
       StreamController<double>.broadcast();
+  final StreamController<bool> _aiReadyController =
+      StreamController<bool>.broadcast();
 
   CameraController? get cameraController => _cameraController;
   bool get isCameraReady => _cameraController?.value.isInitialized ?? false;
   bool get isYoloReady => _yoloReady;
   AppMode get activeMode => _activeMode;
   List<DetectionResult> get latestDetections => _latestDetections;
+  DepthZoneSummary? get latestDepthSummary => _latestDepthSummary;
   String get latestOcrRawText => _latestOcrRawText;
   double get currentFps => _currentFps;
 
-  Stream<List<DetectionResult>> get detectionsStream =>
-      _detectionsController.stream;
+  Stream<FrameAnalysisResult> get analysisStream => _analysisController.stream;
   Stream<OcrScanResult> get ocrStream => _ocrController.stream;
   Stream<double> get fpsStream => _fpsController.stream;
+  Stream<bool> get aiReadyStream => _aiReadyController.stream;
 
   void setMode(AppMode mode) {
     _activeMode = mode;
   }
 
-  /// Arka kamerayı ve Native Android YOLOv8n TFLite modelini başlatır.
+  /// Arka kamerayı hemen açar; Native Android Çift Yapay Zeka (YOLOv8n-OIV7 + MiDaS)
+  /// motorlarını arka planda başlatarak önizlemenin hiç beklemeden görünmesini sağlar.
   Future<void> initialize() async {
-    _yoloReady = await _yoloService.initialize();
+    unawaited(_initializeAiModels());
 
     final cameras = await availableCameras();
     if (cameras.isEmpty) {
@@ -93,6 +99,13 @@ class VisionPipelineService {
     await startStream();
   }
 
+  Future<void> _initializeAiModels() async {
+    _yoloReady = await _yoloService.initialize();
+    if (!_aiReadyController.isClosed) {
+      _aiReadyController.add(_yoloReady);
+    }
+  }
+
   Future<void> startStream() async {
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized || _isStreaming) {
@@ -110,13 +123,14 @@ class VisionPipelineService {
   void _handleFrame(CameraImage frame, int orientation) {
     if (_activeMode == AppMode.objectDetection) {
       _yoloService
-          .detectCameraImage(frame, sensorOrientation: orientation)
-          .then((detections) {
-        if (detections == null) return;
-        _latestDetections = detections;
+          .detectCameraFrame(frame, sensorOrientation: orientation)
+          .then((analysis) {
+        if (analysis == null) return;
+        _latestDetections = analysis.detections;
+        _latestDepthSummary = analysis.depthSummary;
         _recordFpsTick();
-        if (!_detectionsController.isClosed) {
-          _detectionsController.add(detections);
+        if (!_analysisController.isClosed) {
+          _analysisController.add(analysis);
         }
       });
     } else {
@@ -200,8 +214,9 @@ class VisionPipelineService {
     await _cameraController?.dispose();
     await _yoloService.dispose();
     await _ocrService.dispose();
-    await _detectionsController.close();
+    await _analysisController.close();
     await _ocrController.close();
     await _fpsController.close();
+    await _aiReadyController.close();
   }
 }

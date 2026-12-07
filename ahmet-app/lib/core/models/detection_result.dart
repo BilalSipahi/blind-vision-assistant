@@ -1,4 +1,4 @@
-/// YOLOv8n TFLite modelinden çıkan tek bir nesne tespiti.
+/// YOLOv8n-OIV7 (601 sınıf) veya MiDaS derinlik motorundan çıkan tek bir tespit.
 class DetectionResult {
   const DetectionResult({
     required this.label,
@@ -7,9 +7,11 @@ class DetectionResult {
     required this.top,
     required this.right,
     required this.bottom,
+    this.depthProximity,
+    this.isUnknownObstacle = false,
   });
 
-  /// labels.txt dosyasından gelen ham etiket (örn: "sandalye", "person", "sise").
+  /// labels_oiv7.txt dosyasından gelen ham etiket veya "tanımlanamayan engel".
   final String label;
 
   /// Güven skoru [0.0, 1.0].
@@ -20,6 +22,13 @@ class DetectionResult {
   final double top;
   final double right;
   final double bottom;
+
+  /// MiDaS monoküler derinlik haritasından bu kutu için ölçülen göreceli yakınlık
+  /// [0.0 uzak .. 1.0 çok yakın]. Derinlik motoru henüz çalışmadıysa null.
+  final double? depthProximity;
+
+  /// YOLO tanımlayamadığı halde derinlik haritasıyla yakalanan genel engel mi?
+  final bool isUnknownObstacle;
 
   double get normalizedCenterX => ((left + right) / 2.0).clamp(0.0, 1.0);
   double get normalizedCenterY => ((top + bottom) / 2.0).clamp(0.0, 1.0);
@@ -56,6 +65,8 @@ class DetectionResult {
     required double cy,
     required double w,
     required double h,
+    double? depthProximity,
+    bool isUnknownObstacle = false,
   }) {
     return DetectionResult(
       label: label,
@@ -64,6 +75,8 @@ class DetectionResult {
       top: (cy - h / 2.0).clamp(0.0, 1.0),
       right: (cx + w / 2.0).clamp(0.0, 1.0),
       bottom: (cy + h / 2.0).clamp(0.0, 1.0),
+      depthProximity: depthProximity,
+      isUnknownObstacle: isUnknownObstacle,
     );
   }
 }

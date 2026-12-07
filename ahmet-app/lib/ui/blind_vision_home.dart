@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../core/engines/decision_engine.dart';
 import '../core/engines/local_assistant_engine.dart';
 import '../core/models/app_mode.dart';
+import '../core/models/depth_zone_summary.dart';
 import '../core/models/detection_result.dart';
 import '../core/models/obstacle_alert.dart';
 import '../core/models/sensor_reading.dart';
@@ -20,6 +21,7 @@ import '../services/sensor/sensor_connection_manager.dart';
 import '../services/sensor/sensor_connection_state.dart';
 import '../services/vision/ocr_vision_service.dart';
 import '../services/vision/vision_pipeline_service.dart';
+import '../services/vision/yolo_service.dart';
 import 'sheets/hardware_sheet.dart';
 import 'sheets/map_sheet.dart';
 import 'widgets/detection_overlay_painter.dart';
@@ -67,7 +69,9 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
   AppMode _mode = AppMode.objectDetection;
   List<DetectionResult> _detections = const <DetectionResult>[];
+  DepthZoneSummary? _depthSummary;
   ObstacleAlert? _activeAlert;
+  DateTime _lastAlertAt = DateTime.fromMillisecondsSinceEpoch(0);
   String _statusBanner = 'BlindVision başlatılıyor...';
   String _lastTranscript = '';
   bool _isListening = false;
@@ -92,7 +96,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
   void _wireStreams() {
     _subs.add(
-      _visionPipeline.detectionsStream.listen(_onDetections),
+      _visionPipeline.analysisStream.listen(_onFrameAnalysis),
     );
     _subs.add(
       _visionPipeline.ocrStream.listen(_onOcrResult),
@@ -100,6 +104,16 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     _subs.add(
       _visionPipeline.fpsStream.listen((fps) {
         if (mounted) setState(() => _fps = fps);
+      }),
+    );
+    _subs.add(
+      _visionPipeline.aiReadyStream.listen((ready) {
+        if (!mounted) return;
+        setState(() {
+          _statusBanner = ready
+              ? 'Yapay zeka aktif — merdiven, engel ve derinlik taranıyor.'
+              : 'Yapay zeka modeli yüklenemedi.';
+        });
       }),
     );
     _subs.add(
@@ -130,8 +144,9 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       if (mounted) {
         setState(() {
           _cameraError = null;
-          _statusBanner =
-              'Nesne ve engel tespiti aktif. Mod için iki kez dokun, soru için uzun bas.';
+          _statusBanner = _visionPipeline.isYoloReady
+              ? 'Yapay zeka aktif — merdiven, engel ve derinlik taranıyor.'
+              : 'Kamera hazır. Yapay zeka motoru başlatılıyor...';
         });
       }
       await _audioCoordinator.speak(
@@ -164,18 +179,32 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     } catch (_) {}
   }
 
-  void _onDetections(List<DetectionResult> detections) {
+  void _onFrameAnalysis(FrameAnalysisResult analysis) {
+    final now = DateTime.now();
     final alert = _decisionEngine.evaluate(
-      detections: detections,
+      detections: analysis.detections,
       sensorReading: _sensorManager.latestReading,
+      depthSummary: analysis.depthSummary,
+      now: now,
     );
 
     if (mounted) {
       setState(() {
-        _detections = detections;
+        _detections = analysis.detections;
+        _depthSummary = analysis.depthSummary;
         _activeAlert = alert;
-        if (alert != null && alert.spokenMessage != null) {
-          _statusBanner = alert.spokenMessage!;
+        if (alert != null) {
+          _lastAlertAt = now;
+          if (alert.spokenMessage != null) {
+            _statusBanner = alert.spokenMessage!;
+          } else {
+            final meters = (alert.distanceCm / 100.0).toStringAsFixed(1);
+            _statusBanner = '${alert.directionText}, ~$meters m: ${alert.objectLabel}';
+          }
+        } else if (!_isListening &&
+            now.difference(_lastAlertAt) >= const Duration(milliseconds: 2200)) {
+          // Eski tespit metninin ekranda donup kalmasını önle
+          _statusBanner = 'Önün açık — çevre taranıyor.';
         }
       });
     }
@@ -192,6 +221,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     final alert = _decisionEngine.evaluate(
       detections: _detections,
       sensorReading: reading,
+      depthSummary: _depthSummary,
     );
     if (alert != null && alert.isTransparentObstacleWarning) {
       if (mounted) {
@@ -348,6 +378,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       detections: _visionPipeline.latestDetections,
       ocrRawText: _visionPipeline.latestOcrRawText,
       sensorReading: _sensorManager.latestReading,
+      depthSummary: _visionPipeline.latestDepthSummary,
       currentAddress: _locationService.snapshot.address,
     );
 
@@ -431,6 +462,8 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
                 CustomPaint(
                   painter: DetectionOverlayPainter(
                     detections: _detections,
+                    unknownObstacles:
+                        _depthSummary?.unknownObstacles ?? const <DetectionResult>[],
                     activeAlert: _activeAlert,
                   ),
                 ),
