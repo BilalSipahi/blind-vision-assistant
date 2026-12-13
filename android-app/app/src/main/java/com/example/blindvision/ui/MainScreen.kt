@@ -11,6 +11,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -79,9 +81,13 @@ fun MainScreen(
     decisionEngine: NavigationDecisionEngine,
     ttsManager: AccessibleTtsManager,
     isVoiceListening: Boolean = false,
+    isReminderVoiceModeActive: Boolean = false,
+    isHandsFreeWakeEnabled: Boolean = false,
+    voiceModeSubtitle: String? = null,
     reminderCount: Int = 0,
     onOpenReminders: () -> Unit = {},
-    onTriggerVoiceCommand: () -> Unit = {}
+    onTriggerVoiceCommand: () -> Unit = {},
+    onLongPressAnywhere: () -> Unit = {}
 ) {
     if (!hasCameraPermission) {
         CameraPermissionFallback(onRequestCameraPermission = onRequestCameraPermission)
@@ -108,6 +114,7 @@ fun MainScreen(
     var isVoicePaused by remember { mutableStateOf(false) }
     var bannerText by remember { mutableStateOf("Çevre taranıyor...") }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    val reminderModeActiveState = androidx.compose.runtime.rememberUpdatedState(isReminderVoiceModeActive)
 
     val previewView = remember(context) {
         PreviewView(context).apply {
@@ -147,7 +154,7 @@ fun MainScreen(
                             val primary = frame.topDecision
                             if (primary != null) {
                                 bannerText = ttsManager.formatDecisionPhrase(primary)
-                                if (!isVoicePaused) {
+                                if (!isVoicePaused && !reminderModeActiveState.value) {
                                     ttsManager.announceDecision(primary)
                                 }
                             } else {
@@ -190,6 +197,14 @@ fun MainScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressAnywhere()
+                    }
+                )
+            }
     ) {
         // 1. Tam ekran CameraX önizlemesi
         AndroidView(
@@ -261,25 +276,77 @@ fun MainScreen(
                 modifier = Modifier
                     .height(48.dp)
                     .semantics {
-                        contentDescription = if (isVoiceListening) {
-                            "Sesli komut dinleniyor. Durdurmak için dokunun."
+                        contentDescription = if (isReminderVoiceModeActive) {
+                            "Sesli hatırlatıcı modu açık. Kapatmak için dokunun."
                         } else {
-                            "Sesli asistan. İlaç veya randevu hatırlatması eklemek için dokunup konuşun."
+                            "Sesli hatırlatıcı modu. Ekrana uzun basarak, ses kısma tuşuyla veya hatırlatıcı modu diyerek açabilirsiniz."
                         }
                     },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isVoiceListening) Color(0xFF00E676) else Color(0xCC10141A),
-                    contentColor = if (isVoiceListening) Color.Black else Color(0xFF00E5FF)
+                    containerColor = when {
+                        isReminderVoiceModeActive -> Color(0xFF00E676)
+                        isHandsFreeWakeEnabled -> Color(0xCC0D2A24)
+                        else -> Color(0xCC10141A)
+                    },
+                    contentColor = if (isReminderVoiceModeActive) Color.Black else Color(0xFF00E5FF)
                 ),
-                border = BorderStroke(1.5.dp, if (isVoiceListening) Color.White else Color(0xFF00E5FF)),
+                border = BorderStroke(
+                    1.5.dp,
+                    if (isReminderVoiceModeActive) Color.White else Color(0xFF00E5FF)
+                ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = if (isVoiceListening) "Dinliyorum..." else "Sesli Komut",
+                    text = when {
+                        isReminderVoiceModeActive && isVoiceListening -> "Dinliyorum..."
+                        isReminderVoiceModeActive -> "Hatırlatıcı Modu"
+                        isHandsFreeWakeEnabled -> "Sesli Mod Hazır"
+                        else -> "Sesli Komut"
+                    },
                     fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
+            }
+        }
+
+        // 3c. Sesli Hatırlatıcı Modu aktifken ekran ortasında yüksek kontrastlı bilgi kartı
+        if (isReminderVoiceModeActive) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = Color(0xEB10141A),
+                border = BorderStroke(3.dp, Color(0xFF00E676))
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (isVoiceListening) "SESLİ HATIRLATICI • DİNLİYORUM" else "SESLİ HATIRLATICI MODU",
+                        color = Color(0xFF00E676),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = voiceModeSubtitle ?: "İlaç mı yoksa randevu mu eklemek istersiniz?",
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        lineHeight = 23.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Çıkmak için \"İptal\" deyin veya ekrana uzun basın",
+                        color = Color(0xFFB0BEC5),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
 

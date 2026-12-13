@@ -19,6 +19,7 @@ interface SpeechEngine {
     val isReady: Boolean
     val isSpeaking: Boolean
     fun speakFlush(text: String, utteranceId: String)
+    fun setOnUtteranceFinishedListener(listener: ((String) -> Unit)?) {}
     fun stop()
     fun shutdown()
 }
@@ -60,7 +61,14 @@ class AccessibleTtsManager internal constructor(
     }
 
     private val lastSpokenAtByKey = ConcurrentHashMap<String, Long>()
+    private val pendingUtteranceCallbacks = ConcurrentHashMap<String, () -> Unit>()
     private val speechLock = Any()
+
+    init {
+        speechEngine.setOnUtteranceFinishedListener { utteranceId ->
+            pendingUtteranceCallbacks.remove(utteranceId)?.invoke()
+        }
+    }
 
     @Volatile
     private var activeSpokenKey: String? = null
@@ -70,6 +78,8 @@ class AccessibleTtsManager internal constructor(
 
     @Volatile
     private var isMuted: Boolean = false
+
+    fun isSpeakingNow(): Boolean = speechEngine.isSpeaking
 
     fun setMuted(muted: Boolean) {
         isMuted = muted
@@ -179,12 +189,23 @@ class AccessibleTtsManager internal constructor(
         }
     }
 
-    fun speakSystemMessage(message: String) = synchronized(speechLock) {
-        if (isMuted || !speechEngine.isReady || message.isBlank()) return
+    fun speakSystemMessage(
+        message: String,
+        ignoreMute: Boolean = false,
+        onFinished: (() -> Unit)? = null
+    ) = synchronized(speechLock) {
+        if ((!ignoreMute && isMuted) || !speechEngine.isReady || message.isBlank()) {
+            onFinished?.invoke()
+            return
+        }
         val now = nowMsProvider()
+        val utteranceId = "SYS_${now}_${System.nanoTime()}"
         activeSpokenKey = SYSTEM_KEY
         activeSpokenPriority = Float.POSITIVE_INFINITY
-        speechEngine.speakFlush(message, "SYS_${now}")
+        if (onFinished != null) {
+            pendingUtteranceCallbacks[utteranceId] = onFinished
+        }
+        speechEngine.speakFlush(message, utteranceId)
     }
 
     fun resetCooldowns() = synchronized(speechLock) {
@@ -194,12 +215,14 @@ class AccessibleTtsManager internal constructor(
     }
 
     fun stop() = synchronized(speechLock) {
+        pendingUtteranceCallbacks.clear()
         speechEngine.stop()
         activeSpokenKey = null
         activeSpokenPriority = Float.NEGATIVE_INFINITY
     }
 
     fun shutdown() = synchronized(speechLock) {
+        pendingUtteranceCallbacks.clear()
         speechEngine.stop()
         speechEngine.shutdown()
         lastSpokenAtByKey.clear()
@@ -264,11 +287,18 @@ private class AndroidTtsEngine(context: Context) : SpeechEngine, TextToSpeech.On
     private val tts: TextToSpeech = TextToSpeech(context, this)
 
     @Volatile
+    private var onUtteranceFinished: ((String) -> Unit)? = null
+
+    @Volatile
     override var isReady: Boolean = false
         private set
 
     @Volatile
     private var speakingFlag: Boolean = false
+
+    override fun setOnUtteranceFinishedListener(listener: ((String) -> Unit)?) {
+        onUtteranceFinished = listener
+    }
 
     override val isSpeaking: Boolean
         get() = speakingFlag || (isReady && try {
@@ -293,15 +323,24 @@ private class AndroidTtsEngine(context: Context) : SpeechEngine, TextToSpeech.On
 
                 override fun onDone(utteranceId: String?) {
                     speakingFlag = false
+                    if (utteranceId != null) {
+                        onUtteranceFinished?.invoke(utteranceId)
+                    }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     speakingFlag = false
+                    if (utteranceId != null) {
+                        onUtteranceFinished?.invoke(utteranceId)
+                    }
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
                     speakingFlag = false
+                    if (utteranceId != null) {
+                        onUtteranceFinished?.invoke(utteranceId)
+                    }
                 }
             })
             isReady = true

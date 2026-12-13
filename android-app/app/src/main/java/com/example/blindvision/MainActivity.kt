@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,9 +27,11 @@ import com.example.blindvision.reminder.ReminderRepeat
 import com.example.blindvision.reminder.ReminderRepository
 import com.example.blindvision.reminder.ReminderScheduleCalculator
 import com.example.blindvision.reminder.ReminderScheduler
+import com.example.blindvision.reminder.ReminderSessionOutcome
 import com.example.blindvision.reminder.ReminderType
 import com.example.blindvision.reminder.ReminderVoiceCommand
 import com.example.blindvision.reminder.ReminderVoiceListener
+import com.example.blindvision.reminder.ReminderVoiceSession
 import com.example.blindvision.reminder.TurkishReminderVoiceParser
 import com.example.blindvision.tts.AccessibleTtsManager
 import com.example.blindvision.ui.MainScreen
@@ -36,42 +39,55 @@ import com.example.blindvision.ui.MainScreen
 class MainActivity : AppCompatActivity() {
 
     private var hasCameraPermission by mutableStateOf(false)
+    private var hasAudioPermission by mutableStateOf(false)
     private var objectDetectorHelper: ObjectDetectorHelper? = null
     private var detectorInitError: String? = null
 
     private var reminders by mutableStateOf<List<ReminderItem>>(emptyList())
     private var showReminderDialog by mutableStateOf(false)
     private var activeAlertReminder by mutableStateOf<ReminderItem?>(null)
-    private var isListeningVoice by mutableStateOf(false)
+    private var isVoiceListening by mutableStateOf(false)
+    private var isReminderVoiceModeActive by mutableStateOf(false)
+    private var voiceModeSubtitle by mutableStateOf<String?>(null)
 
     private lateinit var distanceProvider: DistanceProvider
     private lateinit var decisionEngine: NavigationDecisionEngine
     private lateinit var ttsManager: AccessibleTtsManager
     private lateinit var reminderRepository: ReminderRepository
     private lateinit var voiceListener: ReminderVoiceListener
+    private val voiceSession = ReminderVoiceSession()
 
-    private val requestCameraPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasCameraPermission = granted
-        if (!granted) {
+    private val requestInitialPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        hasCameraPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        hasAudioPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasCameraPermission) {
             ttsManager.speakSystemMessage("Kamera izni verilmedi. Lütfen kamera izni verin.")
+        }
+        if (hasAudioPermission) {
+            voiceListener.setStandbyEnabled(true)
         }
     }
 
     private val requestAudioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasAudioPermission = granted
         if (granted) {
-            startVoiceCommand()
+            voiceListener.setStandbyEnabled(true)
+            openVoiceReminderMode()
         } else {
-            ttsManager.speakSystemMessage("Sesli komut için mikrofon izni verilmedi.")
+            ttsManager.speakSystemMessage("Sesli hatırlatıcı modu için mikrofon izni verilmedi.")
         }
     }
-
-    private val requestNotificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { /* Notifications optional if denied */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,9 +102,30 @@ class MainActivity : AppCompatActivity() {
 
         voiceListener = ReminderVoiceListener(
             context = this,
-            onListeningChanged = { listening -> isListeningVoice = listening },
-            onResult = { spoken -> handleSpokenCommand(spoken) },
-            onError = { message -> ttsManager.speakSystemMessage(message) }
+            isTtsSpeaking = { ttsManager.isSpeakingNow() },
+            onListeningChanged = { listening, _ ->
+                runOnUiThread {
+                    isVoiceListening = listening
+                }
+            },
+            onResult = { spoken, _ ->
+                runOnUiThread {
+                    handleSessionUtterance(spoken)
+                }
+            },
+            onSessionMiss = {
+                runOnUiThread {
+                    val outcome = voiceSession.onListeningMiss()
+                    applySessionOutcome(outcome)
+                }
+            },
+            onHardError = { message ->
+                runOnUiThread {
+                    isReminderVoiceModeActive = false
+                    voiceModeSubtitle = null
+                    ttsManager.speakSystemMessage(message, ignoreMute = true)
+                }
+            }
         )
 
         try {
@@ -101,32 +138,36 @@ class MainActivity : AppCompatActivity() {
             this,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
+        hasAudioPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
 
-        if (!hasCameraPermission) {
-            requestCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-
-        ensureNotificationPermission()
+        requestMissingStartupPermissions()
         handleReminderIntent(intent)
 
         setContent {
             MainScreen(
                 hasCameraPermission = hasCameraPermission,
-                onRequestCameraPermission = {
-                    requestCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                },
+                onRequestCameraPermission = { requestMissingStartupPermissions() },
                 detector = objectDetectorHelper,
                 detectorError = detectorInitError,
                 decisionEngine = decisionEngine,
                 ttsManager = ttsManager,
-                isVoiceListening = isListeningVoice,
+                isVoiceListening = isVoiceListening,
+                isReminderVoiceModeActive = isReminderVoiceModeActive,
+                isHandsFreeWakeEnabled = hasAudioPermission,
+                voiceModeSubtitle = voiceModeSubtitle,
                 reminderCount = reminders.count { it.enabled },
                 onOpenReminders = {
                     reminders = reminderRepository.getAll()
                     showReminderDialog = true
                 },
                 onTriggerVoiceCommand = {
-                    requestAndStartVoiceCommand()
+                    toggleOrStartVoiceReminderMode()
+                },
+                onLongPressAnywhere = {
+                    toggleOrStartVoiceReminderMode()
                 }
             )
 
@@ -138,8 +179,11 @@ class MainActivity : AppCompatActivity() {
                     onToggleReminder = { item, enabled -> toggleReminder(item, enabled) },
                     onDeleteReminder = { item -> deleteReminder(item) },
                     onNavigate = { item -> navigateToReminder(item) },
-                    onReadAllAloud = { readRemindersAloud() },
-                    onStartVoiceCommand = { requestAndStartVoiceCommand() }
+                    onReadAllAloud = { readRemindersAloud(keepVoiceModeOpen = false) },
+                    onStartVoiceCommand = {
+                        showReminderDialog = false
+                        toggleOrStartVoiceReminderMode()
+                    }
                 )
             }
 
@@ -158,60 +202,131 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        hasAudioPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasAudioPermission) {
+            voiceListener.setStandbyEnabled(true)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        voiceListener.setStandbyEnabled(false)
+        voiceListener.pauseForTts()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleReminderIntent(intent)
     }
 
+    /** Hardware Volume Down button opens/closes Voice Reminder Mode completely eyes-free. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            toggleOrStartVoiceReminderMode()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun requestMissingStartupPermissions() {
+        val needed = mutableListOf<String>()
+        if (!hasCameraPermission) needed += Manifest.permission.CAMERA
+        if (!hasAudioPermission) needed += Manifest.permission.RECORD_AUDIO
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (needed.isNotEmpty()) {
+            requestInitialPermissionsLauncher.launch(needed.toTypedArray())
+        } else {
+            voiceListener.setStandbyEnabled(true)
+        }
+    }
+
     private fun handleReminderIntent(intent: Intent?) {
         val reminderId = intent?.getStringExtra(ReminderScheduler.EXTRA_REMINDER_ID) ?: return
         val item = reminderRepository.getById(reminderId) ?: return
         activeAlertReminder = item
-        ttsManager.speakSystemMessage(item.alarmAnnouncement())
+        speakThenListen(
+            message = item.alarmAnnouncement(),
+            listenForActiveSession = hasAudioPermission
+        )
     }
 
-    private fun ensureNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    private fun toggleOrStartVoiceReminderMode() {
+        if (!hasAudioPermission) {
+            requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (voiceSession.isActive) {
+            val outcome = voiceSession.closeManually()
+            applySessionOutcome(outcome)
+        } else {
+            openVoiceReminderMode()
+        }
+    }
+
+    private fun openVoiceReminderMode() {
+        val outcome = voiceSession.openManually()
+        applySessionOutcome(outcome)
+    }
+
+    private fun handleSessionUtterance(spokenText: String) {
+        val outcome = voiceSession.onSpokenText(spokenText)
+        applySessionOutcome(outcome)
+    }
+
+    private fun applySessionOutcome(outcome: ReminderSessionOutcome) {
+        when (outcome) {
+            ReminderSessionOutcome.Ignore -> {
+                // Background chatter while in standby: silently stay in standby wake-word mode
+                if (hasAudioPermission && !voiceSession.isActive) {
+                    voiceListener.resumeAfterTts(forActiveSession = false)
+                }
+            }
+
+            is ReminderSessionOutcome.SpeakAndListen -> {
+                isReminderVoiceModeActive = true
+                voiceModeSubtitle = outcome.prompt
+                speakThenListen(outcome.prompt, listenForActiveSession = true)
+            }
+
+            is ReminderSessionOutcome.SaveAndAskContinue -> {
+                reminders = reminderRepository.upsert(outcome.item)
+                ReminderScheduler.schedule(this, outcome.item)
+                isReminderVoiceModeActive = true
+                voiceModeSubtitle = outcome.confirmationPrompt
+                speakThenListen(outcome.confirmationPrompt, listenForActiveSession = true)
+            }
+
+            is ReminderSessionOutcome.ExecuteCommand -> {
+                executeDirectCommand(outcome.command, keepModeOpen = outcome.keepModeOpen)
+            }
+
+            is ReminderSessionOutcome.ExitMode -> {
+                isReminderVoiceModeActive = false
+                voiceModeSubtitle = null
+                voiceListener.exitActiveSession()
+                speakThenListen(outcome.farewellMessage, listenForActiveSession = false)
             }
         }
     }
 
-    private fun requestAndStartVoiceCommand() {
-        if (isListeningVoice) {
-            voiceListener.stop()
-            return
-        }
-        val granted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            startVoiceCommand()
-        } else {
-            requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    private fun startVoiceCommand() {
-        ttsManager.stop()
-        voiceListener.startListening()
-    }
-
-    private fun handleSpokenCommand(spokenText: String) {
-        when (val cmd = TurkishReminderVoiceParser.parse(spokenText)) {
+    private fun executeDirectCommand(cmd: ReminderVoiceCommand, keepModeOpen: Boolean) {
+        when (cmd) {
             is ReminderVoiceCommand.AddReminder -> {
-                addAndScheduleReminder(cmd.item)
+                addAndScheduleReminder(cmd.item, listenAfter = keepModeOpen)
             }
 
             is ReminderVoiceCommand.ListReminders -> {
-                readRemindersAloud()
+                readRemindersAloud(keepVoiceModeOpen = keepModeOpen)
             }
 
             is ReminderVoiceCommand.MarkTaken -> {
@@ -219,7 +334,7 @@ class MainActivity : AppCompatActivity() {
                 if (target != null) {
                     markReminderTaken(target)
                 } else {
-                    ttsManager.speakSystemMessage("Tamamlanacak aktif hatırlatma yok.")
+                    speakThenListen("Tamamlanacak aktif hatırlatma yok.", listenForActiveSession = keepModeOpen)
                 }
             }
 
@@ -228,7 +343,7 @@ class MainActivity : AppCompatActivity() {
                 if (target != null) {
                     snoozeReminder(target, cmd.minutes)
                 } else {
-                    ttsManager.speakSystemMessage("Ertelenecek aktif hatırlatma yok.")
+                    speakThenListen("Ertelenecek aktif hatırlatma yok.", listenForActiveSession = keepModeOpen)
                 }
             }
 
@@ -239,11 +354,16 @@ class MainActivity : AppCompatActivity() {
                     ?: reminders.firstOrNull { it.enabled && it.type == ReminderType.APPOINTMENT }?.let {
                         it.location ?: it.title
                     }
+                isReminderVoiceModeActive = false
+                voiceModeSubtitle = null
                 if (!destination.isNullOrBlank()) {
-                    ttsManager.speakSystemMessage("$destination için Google Haritalar yürüyüş rotası açılıyor.")
+                    ttsManager.speakSystemMessage(
+                        "$destination için Google Haritalar yürüyüş rotası açılıyor.",
+                        ignoreMute = true
+                    )
                     GoogleMapsLauncher.openWalkingDirections(this, destination)
                 } else {
-                    ttsManager.speakSystemMessage("Gidilecek bir randevu veya konum bulunamadı.")
+                    speakThenListen("Gidilecek bir randevu veya konum bulunamadı.", listenForActiveSession = false)
                 }
             }
 
@@ -254,32 +374,48 @@ class MainActivity : AppCompatActivity() {
                     normalizedQuery.isNotBlank() && (normTitle.contains(normalizedQuery) || normalizedQuery.contains(normTitle))
                 }
                 if (target != null) {
-                    deleteReminder(target)
+                    deleteReminder(target, listenAfter = keepModeOpen)
                 } else {
-                    ttsManager.speakSystemMessage("Silinecek hatırlatma bulunamadı.")
+                    speakThenListen("Silinecek hatırlatma bulunamadı.", listenForActiveSession = keepModeOpen)
                 }
             }
 
             is ReminderVoiceCommand.Help -> {
-                ttsManager.speakSystemMessage(
-                    "Şunları söyleyebilirsiniz: Her gün saat 9'da tansiyon ilacımı hatırlat. " +
-                        "Her pazartesi saat 10:30'da şehir hastanesi randevusu. " +
-                        "Hatırlatmalarımı oku, aldım, 10 dakika ertele veya hastaneye götür."
+                speakThenListen(
+                    "Hatırlatıcı modu diyerek sesle ilaç veya randevu ekleyebilirsiniz. " +
+                        "Hatırlatmalarımı oku, aldım, 10 dakika ertele veya hastaneye götür de diyebilirsiniz.",
+                    listenForActiveSession = keepModeOpen
                 )
             }
 
             is ReminderVoiceCommand.Unknown -> {
-                ttsManager.speakSystemMessage(
-                    "Komut anlaşılamadı. Saat ve ilaç ya da randevu adını birlikte söylemeyi deneyin."
+                speakThenListen(
+                    "Komut anlaşılamadı. Hatırlatıcı modu diyerek adım adım ekleyebilirsiniz.",
+                    listenForActiveSession = keepModeOpen
                 )
             }
         }
     }
 
-    private fun addAndScheduleReminder(item: ReminderItem) {
+    private fun speakThenListen(message: String, listenForActiveSession: Boolean) {
+        voiceListener.pauseForTts()
+        ttsManager.speakSystemMessage(
+            message = message,
+            ignoreMute = true,
+            onFinished = {
+                if (listenForActiveSession) {
+                    voiceListener.resumeAfterTts(forActiveSession = true)
+                } else if (hasAudioPermission) {
+                    voiceListener.resumeAfterTts(forActiveSession = false)
+                }
+            }
+        )
+    }
+
+    private fun addAndScheduleReminder(item: ReminderItem, listenAfter: Boolean = false) {
         reminders = reminderRepository.upsert(item)
         ReminderScheduler.schedule(this, item)
-        ttsManager.speakSystemMessage("Kaydedildi. ${item.spokenDescription()}.")
+        speakThenListen("Kaydedildi. ${item.spokenDescription()}.", listenForActiveSession = listenAfter)
     }
 
     private fun toggleReminder(item: ReminderItem, enabled: Boolean) {
@@ -287,15 +423,15 @@ class MainActivity : AppCompatActivity() {
         reminders = reminderRepository.getAll()
         if (enabled) {
             ReminderScheduler.schedule(this, updated)
-            ttsManager.speakSystemMessage("${updated.title} hatırlatıcısı açıldı.")
+            speakThenListen("${updated.title} hatırlatıcısı açıldı.", listenForActiveSession = false)
         } else {
             ReminderScheduler.cancel(this, updated)
             ReminderNotificationHelper.cancelNotification(this, updated)
-            ttsManager.speakSystemMessage("${updated.title} hatırlatıcısı kapatıldı.")
+            speakThenListen("${updated.title} hatırlatıcısı kapatıldı.", listenForActiveSession = false)
         }
     }
 
-    private fun deleteReminder(item: ReminderItem) {
+    private fun deleteReminder(item: ReminderItem, listenAfter: Boolean = false) {
         ReminderScheduler.cancel(this, item)
         ReminderNotificationHelper.cancelNotification(this, item)
         reminderRepository.delete(item.id)
@@ -303,7 +439,7 @@ class MainActivity : AppCompatActivity() {
         if (activeAlertReminder?.id == item.id) {
             activeAlertReminder = null
         }
-        ttsManager.speakSystemMessage("${item.title} hatırlatıcısı silindi.")
+        speakThenListen("${item.title} hatırlatıcısı silindi.", listenForActiveSession = listenAfter)
     }
 
     private fun markReminderTaken(item: ReminderItem) {
@@ -316,41 +452,55 @@ class MainActivity : AppCompatActivity() {
         }
         reminders = reminderRepository.getAll()
         activeAlertReminder = null
+        isReminderVoiceModeActive = false
+        voiceModeSubtitle = null
         val msg = if (item.type == ReminderType.MEDICATION) {
             "${item.title} ilacı alındı olarak işaretlendi."
         } else {
             "${item.title} randevusu tamamlandı olarak işaretlendi."
         }
-        ttsManager.speakSystemMessage(msg)
+        speakThenListen(msg, listenForActiveSession = false)
     }
 
     private fun snoozeReminder(item: ReminderItem, minutes: Int) {
         ReminderNotificationHelper.cancelNotification(this, item)
         ReminderScheduler.scheduleSnooze(this, item, minutes)
         activeAlertReminder = null
-        ttsManager.speakSystemMessage("${item.title} $minutes dakika ertelendi.")
+        isReminderVoiceModeActive = false
+        voiceModeSubtitle = null
+        speakThenListen("${item.title} $minutes dakika ertelendi.", listenForActiveSession = false)
     }
 
     private fun navigateToReminder(item: ReminderItem) {
         val destination = item.location?.takeIf { it.isNotBlank() } ?: item.title
         ReminderNotificationHelper.cancelNotification(this, item)
-        ttsManager.speakSystemMessage("$destination için Google Haritalar yürüyüş rotası açılıyor.")
+        ttsManager.speakSystemMessage(
+            "$destination için Google Haritalar yürüyüş rotası açılıyor.",
+            ignoreMute = true
+        )
         GoogleMapsLauncher.openWalkingDirections(this, destination)
     }
 
-    private fun readRemindersAloud() {
+    private fun readRemindersAloud(keepVoiceModeOpen: Boolean) {
         val active = reminders.filter { it.enabled }
-        if (active.isEmpty()) {
-            ttsManager.speakSystemMessage("Kayıtlı aktif hatırlatıcınız yok.")
-            return
+        val message = if (active.isEmpty()) {
+            "Kayıtlı aktif hatırlatıcınız yok."
+        } else {
+            val sentence = active.joinToString(". ") { it.spokenDescription() }
+            "${active.size} aktif hatırlatıcınız var. $sentence."
         }
-        val sentence = active.joinToString(". ") { it.spokenDescription() }
-        ttsManager.speakSystemMessage("${active.size} aktif hatırlatıcınız var. $sentence.")
+        if (keepVoiceModeOpen) {
+            isReminderVoiceModeActive = true
+            voiceModeSubtitle = message
+            speakThenListen("$message Yeni bir hatırlatıcı eklemek ister misiniz?", listenForActiveSession = true)
+        } else {
+            speakThenListen(message, listenForActiveSession = false)
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        voiceListener.stop()
+        voiceListener.destroy()
         objectDetectorHelper?.close()
         objectDetectorHelper = null
         distanceProvider.close()
