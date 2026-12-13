@@ -1,0 +1,30 @@
+name: blind_vision
+description: "Blind Vision Assistant - Görme Engelli Çevre Analiz Sistemi (Flutter)"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  camera: ^0.12.2
+  tflite_flutter: ^0.12.1
+  google_mlkit_text_recognition: ^1.0.3
+  flutter_tts: ^4.2.5
+  permission_handler: ^13.0.2
+  wakelock_plus: ^1.8.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/models/yolov8n_float16.tflite
+    - assets/models/labels.txt
