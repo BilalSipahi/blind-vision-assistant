@@ -1,0 +1,10 @@
+{
+  "name": "TL Para & Banknot Sayacı",
+  "short_name": "Para Sayacı",
+  "description": "Gerçek zamanlı Türk Lirası madeni para ve banknot sayacı (Otomatik Excel)",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#121824",
+  "orientation": "any"
+}
