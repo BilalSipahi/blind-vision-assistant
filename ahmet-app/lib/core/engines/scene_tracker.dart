@@ -26,7 +26,8 @@ class TrackedDetection {
 ///    mesafe/yön değişikliği olana kadar sessizce bekler.
 class SceneTracker {
   SceneTracker({
-    this.immediateConfidenceThreshold = 0.38,
+    this.immediateConfidenceThreshold = 0.48,
+    this.highPriorityImmediateThreshold = 0.62,
     this.maxStationaryRepeats = 3,
     this.stationaryDistanceToleranceCm = 35,
     this.presenceWindow = const Duration(milliseconds: 1200),
@@ -34,6 +35,7 @@ class SceneTracker {
   });
 
   final double immediateConfidenceThreshold;
+  final double highPriorityImmediateThreshold;
   final int maxStationaryRepeats;
   final int stationaryDistanceToleranceCm;
   final Duration presenceWindow;
@@ -88,9 +90,15 @@ class SceneTracker {
         lastSeenAt: now,
       );
 
-      final isInstantPass = item.detection.confidence >= immediateConfidenceThreshold ||
-          item.turkishLabel == 'merdiven' ||
+      // Kritik uyarılar (merdiven, yaya ışığı, trafik ışığı) da tek karelik hayalet olmaması
+      // için yüksek güven (>= 0.62) yoksa en az 2 kare onayı bekler.
+      final isSensitiveHazard = item.turkishLabel == 'merdiven' ||
+          item.turkishLabel == 'kırmızı yaya ışığı' ||
+          item.turkishLabel == 'yeşil yaya ışığı' ||
           item.turkishLabel == 'trafik ışığı';
+      final isInstantPass = isSensitiveHazard
+          ? item.detection.confidence >= highPriorityImmediateThreshold
+          : item.detection.confidence >= immediateConfidenceThreshold;
 
       if (isInstantPass || seenFrames >= 2) {
         confirmed.add(

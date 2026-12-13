@@ -199,11 +199,53 @@ void main() {
       expect(alert.spokenMessage, contains('merdiven'));
     });
 
-    test('YOLO merdiven göremediğinde geometrik basamak+derinlik dedektörü kritik merdiven uyarısı verir', () {
+    test('YOLO merdiven göremediğinde çok yüksek (3-kare onaylı) geometrik basamak+derinlik dedektörü kritik merdiven uyarısı verir; normal oda mobilyasında sahte alarm vermez', () {
       final engine = DecisionEngine();
       final now = DateTime(2026, 12, 7, 16, 30, 0);
 
-      final alert = engine.evaluate(
+      // 1) Normal oda zeminindeki düşük/orta (0.72) geometrik gürültü sahte merdiven ÜRETMEZ!
+      final noisyFloor = engine.evaluate(
+        detections: const <DetectionResult>[],
+        depthSummary: const DepthZoneSummary(
+          leftProximity: 0.4,
+          centerProximity: 0.5,
+          rightProximity: 0.4,
+          hasCloseLeft: false,
+          hasCloseCenter: false,
+          hasCloseRight: false,
+          stairConfidence: 0.72,
+        ),
+        now: now,
+      );
+      expect(noisyFloor, isNull);
+
+      // 2) Ortada normal oda masası varken geometrik merdiven masayı EZMEZ!
+      final desk = DetectionResult.fromCenter(
+        label: 'masa',
+        confidence: 0.74,
+        cx: 0.50,
+        cy: 0.55,
+        w: 0.35,
+        h: 0.35,
+      );
+      final roomWithDesk = engine.evaluate(
+        detections: <DetectionResult>[desk],
+        depthSummary: const DepthZoneSummary(
+          leftProximity: 0.4,
+          centerProximity: 0.6,
+          rightProximity: 0.4,
+          hasCloseLeft: false,
+          hasCloseCenter: false,
+          hasCloseRight: false,
+          stairConfidence: 0.90,
+        ),
+        now: now.add(const Duration(milliseconds: 200)),
+      );
+      expect(roomWithDesk, isNotNull);
+      expect(roomWithDesk!.objectLabel, 'masa');
+
+      // 3) Mobilya yokken çok yüksek (0.90) 3-kare onaylı geometrik merdiven kritik uyarı verir
+      final realGeoStairs = engine.evaluate(
         detections: const <DetectionResult>[],
         depthSummary: const DepthZoneSummary(
           leftProximity: 0.4,
@@ -212,16 +254,16 @@ void main() {
           hasCloseLeft: false,
           hasCloseCenter: false,
           hasCloseRight: false,
-          stairConfidence: 0.78,
+          stairConfidence: 0.90,
         ),
-        now: now,
+        now: now.add(const Duration(seconds: 1)),
       );
 
-      expect(alert, isNotNull);
-      expect(alert!.objectLabel, 'merdiven');
-      expect(alert.urgency, AlertUrgency.critical);
-      expect(alert.shouldVibrate, isTrue);
-      expect(alert.spokenMessage, contains('merdiven'));
+      expect(realGeoStairs, isNotNull);
+      expect(realGeoStairs!.objectLabel, 'merdiven');
+      expect(realGeoStairs.urgency, AlertUrgency.critical);
+      expect(realGeoStairs.shouldVibrate, isTrue);
+      expect(realGeoStairs.spokenMessage, contains('merdiven'));
     });
 
     test('YOLO hiçbir nesne tanımasa bile MiDaS derinlik haritası soldaki yakın masa/engeli "yakın nesne" olarak bildirir', () {
@@ -497,6 +539,98 @@ void main() {
       expect(summary, contains('kapı'));
       expect(summary, contains('sağ taraf yürümeye açık'));
       expect(summary, contains('ÇIKIŞ KAPISI'));
+    });
+
+    test('RTX 3050 Ti özel eğitimli YOLO11s-30 (labels_bv30.txt) tüm 30 sınıfı + kırmızı/yeşil yaya ışığı + merdiven sahte alarm filtresini doğrular', () {
+      final engine = DecisionEngine();
+      const bv30Labels = <String>[
+        'merdiven', 'kapi', 'pencere', 'masa', 'sandalye', 'koltuk', 'raf',
+        'dolap', 'yatak', 'korkuluk', 'direk', 'trafik_isigi', 'dur_tabelasi',
+        'cop_kutusu', 'insan', 'araba', 'otobus', 'kamyon', 'bisiklet',
+        'motosiklet', 'kopek', 'kedi', 'canta', 'kutu', 'sise', 'bardak',
+        'ekran_cihaz', 'bitki_agac', 'yaya_kirmizi', 'yaya_yesil',
+      ];
+      for (final raw in bv30Labels) {
+        final mapped = engine.getDisplayLabel(raw);
+        expect(mapped, isNotNull, reason: 'Eksik BV30 sınıf eşleşmesi: $raw');
+      }
+
+      final t0 = DateTime(2026, 12, 13, 14, 50, 0);
+
+      // 1) Düşük güvenli (%29) ve tavan şeridi hayalet merdivenler elenir!
+      final lowConfStairs = DetectionResult.fromCenter(
+        label: 'merdiven',
+        confidence: 0.29,
+        cx: 0.50,
+        cy: 0.65,
+        w: 0.40,
+        h: 0.35,
+      );
+      final ceilingStairs = DetectionResult.fromCenter(
+        label: 'merdiven',
+        confidence: 0.70,
+        cx: 0.50,
+        cy: 0.15,
+        w: 0.30,
+        h: 0.15,
+      );
+      expect(
+        engine.evaluate(detections: <DetectionResult>[lowConfStairs, ceilingStairs], now: t0),
+        isNull,
+      );
+
+      // 2) Kırmızı yaya ışığı (karşı kaldırımda küçük kutu olsa da) kritik "bekle" verir!
+      final redPed = DetectionResult.fromCenter(
+        label: 'yaya_kirmizi',
+        confidence: 0.68,
+        cx: 0.50,
+        cy: 0.30,
+        w: 0.05,
+        h: 0.10,
+      );
+      final redPedAlert = engine.evaluate(
+        detections: <DetectionResult>[redPed],
+        now: t0.add(const Duration(seconds: 1)),
+      );
+      expect(redPedAlert, isNotNull);
+      expect(redPedAlert!.urgency, AlertUrgency.critical);
+      expect(redPedAlert.shouldVibrate, isTrue);
+      expect(redPedAlert.spokenMessage, 'Yaya ışığı kırmızı, bekle!');
+
+      // 3) Yeşil yaya ışığı açıkça "geçebilirsin" der!
+      final greenPed = DetectionResult.fromCenter(
+        label: 'yaya_yesil',
+        confidence: 0.68,
+        cx: 0.50,
+        cy: 0.30,
+        w: 0.05,
+        h: 0.10,
+      );
+      final greenPedAlert = engine.evaluate(
+        detections: <DetectionResult>[greenPed],
+        now: t0.add(const Duration(seconds: 2)),
+      );
+      expect(greenPedAlert, isNotNull);
+      expect(greenPedAlert!.urgency, AlertUrgency.high);
+      expect(greenPedAlert.spokenMessage, 'Yaya ışığı yeşil, geçebilirsin.');
+
+      // 4) Araç yeşil ışığı yaya ışığıyla karıştırılmaz ("araç ışığı yeşil")
+      final vehicleGreen = engine.evaluate(
+        detections: <DetectionResult>[
+          DetectionResult.fromCenter(
+            label: 'trafik_isigi',
+            confidence: 0.72,
+            cx: 0.50,
+            cy: 0.25,
+            w: 0.08,
+            h: 0.16,
+            trafficLightColor: 'green',
+          ),
+        ],
+        now: t0.add(const Duration(seconds: 3)),
+      );
+      expect(vehicleGreen, isNotNull);
+      expect(vehicleGreen!.spokenMessage, 'Karşıda araç ışığı yeşil.');
     });
   });
 }

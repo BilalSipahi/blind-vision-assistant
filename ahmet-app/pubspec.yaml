@@ -78,8 +78,9 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/models/yolov8n_oiv7_416.tflite
-    - assets/models/labels_oiv7.txt
+    - assets/models/yolo11s_bv30_416.tflite
+    - assets/models/labels_bv30.txt
+    - assets/models/bv30_meta.json
     - assets/models/midas_v21_small_256.tflite
     - assets/models/labels.txt
 

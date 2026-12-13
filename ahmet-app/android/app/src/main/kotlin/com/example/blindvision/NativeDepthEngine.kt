@@ -69,6 +69,9 @@ class NativeDepthEngine(
     private var prevCloseLeft = false
     private var prevCloseCenter = false
     private var prevCloseRight = false
+    // 3-kare ardışık geometrik merdiven onayı (normal oda parke/fayans/jaluzisinde %51 sahte alarmı keser)
+    private var consecutiveStairFrames = 0
+    private var lastStairRawScore = 0.0f
 
     init {
         val loader = FlutterInjector.instance().flutterLoader()
@@ -341,19 +344,21 @@ class NativeDepthEngine(
     }
 
     /**
-     * Alt-orta bölgede (y: %42..%92, x: %20..%80) merdiven basamaklarının
-     * iki fiziksel imzasını arar:
-     * 1. En az 4 adet paralel, güçlü yatay kenar bandı (dikey kenarlardan baskın)
-     * 2. Alt kenardan yukarı doğru düzenli azalan derinlik eğimi (monotonik derinlik gradyanı)
+     * Alt-orta bölgede (y: %46..%92, x: %22..%78) merdiven basamaklarının
+     * üç fiziksel imzasını arar (normal parke/fayans/jaluzi/raf sahte alarmlarını önler):
+     * 1. En az 5 adet güçlü, yatay baskın basamak kenar tepesi (avgH > 18 && avgH > 2.15 * avgV)
+     * 2. Basamak aralıklarının geometrik düzenliliği (gerçek merdivende aralıklar yakın/kademelidir)
+     * 3. Belirgin tekdüze derinlik eğimi + 3 ardışık kare sürekliliği
      */
     private fun computeStairConfidence(luma: IntArray, normDepth: FloatArray): Float {
         val xStart = (inputSize * 0.22f).toInt()
         val xEnd = (inputSize * 0.78f).toInt()
-        val yStart = (inputSize * 0.44f).toInt()
+        val yStart = (inputSize * 0.46f).toInt()
         val yEnd = (inputSize * 0.92f).toInt()
 
+        val peakYs = IntArray(24)
         var stepPeaks = 0
-        var lastPeakY = -10
+        var lastPeakY = -12
         var horizDominantRows = 0
 
         for (y in yStart until yEnd step 2) {
@@ -376,30 +381,63 @@ class NativeDepthEngine(
             val avgH = sumH.toFloat() / samples
             val avgV = sumV.toFloat() / samples
 
-            if (avgH > 14f && avgH > avgV * 1.65f) {
+            if (avgH > 18f && avgH > avgV * 2.15f) {
                 horizDominantRows++
-                if (y - lastPeakY >= 6) {
+                if (y - lastPeakY >= 7) {
+                    if (stepPeaks < peakYs.size) {
+                        peakYs[stepPeaks] = y
+                    }
                     stepPeaks++
                     lastPeakY = y
                 }
             }
         }
 
-        // Derinlik gradyanı: alt basamaklar kameraya yakın, üst/uzak basamaklar daha uzak olmalı
+        // Basamak aralık düzenliliği: rastgele masa + süpürgelik + raf çizgileri düzensiz aralıklıdır
+        var regularSpacing = false
+        val usablePeaks = min(stepPeaks, peakYs.size)
+        if (usablePeaks >= 5) {
+            var sumGap = 0f
+            val gaps = FloatArray(usablePeaks - 1)
+            for (i in 0 until usablePeaks - 1) {
+                gaps[i] = (peakYs[i + 1] - peakYs[i]).toFloat()
+                sumGap += gaps[i]
+            }
+            val meanGap = sumGap / gaps.size
+            var sumDev = 0f
+            for (g in gaps) {
+                sumDev += abs(g - meanGap)
+            }
+            val madRatio = (sumDev / gaps.size) / max(1f, meanGap)
+            regularSpacing = meanGap in 7f..24f && madRatio <= 0.35f
+        }
+
+        // Derinlik gradyanı: alt basamaklar kameraya yakın, üst/uzak basamaklar belirgin uzak olmalı
         val topDepth = sampleZonePercentile(xStart, xEnd, yStart, yStart + 24, 0.50f, normDepth)
         val midDepth = sampleZonePercentile(xStart, xEnd, (yStart + yEnd) / 2 - 12, (yStart + yEnd) / 2 + 12, 0.50f, normDepth)
         val botDepth = sampleZonePercentile(xStart, xEnd, yEnd - 24, yEnd, 0.50f, normDepth)
         val depthSlope = botDepth - topDepth
-        val monotonicDepth = botDepth >= midDepth - 0.04f && midDepth >= topDepth - 0.04f
+        val monotonicDepth = botDepth >= midDepth + 0.02f && midDepth >= topDepth + 0.02f
 
-        if (stepPeaks < 4 || depthSlope < 0.14f || !monotonicDepth) {
+        if (stepPeaks < 5 || !regularSpacing || depthSlope < 0.22f || !monotonicDepth) {
+            consecutiveStairFrames = 0
+            lastStairRawScore = 0.0f
             return 0.0f
         }
 
-        val peakScore = ((stepPeaks - 2).toFloat() / 4.0f).coerceIn(0f, 1f)
-        val rowRatio = (horizDominantRows.toFloat() / 12.0f).coerceIn(0f, 1f)
-        val slopeScore = (depthSlope / 0.45f).coerceIn(0f, 1f)
-        return (0.35f * peakScore + 0.25f * rowRatio + 0.40f * slopeScore).coerceIn(0f, 1f)
+        val peakScore = ((stepPeaks - 3).toFloat() / 4.0f).coerceIn(0f, 1f)
+        val rowRatio = (horizDominantRows.toFloat() / 16.0f).coerceIn(0f, 1f)
+        val slopeScore = (depthSlope / 0.50f).coerceIn(0f, 1f)
+        val rawScore = (0.35f * peakScore + 0.25f * rowRatio + 0.40f * slopeScore).coerceIn(0f, 1f)
+
+        consecutiveStairFrames++
+        lastStairRawScore = if (consecutiveStairFrames == 1) {
+            rawScore
+        } else {
+            lastStairRawScore * 0.5f + rawScore * 0.5f
+        }
+        // En az 3 ardışık karede düzenli basamak görülmeden dışarıya güven skoru verme
+        return if (consecutiveStairFrames >= 3) lastStairRawScore else 0.0f
     }
 
     /**

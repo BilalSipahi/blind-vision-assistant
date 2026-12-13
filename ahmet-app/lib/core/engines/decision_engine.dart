@@ -24,7 +24,7 @@ class DecisionEngine {
     this.highDistanceCm = 250,
     this.mediumDistanceCm = 350,
     this.transparentObstacleThresholdCm = 120,
-    this.stairConfidenceThreshold = 0.65,
+    this.stairConfidenceThreshold = 0.86,
     this.crosswalkConfidenceThreshold = 0.65,
     this.standardCooldown = const Duration(milliseconds: 3500),
     this.criticalCooldown = const Duration(milliseconds: 2200),
@@ -142,19 +142,30 @@ class DecisionEngine {
     'wheelchair': 'tekerlekli sandalye',
     'cart': 'el arabası',
     'street light': 'direk',
+    'direk': 'direk',
     'traffic light': 'trafik ışığı',
     'trafik isigi': 'trafik ışığı',
+    'trafik_isigi': 'trafik ışığı',
+    'yaya_kirmizi': 'kırmızı yaya ışığı',
+    'kirmizi yaya isigi': 'kırmızı yaya ışığı',
+    'kırmızı yaya ışığı': 'kırmızı yaya ışığı',
+    'yaya_yesil': 'yeşil yaya ışığı',
+    'yesil yaya isigi': 'yeşil yaya ışığı',
+    'yeşil yaya ışığı': 'yeşil yaya ışığı',
     'traffic sign': 'tabela',
     'stop sign': 'dur tabelası',
     'dur tabelasi': 'dur tabelası',
+    'dur_tabelasi': 'dur tabelası',
     'fire hydrant': 'yangın musluğu',
     'yangin muslugu': 'yangın musluğu',
     'parking meter': 'parkmetre',
     'waste container': 'çöp kutusu',
+    'cop_kutusu': 'çöp kutusu',
     'barrel': 'varil',
     'tree': 'ağaç',
     'palm tree': 'ağaç',
     'plant': 'bitki',
+    'bitki_agac': 'ağaç',
     'houseplant': 'saksı bitkisi',
     'flowerpot': 'saksı',
     'potted plant': 'saksı bitkisi',
@@ -163,6 +174,7 @@ class DecisionEngine {
     // --- GÜNLÜK EŞYALAR & ENGEL OLABİLECEK NESNELER ---
     'box': 'kutu',
     'carton': 'kutu',
+    'kutu': 'kutu',
     'suitcase': 'bavul',
     'luggage and bags': 'çanta',
     'bavul': 'bavul',
@@ -172,6 +184,7 @@ class DecisionEngine {
     'el cantasi': 'el çantası',
     'briefcase': 'çanta',
     'plastic bag': 'poşet',
+    'canta': 'çanta',
     'çanta': 'çanta',
     'umbrella': 'şemsiye',
     'semsiye': 'şemsiye',
@@ -194,6 +207,7 @@ class DecisionEngine {
     'tablet computer': 'tablet',
     'laptop': 'bilgisayar',
     'computer monitor': 'ekran',
+    'ekran_cihaz': 'ekran',
     'dizustu bilgisayar': 'bilgisayar',
     'bilgisayar': 'bilgisayar',
     'television': 'televizyon',
@@ -291,6 +305,53 @@ class DecisionEngine {
     'window shade',
   };
 
+  /// Normal iç mekan mobilyaları (geometrik sahte merdiven bastırma kontrolü için).
+  static const Set<String> _indoorFurnitureLabels = <String>{
+    'masa',
+    'tezgah',
+    'sehpa',
+    'sandalye',
+    'tabure',
+    'koltuk',
+    'yatak',
+    'dolap',
+    'raf',
+    'ekran',
+    'bilgisayar',
+    'televizyon',
+  };
+
+  /// Sınıf bazlı hassasiyet-öncelikli minimum güven eşiği ve geometri doğrulaması.
+  /// Özellikle `merdiven` için düşük güvenli (0.24..0.44) sahte pozitifleri ve
+  /// tavanda asılı küçük hayalet kutuları eler; `depthSummary` güçlü geometrik
+  /// merdiven doğrulaması (`>= 0.72`) verirse sınırda kalan gerçek merdiveni korur.
+  bool meetsConfidenceThreshold(
+    DetectionResult det, {
+    DepthZoneSummary? depthSummary,
+  }) {
+    final mapped = getDisplayLabel(det.label);
+    if (mapped == null) return true;
+
+    if (mapped == 'merdiven') {
+      // Gerçek yürünebilir merdiven yalnızca tavanın üst %35'inde yüzen ince şerit olamaz
+      if (det.bottom < 0.36 || det.boxAreaRatio < 0.022) {
+        return false;
+      }
+      final geoBoost =
+          depthSummary != null && depthSummary.stairConfidence >= 0.72;
+      final minConf = geoBoost ? 0.36 : 0.46;
+      return det.confidence >= minConf;
+    }
+
+    if (mapped == 'kırmızı yaya ışığı' || mapped == 'yeşil yaya ışığı') {
+      return det.confidence >= 0.38;
+    }
+    if (mapped == 'kutu' || mapped == 'pencere' || mapped == 'korkuluk') {
+      return det.confidence >= 0.34;
+    }
+    return det.confidence >= 0.28;
+  }
+
   /// Ham etiketi anlamlı Türkçe nesne adına çevirir.
   ///
   /// [allowUnknownFallback] true ise sözlükte olmayan ama vücut/kıyafet/arka plan
@@ -335,9 +396,13 @@ class DecisionEngine {
 
     for (final det in detections) {
       final isKnown = getDisplayLabel(det.label) != null;
+      if (isKnown &&
+          !meetsConfidenceThreshold(det, depthSummary: depthSummary)) {
+        continue;
+      }
       final isUnknownValid = !isKnown &&
           !det.isUnknownObstacle &&
-          det.confidence >= 0.25 &&
+          det.confidence >= 0.30 &&
           (det.boxAreaRatio >= 0.035 || (det.depthProximity ?? 0.0) >= 0.65);
 
       final turkishLabel = getDisplayLabel(
@@ -357,10 +422,13 @@ class DecisionEngine {
               depthProximity: det.depthProximity,
             );
 
-      // Trafik ışığı uzak olsa bile (4.5 m'ye kadar) rengi biliniyorsa bildir
+      // Trafik ışığı ve kırmızı/yeşil yaya ışığı karşı kaldırımda uzak (küçük kutu) olsa da bildir!
+      final isPedestrianLight = turkishLabel == 'kırmızı yaya ışığı' ||
+          turkishLabel == 'yeşil yaya ışığı';
       final isTrafficLightWithColor =
           turkishLabel == 'trafik ışığı' && det.trafficLightColor != null;
       if (!isTrafficLightWithColor &&
+          !isPedestrianLight &&
           (distanceCm <= 0 || distanceCm > mediumDistanceCm)) {
         continue;
       }
@@ -388,11 +456,17 @@ class DecisionEngine {
       final distanceCm = useUltrasonic ? ultrasonicCm : item.smoothedDistanceCm;
 
       final isStairs = turkishLabel == 'merdiven';
+      final isRedPedLight = turkishLabel == 'kırmızı yaya ışığı';
+      final isGreenPedLight = turkishLabel == 'yeşil yaya ışığı';
       final isColoredTrafficLight =
           turkishLabel == 'trafik ışığı' && det.trafficLightColor != null;
       var urgency = _urgencyForDistance(distanceCm);
       if (isStairs) {
         urgency = distanceCm <= 180 ? AlertUrgency.critical : AlertUrgency.high;
+      } else if (isRedPedLight) {
+        urgency = AlertUrgency.critical;
+      } else if (isGreenPedLight) {
+        urgency = AlertUrgency.high;
       } else if (isColoredTrafficLight) {
         urgency = det.trafficLightColor == 'red'
             ? AlertUrgency.critical
@@ -406,16 +480,27 @@ class DecisionEngine {
           distanceCm: distanceCm,
           urgency: urgency,
           isUltrasonicFused: useUltrasonic,
-          isPriorityHazard:
-              isStairs || turkishLabel == 'kapı' || isColoredTrafficLight,
+          isPriorityHazard: isStairs ||
+              isRedPedLight ||
+              isGreenPedLight ||
+              turkishLabel == 'kapı' ||
+              isColoredTrafficLight,
         ),
       );
     }
 
-    // 3. GEOMETRİK + DERİNLİK MERDİVEN KORUMASI:
+    // 3. GEOMETRİK + DERİNLİK MERDİVEN KORUMASI (Yalnızca çok yüksek 3-kare onaylı skorda
+    //    ve ortada normal oda mobilyası yokken çalışır -> normal zemin/raf/jaluzi sahte alarmı = 0)
     final yoloAlreadySawStairs =
         candidates.any((c) => c.turkishLabel == 'merdiven');
+    final centerHasIndoorFurniture = candidates.any(
+      (c) =>
+          _indoorFurnitureLabels.contains(c.turkishLabel) &&
+          c.detection.normalizedCenterX >= 0.22 &&
+          c.detection.normalizedCenterX <= 0.78,
+    );
     if (!yoloAlreadySawStairs &&
+        !centerHasIndoorFurniture &&
         depthSummary != null &&
         depthSummary.stairConfidence >= stairConfidenceThreshold) {
       const stairKey = '__geo_stairs__';
@@ -647,13 +732,21 @@ class DecisionEngine {
     final label = candidate.turkishLabel;
     final direction = det.shortDirection;
 
-    // Trafik ışığı rengi
+    // Kırmızı / Yeşil Yaya Trafik Işığı (Yaya öncelikli — araç ışığıyla asla karıştırılmaz!)
+    if (label == 'kırmızı yaya ışığı') {
+      return 'Yaya ışığı kırmızı, bekle!';
+    }
+    if (label == 'yeşil yaya ışığı') {
+      return 'Yaya ışığı yeşil, geçebilirsin.';
+    }
+
+    // Araç trafik ışığı rengi (araç yeşilinde kör kullanıcıyı yola sokmamak için açıkça "araç ışığı" der)
     if (label == 'trafik ışığı' && det.trafficLightColor != null) {
       switch (det.trafficLightColor) {
         case 'red':
           return 'Karşıda kırmızı ışık, bekle.';
         case 'green':
-          return 'Karşıda yeşil ışık.';
+          return 'Karşıda araç ışığı yeşil.';
         case 'yellow':
           return 'Karşıda sarı ışık, dikkat.';
       }

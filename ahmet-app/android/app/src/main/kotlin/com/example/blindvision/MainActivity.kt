@@ -60,9 +60,11 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "initialize" -> {
                     val modelPath = call.argument<String>("modelPath")
-                        ?: "assets/models/yolov8n_oiv7_416.tflite"
+                        ?: "assets/models/yolo11s_bv30_416.tflite"
                     val labelPath = call.argument<String>("labelPath")
-                        ?: "assets/models/labels_oiv7.txt"
+                        ?: "assets/models/labels_bv30.txt"
+                    val metaPath = call.argument<String>("metaPath")
+                        ?: "assets/models/bv30_meta.json"
                     val depthModelPath = call.argument<String>("depthModelPath")
                         ?: "assets/models/midas_v21_small_256.tflite"
 
@@ -73,7 +75,8 @@ class MainActivity : FlutterActivity() {
                             yoloEngine = NativeYoloEngine(
                                 context = applicationContext,
                                 modelAssetPath = modelPath,
-                                labelAssetPath = labelPath
+                                labelAssetPath = labelPath,
+                                metaAssetPath = metaPath
                             )
                             val yoloInitMs = (System.nanoTime() - initStart) / 1_000_000L
                             Log.i(

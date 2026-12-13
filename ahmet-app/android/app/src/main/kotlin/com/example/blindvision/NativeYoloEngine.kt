@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import io.flutter.FlutterInjector
+import org.json.JSONObject
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.CompatibilityList
 import org.tensorflow.lite.gpu.GpuDelegate
@@ -27,9 +28,10 @@ import kotlin.math.roundToInt
  */
 class NativeYoloEngine(
     context: Context,
-    modelAssetPath: String = "assets/models/yolov8n_oiv7_416.tflite",
-    labelAssetPath: String = "assets/models/labels_oiv7.txt",
-    private val confThreshold: Float = 0.15f,
+    modelAssetPath: String = "assets/models/yolo11s_bv30_416.tflite",
+    labelAssetPath: String = "assets/models/labels_bv30.txt",
+    metaAssetPath: String? = "assets/models/bv30_meta.json",
+    private val confThreshold: Float = 0.28f,
     private val iouThreshold: Float = 0.45f
 ) {
     private val letterboxGrayNorm = 114.0f / 255.0f
@@ -38,6 +40,7 @@ class NativeYoloEngine(
 
     private val interpreter: Interpreter
     private val labels: List<String>
+    private val perClassThresholds: FloatArray
     private var gpuDelegate: GpuDelegate? = null
     var usingGpu: Boolean = false
         private set
@@ -78,6 +81,7 @@ class NativeYoloEngine(
         val modelBuffer = loadMappedModel(context, resolvedModel)
         interpreter = createInterpreterWithFallback(context, modelBuffer)
         labels = loadLabels(context, resolvedLabels)
+        perClassThresholds = loadPerClassThresholds(context, loader, metaAssetPath, labels)
 
         val inputShape = interpreter.getInputTensor(0).shape()
         if (inputShape.size == 4) {
@@ -160,7 +164,9 @@ class NativeYoloEngine(
 
         return rawResults.map { item ->
             val label = item["label"] as? String ?: ""
-            if (label.equals("Traffic light", ignoreCase = true)) {
+            if (label.equals("Traffic light", ignoreCase = true) ||
+                label.equals("trafik_isigi", ignoreCase = true)
+            ) {
                 val left = (item["left"] as? Double)?.toFloat() ?: 0f
                 val top = (item["top"] as? Double)?.toFloat() ?: 0f
                 val right = (item["right"] as? Double)?.toFloat() ?: 0f
@@ -432,18 +438,19 @@ class NativeYoloEngine(
             interpreter.run(inputBuffer, output)
             val rows = output[0]
 
-            // Satır-öncelikli (Row-Major) L1-önbellek dostu tarama (~10x hızlı son-işleme)
+            // Satır-öncelikli (Row-Major) L1-önbellek dostu tarama + sınıf bazlı kalibre eşik
             val bestConf = bestConfBuf
             val bestCls = bestClsBuf
-            bestConf.fill(confThreshold)
+            bestConf.fill(0.0f)
             bestCls.fill(-1)
 
             val maxClassCount = min(numChannels - 4, labels.size)
             for (clsIdx in 0 until maxClassCount) {
                 val clsRow = rows[clsIdx + 4]
+                val clsThr = perClassThresholds[clsIdx]
                 for (i in 0 until numElements) {
                     val score = clsRow[i]
-                    if (score > bestConf[i]) {
+                    if (score >= clsThr && score > bestConf[i]) {
                         bestConf[i] = score
                         bestCls[i] = clsIdx
                     }
@@ -475,13 +482,14 @@ class NativeYoloEngine(
 
             for (i in 0 until numElements) {
                 val row = rows[i]
-                var maxConf = confThreshold
+                var maxConf = 0.0f
                 var maxClassIdx = -1
-                for (c in 4 until numChannels) {
-                    val score = row[c]
-                    if (score > maxConf) {
+                val maxClassCount = min(numChannels - 4, labels.size)
+                for (clsIdx in 0 until maxClassCount) {
+                    val score = row[clsIdx + 4]
+                    if (score >= perClassThresholds[clsIdx] && score > maxConf) {
                         maxConf = score
-                        maxClassIdx = c - 4
+                        maxClassIdx = clsIdx
                     }
                 }
                 if (maxClassIdx in labels.indices) {
@@ -586,6 +594,49 @@ class NativeYoloEngine(
     private fun loadLabels(context: Context, assetPath: String): List<String> {
         return context.assets.open(assetPath).bufferedReader().useLines { lines ->
             lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        }
+    }
+
+    /**
+     * `bv30_meta.json` içindeki kalibre edilmiş sınıf bazlı güven eşiklerini
+     * (`per_class_thresholds`) yükler; dosya yoksa görme engelli güvenliğine uygun
+     * muhafazakar varsayılan eşikleri uygular.
+     */
+    private fun loadPerClassThresholds(
+        context: Context,
+        loader: io.flutter.embedding.engine.loader.FlutterLoader,
+        metaAssetPath: String?,
+        labelList: List<String>
+    ): FloatArray {
+        val jsonMap = HashMap<String, Float>()
+        if (!metaAssetPath.isNullOrBlank()) {
+            try {
+                val resolved = loader.getLookupKeyForAsset(metaAssetPath)
+                val raw = context.assets.open(resolved).bufferedReader().use { it.readText() }
+                val root = JSONObject(raw)
+                val thrObj = root.optJSONObject("per_class_thresholds")
+                if (thrObj != null) {
+                    val keys = thrObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = thrObj.optDouble(k, -1.0)
+                        if (v in 0.15..0.90) {
+                            jsonMap[k.lowercase()] = v.toFloat()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // Eski meta dosyasında per_class_thresholds yoksa varsayılanlarla devam et
+            }
+        }
+        return FloatArray(labelList.size) { idx ->
+            val key = labelList[idx].lowercase()
+            jsonMap[key] ?: when (key) {
+                "merdiven", "stairs" -> max(confThreshold, 0.46f)
+                "yaya_kirmizi", "yaya_yesil" -> max(confThreshold, 0.40f)
+                "kutu", "pencere", "korkuluk" -> max(confThreshold, 0.34f)
+                else -> confThreshold
+            }
         }
     }
 

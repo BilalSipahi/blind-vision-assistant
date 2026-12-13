@@ -42,13 +42,16 @@ class DetectionOverlayPainter extends CustomPainter {
       _drawTag(canvas, size, rect, 'YAKIN NESNE', amber, scaleFactor);
     }
 
-    // 2. YOLOv8n-OIV7 tespitleri (Bilinen sınıf -> Türkçe adı, sözlük dışı -> "nesne")
+    // 2. BlindVision-30 YOLO11s tespitleri (Kalibre eşikten geçmeyen hayalet kutular çizilmez)
     for (final det in detections) {
       final isKnown = engine.getDisplayLabel(det.label) != null;
+      if (isKnown && !engine.meetsConfidenceThreshold(det)) {
+        continue;
+      }
       final displayName = engine.getDisplayLabel(
         det.label,
         allowUnknownFallback: !isKnown &&
-            det.confidence >= 0.25 &&
+            det.confidence >= 0.30 &&
             (det.boxAreaRatio >= 0.035 || (det.depthProximity ?? 0.0) >= 0.65),
       );
       if (displayName == null) continue;
@@ -61,6 +64,8 @@ class DetectionOverlayPainter extends CustomPainter {
       );
 
       final isStairs = displayName == 'merdiven';
+      final isPedRed = displayName == 'kırmızı yaya ışığı';
+      final isPedGreen = displayName == 'yeşil yaya ışığı';
       final isTrafficRed =
           displayName == 'trafik ışığı' && det.trafficLightColor == 'red';
       final isTrafficGreen =
@@ -71,10 +76,11 @@ class DetectionOverlayPainter extends CustomPainter {
           activeAlert != null && activeAlert!.objectLabel == displayName;
       final Color strokeColor;
       if (isStairs ||
+          isPedRed ||
           isTrafficRed ||
           (isTopAlert && activeAlert!.urgency == AlertUrgency.critical)) {
         strokeColor = const Color(0xFFFF1744);
-      } else if (isTrafficGreen) {
+      } else if (isPedGreen || isTrafficGreen) {
         strokeColor = const Color(0xFF00E676);
       } else if (isTrafficYellow) {
         strokeColor = const Color(0xFFFFD600);
@@ -89,7 +95,9 @@ class DetectionOverlayPainter extends CustomPainter {
       final paint = Paint()
         ..color = strokeColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = (isTopAlert || isStairs || isTrafficRed ? 4.0 : 2.5) *
+        ..strokeWidth = (isTopAlert || isStairs || isPedRed || isPedGreen || isTrafficRed
+                ? 4.0
+                : 2.5) *
             scaleFactor;
 
       canvas.drawRRect(
@@ -98,13 +106,17 @@ class DetectionOverlayPainter extends CustomPainter {
       );
 
       final confPct = (det.confidence * 100).round();
-      final tagLabel = isTrafficRed
-          ? 'KIRMIZI IŞIK'
-          : isTrafficGreen
-              ? 'YEŞİL IŞIK'
-              : isTrafficYellow
-                  ? 'SARI IŞIK'
-                  : '$displayName %$confPct';
+      final tagLabel = isPedRed
+          ? 'YAYA KIRMIZI %$confPct'
+          : isPedGreen
+              ? 'YAYA YEŞİL %$confPct'
+              : isTrafficRed
+                  ? 'KIRMIZI IŞIK'
+                  : isTrafficGreen
+                      ? 'ARAÇ YEŞİL'
+                      : isTrafficYellow
+                          ? 'SARI IŞIK'
+                          : '$displayName %$confPct';
       _drawTag(canvas, size, rect, tagLabel, strokeColor, scaleFactor);
     }
   }

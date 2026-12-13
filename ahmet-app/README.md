@@ -1,6 +1,6 @@
 # BlindVision — Mobil Uygulama, 3B Mekansal Ses ve Erişilebilirlik (`ahmet-app`)
 
-Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; kablolu kulaklıkla **3B mekansal ses (ITD + ILD + frekans modülasyonu)**, **YOLOv8n-OIV7 (601 sınıf — merdiven, kapı, masa, raf) + Intel MiDaS v2.1 monoküler derinlik (sınıf-bağımsız bilinmeyen engel tespiti)**, **çevrimdışı ML Kit OCR / ilaç SKT & TL para tanıma**, **API Key gerektirmeyen canlı GPS harita + Google Maps sesli yürüme navigasyonu** ve **ESP32 (USB Kablo + Bluetooth SPP ayrı ayrı)** destekli mobil yardımcı uygulama.
+Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; kablolu kulaklıkla **3B mekansal ses (ITD + ILD + frekans modülasyonu)**, **özel eğitimli YOLO11s-BV30 v2 (30 sınıf — temiz merdiven, kırmızı/yeşil yaya ışığı, kapı, masa, raf, araçlar) + Intel MiDaS v2.1 monoküler derinlik (sınıf-bağımsız bilinmeyen engel tespiti)**, **çevrimdışı ML Kit OCR / ilaç SKT & TL para tanıma**, **API Key gerektirmeyen canlı GPS harita + Google Maps sesli yürüme navigasyonu** ve **ESP32 (USB Kablo + Bluetooth SPP ayrı ayrı)** destekli mobil yardımcı uygulama.
 
 ## Temel Yetenekler
 
@@ -21,11 +21,12 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
   - Ön-yüklemeli kısa cümleler (*"Dikkat, önünde masa, 0.8 metre. Sağ taraf açık."*), 2-kare hayalet eleme, çakışan etiket birleştirme (`Furniture` + `Table` → `masa`) ve **durgunluk 3-tekrar-sonra-bekle** kuralı.
   - **Telefon Düşme Bulucu:** Dahili ivmeölçer telefonun yere düştüğünü algılayınca yüksek çift-tonlu bulucu sinyal ve sesli yönlendirme başlatır; eline alınınca veya dokununca durur.
   - **Serbest Yol Rehberi + Trafik Işığı & Yaya Geçidi:** Ön kapalıysa MiDaS ile açık yan koridoru söyler; trafik ışığı rengi (kırmızı/sarı/yeşil) ve yaya geçidi ayrı mod gerekmeden doğrudan kamera/OCR hattında çalışır.
-- **Cihaz İçi Çift Yapay Zeka (YOLOv8n-OIV7 + MiDaS Derinlik + Merdiven Dedektörü):**
-  - `assets/models/yolov8n_oiv7_416.tflite` (**601 Open Images V7 sınıfı**, 416×416, 6.76 MB FP16) + `labels_oiv7.txt`: **merdiven (`Stairs`), kapı (`Door`), masa (`Table/Desk`), tezgah (`Countertop`), tabure (`Stool`), raf (`Shelf`), dolap (`Cabinetry`), pencere, sokak lambası, çöp kutusu** dahil 601 sınıfı cihaz içinde tanır.
-  - `assets/models/midas_v21_small_256.tflite` (**Intel ISL MiDaS v2.1 Small**, 256×256 monoküler derinlik) + **geometrik paralel basamak dedektörü**: YOLO'nun tanıyamadığı tüm yakın engelleri (yan masa, raf, tırabzan, duvar, direk) sınıf-bağımsız olarak **Sol / Orta / Sağ** bölgelerde **"yakın nesne"** şeklinde bildirir ve merdiven iniş/çıkışlarını çift katmanlı doğrular.
-  - Hızlandırılmış tam sayı (fixed-point) YUV→RGB ön işleme + GPU Delegate (otomatik 4-çekirdek CPU yedekli) + her 2 karede bir dönüşümlü derinlik çıkarımı.
-  - `ai_training/`: RTX 3050 Ti (4 GB VRAM) için özel merdiven/masa/kapı fine-tuning (`train_blindvision_rtx3050ti.py`), veri seti şablonu (`blindvision_dataset.yaml`) ve TFLite dışa aktarım (`export_oiv7_416.py`) betikleri.
+- **Cihaz İçi Çift Yapay Zeka (Özel Eğitimli YOLO11s-BV30 v2 + MiDaS Derinlik + Kırmızı/Yeşil Yaya Işığı):**
+  - `assets/models/yolo11s_bv30_416.tflite` (**RTX 3050 Ti ile 2-turlu öz-eğitimli YOLO11s**, 30 odaklı Türkçe görme engelli sınıfı, 416×416, **18.11 MB** FP16, SHA-256: `F1172FEDCBB48F8FE0636523D20339A872DFC158C0AB61DACC556329BD609D8D`) + `labels_bv30.txt` + kalibre sınıf eşikli `bv30_meta.json`:
+    - **Saf `merdiven` (`mAP50 %58.9`, gerçek telefonda `%85.1`)**, **`yaya_kirmizi` (`%99.8`)**, **`yaya_yesil` (`%100.0`)**, `kapi`, `pencere`, `masa`, `sandalye`, `koltuk`, `raf`, `dolap`, `yatak`, `korkuluk`, `direk`, `trafik_isigi` (araç ışığı), `dur_tabelasi`, `cop_kutusu`, `insan`, `araba`, `otobus`, `kamyon`, `bisiklet`, `motosiklet`, `kopek`, `kedi`, `canta`, `kutu`, `sise`, `bardak`, `ekran_cihaz`, `bitki_agac`.
+    - **986 rastgele internet fotoğrafında** Çift Dev Öğretmen (`YOLOv8x-OIV7` + `YOLO11x`) ile otomatik Zor Negatif / Zor Pozitif madenciliği ve Tur 2 ince ayarı yapılmıştır (kör merdivensiz iç mekanlarda yanlış merdiven oranı tek karede `%1.87`, 2-kare onayı + `0.52` kalibre eşikle `~%0`, iç mekanda yanlış yaya ışığı `%0`).
+  - `assets/models/midas_v21_small_256.tflite` (**Intel ISL MiDaS v2.1 Small**, 256×256 monoküler derinlik) + **3-kare onaylı düzenli basamak & yaya geçidi dedektörü**: ayrı paralel iş parçacığında çalışarak YOLO karelerini bloklamadan Sol/Orta/Sağ bilinmeyen yakın engelleri ve yürümeye açık koridoru hesaplar.
+  - `ai_training/`: v2 çoklu-kaynak veri seti oluşturucu (`build_blindvision30_v2_dataset.py`), RTX 3050 Ti `YOLO11s` Tur 1 eğitici (`train_yolo11s_bv30_v2.py`) ve rastgele internet fotoğrafı Çift Öğretmen öz-eğitim + eşik kalibrasyon + TFLite aktarım hattı (`random_internet_self_train.py`).
   - Çevrimdışı Google ML Kit OCR ile tabela/metin okuma, ilaç kutusu `SKT/TETT/EXP` tarih ayıklama ve 5–200 TL banknot tanıma.
   - PC veya bulut API gerektirmeyen yerel Türkçe soru-cevap motoru (`LocalAssistantEngine`).
 - **3B Mekansal Ses & Bilişsel Yük Kontrolü:**
@@ -41,7 +42,7 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
 
 ## Geliştirme ve Test Komutları
 
-> **Not:** `yolov8n_oiv7_416.tflite` (6.76 MB) doğrudan depodadır. 63 MB boyutundaki Intel MiDaS v2.1 derinlik modelini derleme öncesi tek komutla indirin:
+> **Not:** `yolo11s_bv30_416.tflite` (`18.11 MB`), `labels_bv30.txt` ve kalibre `bv30_meta.json` doğrudan depodadır. 63 MB boyutundaki Intel MiDaS v2.1 derinlik modelini derleme öncesi tek komutla indirin:
 
 ```bash
 cd ahmet-app
