@@ -77,7 +77,11 @@ fun MainScreen(
     detector: ObjectDetectorHelper?,
     detectorError: String?,
     decisionEngine: NavigationDecisionEngine,
-    ttsManager: AccessibleTtsManager
+    ttsManager: AccessibleTtsManager,
+    isVoiceListening: Boolean = false,
+    reminderCount: Int = 0,
+    onOpenReminders: () -> Unit = {},
+    onTriggerVoiceCommand: () -> Unit = {}
 ) {
     if (!hasCameraPermission) {
         CameraPermissionFallback(onRequestCameraPermission = onRequestCameraPermission)
@@ -214,6 +218,70 @@ fun MainScreen(
                 .safeDrawingPadding()
                 .padding(14.dp)
         )
+
+        // 3b. Sağ üst köşe: Hatırlatıcı listesi ve Türkçe Sesli Komut butonları
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .safeDrawingPadding()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.End
+        ) {
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onOpenReminders()
+                },
+                modifier = Modifier
+                    .height(48.dp)
+                    .semantics {
+                        contentDescription = "İlaç ve randevu hatırlatıcıları. Şu an $reminderCount aktif hatırlatıcı var."
+                    },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xCC10141A),
+                    contentColor = Color(0xFFFFD600)
+                ),
+                border = BorderStroke(1.5.dp, Color(0xFFFFD600)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (reminderCount > 0) "Hatırlatıcı ($reminderCount)" else "Hatırlatıcı",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onTriggerVoiceCommand()
+                },
+                modifier = Modifier
+                    .height(48.dp)
+                    .semantics {
+                        contentDescription = if (isVoiceListening) {
+                            "Sesli komut dinleniyor. Durdurmak için dokunun."
+                        } else {
+                            "Sesli asistan. İlaç veya randevu hatırlatması eklemek için dokunup konuşun."
+                        }
+                    },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isVoiceListening) Color(0xFF00E676) else Color(0xCC10141A),
+                    contentColor = if (isVoiceListening) Color.Black else Color(0xFF00E5FF)
+                ),
+                border = BorderStroke(1.5.dp, if (isVoiceListening) Color.White else Color(0xFF00E5FF)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (isVoiceListening) "Dinliyorum..." else "Sesli Komut",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
 
         // 4. Alt kısım: canlı uyarı bandı + yüksek kontrastlı erişilebilir iki büyük buton
         Column(
