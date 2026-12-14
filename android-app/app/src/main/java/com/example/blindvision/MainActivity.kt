@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private var hasCameraPermission by mutableStateOf(false)
     private var hasAudioPermission by mutableStateOf(false)
     private var objectDetectorHelper: ObjectDetectorHelper? = null
+    private var crosswalkDetectorHelper: ObjectDetectorHelper? = null
     private var detectorInitError: String? = null
 
     private var reminders by mutableStateOf<List<ReminderItem>>(emptyList())
@@ -129,7 +130,24 @@ class MainActivity : AppCompatActivity() {
         )
 
         try {
-            objectDetectorHelper = ObjectDetectorHelper(context = this)
+            crosswalkDetectorHelper = ObjectDetectorHelper(
+                context = this,
+                modelPath = "yaya_gecidi_416.tflite",
+                labelPath = "labels_yaya_gecidi.txt",
+                confidenceThreshold = 0.58f,
+                iouThreshold = 0.45f,
+                useGpuDelegate = false,
+                numThreads = 2
+            )
+        } catch (_: Exception) {
+            crosswalkDetectorHelper = null
+        }
+
+        try {
+            objectDetectorHelper = ObjectDetectorHelper(
+                context = this,
+                ignoredClasses = if (crosswalkDetectorHelper != null) setOf("zebra cross") else emptySet()
+            )
         } catch (e: Exception) {
             detectorInitError = e.localizedMessage ?: e.javaClass.simpleName
         }
@@ -151,6 +169,7 @@ class MainActivity : AppCompatActivity() {
                 hasCameraPermission = hasCameraPermission,
                 onRequestCameraPermission = { requestMissingStartupPermissions() },
                 detector = objectDetectorHelper,
+                crosswalkDetector = crosswalkDetectorHelper,
                 detectorError = detectorInitError,
                 decisionEngine = decisionEngine,
                 ttsManager = ttsManager,
@@ -503,6 +522,8 @@ class MainActivity : AppCompatActivity() {
         voiceListener.destroy()
         objectDetectorHelper?.close()
         objectDetectorHelper = null
+        crosswalkDetectorHelper?.close()
+        crosswalkDetectorHelper = null
         distanceProvider.close()
     }
 }

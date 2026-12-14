@@ -35,11 +35,14 @@ class ObstacleImageAnalyzer(
     private val detector: ObjectDetectorHelper,
     private val decisionEngine: NavigationDecisionEngine,
     private val onResult: (FrameAnalysisResult) -> Unit,
-    private val onError: (Throwable) -> Unit = {}
+    private val onError: (Throwable) -> Unit = {},
+    private val crosswalkDetector: ObjectDetectorHelper? = null
 ) : ImageAnalysis.Analyzer {
 
     private var lastFrameTimestampNs: Long = 0L
     private var smoothedFps: Float = 0f
+    private var frameCounter: Int = 0
+    private var cachedCrosswalkDetections: List<Detection> = emptyList()
 
     override fun analyze(imageProxy: ImageProxy) {
         var rawBitmap: Bitmap? = null
@@ -78,7 +81,20 @@ class ObstacleImageAnalyzer(
             }
 
             val inferenceStartNs = SystemClock.elapsedRealtimeNanos()
-            val detections = detector.detect(rotatedBitmap)
+            val primaryDetections = detector.detect(rotatedBitmap)
+            if (crosswalkDetector != null) {
+                if (frameCounter % 2 == 0) {
+                    cachedCrosswalkDetections = crosswalkDetector.detect(rotatedBitmap)
+                }
+                frameCounter += 1
+            } else {
+                cachedCrosswalkDetections = emptyList()
+            }
+            val detections = if (cachedCrosswalkDetections.isEmpty()) {
+                primaryDetections
+            } else {
+                primaryDetections + cachedCrosswalkDetections
+            }
             val inferenceMs = (SystemClock.elapsedRealtimeNanos() - inferenceStartNs) / 1_000_000L
 
             val rankedDecisions = decisionEngine.rankDetections(

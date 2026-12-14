@@ -278,7 +278,8 @@ class AccessibleTtsManager internal constructor(
             "selokan" to "su kanalı",
             "tangga" to "merdiven",
             "tiang" to "direk",
-            "zebra cross" to "yaya geçidi"
+            "zebra cross" to "yaya geçidi",
+            "yaya_gecidi" to "yaya geçidi"
         )
     }
 }

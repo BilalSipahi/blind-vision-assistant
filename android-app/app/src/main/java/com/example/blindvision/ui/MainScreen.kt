@@ -77,6 +77,7 @@ fun MainScreen(
     hasCameraPermission: Boolean,
     onRequestCameraPermission: () -> Unit,
     detector: ObjectDetectorHelper?,
+    crosswalkDetector: ObjectDetectorHelper? = null,
     detectorError: String?,
     decisionEngine: NavigationDecisionEngine,
     ttsManager: AccessibleTtsManager,
@@ -123,7 +124,7 @@ fun MainScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, detector, decisionEngine, ttsManager) {
+    DisposableEffect(lifecycleOwner, detector, crosswalkDetector, decisionEngine, ttsManager) {
         val analysisExecutor = Executors.newSingleThreadExecutor()
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
 
@@ -140,6 +141,7 @@ fun MainScreen(
 
                 val analyzer = ObstacleImageAnalyzer(
                     detector = detector,
+                    crosswalkDetector = crosswalkDetector,
                     decisionEngine = decisionEngine,
                     onResult = { frame ->
                         mainExecutor.execute {

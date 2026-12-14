@@ -151,6 +151,7 @@ class NavigationDecisionEngine(
             "penghalang jalan" to 1.45f,
             "jalan rusak" to 1.40f,
             "zebra cross" to 1.45f,
+            "yaya_gecidi" to 1.45f,
             // Secondary critical obstacles
             "tiang" to 1.35f,
             "orang" to 1.35f,
