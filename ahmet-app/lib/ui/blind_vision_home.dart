@@ -1092,13 +1092,17 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
             children: <Widget>[
               CameraPreview(controller),
               if (_mode == AppMode.objectDetection ||
-                  _mode == AppMode.detailedDescription)
+                  _mode == AppMode.detailedDescription ||
+                  _mode == AppMode.currencyRecognition)
                 CustomPaint(
                   painter: DetectionOverlayPainter(
                     detections: _detections,
-                    unknownObstacles:
-                        _depthSummary?.unknownObstacles ?? const <DetectionResult>[],
-                    activeAlert: _activeAlert,
+                    unknownObstacles: _mode == AppMode.currencyRecognition
+                        ? const <DetectionResult>[]
+                        : (_depthSummary?.unknownObstacles ??
+                            const <DetectionResult>[]),
+                    activeAlert:
+                        _mode == AppMode.currencyRecognition ? null : _activeAlert,
                   ),
                 ),
             ],

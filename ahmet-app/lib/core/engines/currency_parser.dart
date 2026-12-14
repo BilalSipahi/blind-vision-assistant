@@ -488,12 +488,26 @@ class CurrencyVisionEngine {
 
   static const Map<String, _CurrencySpec> _banknoteMeta =
       <String, _CurrencySpec>{
+    '5': _CurrencySpec(
+      code: '5TL_note',
+      shortTag: '5 TL',
+      spokenSingular: '5 Türk Lirası banknot.',
+      spokenPluralUnit: '5 lira banknot',
+      valueKurus: 500,
+    ),
     '5lira': _CurrencySpec(
       code: '5TL_note',
       shortTag: '5 TL',
       spokenSingular: '5 Türk Lirası banknot.',
       spokenPluralUnit: '5 lira banknot',
       valueKurus: 500,
+    ),
+    '10': _CurrencySpec(
+      code: '10TL_note',
+      shortTag: '10 TL',
+      spokenSingular: '10 Türk Lirası banknot.',
+      spokenPluralUnit: '10 lira banknot',
+      valueKurus: 1000,
     ),
     '10lira': _CurrencySpec(
       code: '10TL_note',
@@ -502,12 +516,26 @@ class CurrencyVisionEngine {
       spokenPluralUnit: '10 lira banknot',
       valueKurus: 1000,
     ),
+    '20': _CurrencySpec(
+      code: '20TL_note',
+      shortTag: '20 TL',
+      spokenSingular: '20 Türk Lirası banknot.',
+      spokenPluralUnit: '20 lira banknot',
+      valueKurus: 2000,
+    ),
     '20lira': _CurrencySpec(
       code: '20TL_note',
       shortTag: '20 TL',
       spokenSingular: '20 Türk Lirası banknot.',
       spokenPluralUnit: '20 lira banknot',
       valueKurus: 2000,
+    ),
+    '50': _CurrencySpec(
+      code: '50TL_note',
+      shortTag: '50 TL',
+      spokenSingular: '50 Türk Lirası banknot.',
+      spokenPluralUnit: '50 lira banknot',
+      valueKurus: 5000,
     ),
     '50lira': _CurrencySpec(
       code: '50TL_note',
@@ -516,12 +544,26 @@ class CurrencyVisionEngine {
       spokenPluralUnit: '50 lira banknot',
       valueKurus: 5000,
     ),
+    '100': _CurrencySpec(
+      code: '100TL_note',
+      shortTag: '100 TL',
+      spokenSingular: '100 Türk Lirası banknot.',
+      spokenPluralUnit: '100 lira banknot',
+      valueKurus: 10000,
+    ),
     '100lira': _CurrencySpec(
       code: '100TL_note',
       shortTag: '100 TL',
       spokenSingular: '100 Türk Lirası banknot.',
       spokenPluralUnit: '100 lira banknot',
       valueKurus: 10000,
+    ),
+    '200': _CurrencySpec(
+      code: '200TL_note',
+      shortTag: '200 TL',
+      spokenSingular: '200 Türk Lirası banknot.',
+      spokenPluralUnit: '200 lira banknot',
+      valueKurus: 20000,
     ),
     '200lira': _CurrencySpec(
       code: '200TL_note',

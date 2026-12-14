@@ -29,8 +29,8 @@ class MainActivity : FlutterActivity() {
     private var yoloEngine: NativeYoloEngine? = null
     @Volatile
     private var depthEngine: NativeDepthEngine? = null
-    private var coinEngine: NativeYoloEngine? = null
-    private var banknoteEngine: NativeYoloEngine? = null
+    private var currencyDetectorEngine: NativeYoloEngine? = null
+    private var currencyVerifier: NativeCurrencyVerifier? = null
     private var frameCounter: Int = 0
 
     private var sensorEventSink: EventChannel.EventSink? = null
@@ -260,8 +260,8 @@ class MainActivity : FlutterActivity() {
                     aiExecutor.execute {
                         try {
                             ensureCurrencyEnginesLoaded()
-                            val combined = mutableListOf<Map<String, Any>>()
-                            coinEngine?.detectYuv420(
+                            val det = currencyDetectorEngine
+                            val raw = det?.detectYuv420(
                                 yBytes = yBytes,
                                 uBytes = uBytes,
                                 vBytes = vBytes,
@@ -272,28 +272,13 @@ class MainActivity : FlutterActivity() {
                                 uvPixelStride = uvPixelStride,
                                 rotationDegrees = rotation,
                                 depthEngine = null
-                            )?.forEach { item ->
-                                val tagged = HashMap(item)
-                                tagged["label"] = "coin_${item["label"]}"
-                                combined.add(tagged)
+                            ) ?: emptyList()
+                            val verified = if (det != null && currencyVerifier != null) {
+                                currencyVerifier!!.verifyDetections(det, raw)
+                            } else {
+                                raw
                             }
-                            banknoteEngine?.detectYuv420(
-                                yBytes = yBytes,
-                                uBytes = uBytes,
-                                vBytes = vBytes,
-                                width = width,
-                                height = height,
-                                yRowStride = yRowStride,
-                                uvRowStride = uvRowStride,
-                                uvPixelStride = uvPixelStride,
-                                rotationDegrees = rotation,
-                                depthEngine = null
-                            )?.forEach { item ->
-                                val tagged = HashMap(item)
-                                tagged["label"] = "banknote_${item["label"]}"
-                                combined.add(tagged)
-                            }
-                            mainHandler.post { result.success(combined) }
+                            mainHandler.post { result.success(verified) }
                         } catch (e: Exception) {
                             mainHandler.post {
                                 result.error("CURRENCY_INFER_ERROR", e.localizedMessage, null)
@@ -311,18 +296,14 @@ class MainActivity : FlutterActivity() {
                     aiExecutor.execute {
                         try {
                             ensureCurrencyEnginesLoaded()
-                            val combined = mutableListOf<Map<String, Any>>()
-                            coinEngine?.detectJpeg(jpegBytes)?.forEach { item ->
-                                val tagged = HashMap(item)
-                                tagged["label"] = "coin_${item["label"]}"
-                                combined.add(tagged)
+                            val det = currencyDetectorEngine
+                            val raw = det?.detectJpeg(jpegBytes) ?: emptyList()
+                            val verified = if (det != null && currencyVerifier != null) {
+                                currencyVerifier!!.verifyDetections(det, raw)
+                            } else {
+                                raw
                             }
-                            banknoteEngine?.detectJpeg(jpegBytes)?.forEach { item ->
-                                val tagged = HashMap(item)
-                                tagged["label"] = "banknote_${item["label"]}"
-                                combined.add(tagged)
-                            }
-                            mainHandler.post { result.success(combined) }
+                            mainHandler.post { result.success(verified) }
                         } catch (e: Exception) {
                             mainHandler.post {
                                 result.error("CURRENCY_JPEG_ERROR", e.localizedMessage, null)
@@ -335,10 +316,10 @@ class MainActivity : FlutterActivity() {
                     aiExecutor.execute {
                         yoloEngine?.close()
                         yoloEngine = null
-                        coinEngine?.close()
-                        coinEngine = null
-                        banknoteEngine?.close()
-                        banknoteEngine = null
+                        currencyDetectorEngine?.close()
+                        currencyDetectorEngine = null
+                        currencyVerifier?.close()
+                        currencyVerifier = null
                         mainHandler.post { result.success(null) }
                     }
                     depthExecutor.execute {
@@ -492,43 +473,42 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * TL Para Tanıma moduna girildiğinde madeni para (`tr_coins_yolov8_640.tflite`) ve
-     * banknot (`tr_banknotes_yolov8.tflite`) motorlarını tembel (lazy) yükler.
+     * TL Para Tanıma moduna girildiğinde 3 aşamalı hibrit para tanıma motorunu tembel (lazy) yükler:
+     * 1) Stage-1 Birleşik 12-sınıflı `YOLO11s` (`tr_currency_yolo11s_640.tflite`)
+     * 2) Stage-2 YOLO Dışı `MobileNetV3-Large` doğrulayıcı + `NOT_MONEY` kapısı (`tr_currency_verifier_224.tflite`)
+     * 3) Stage-3 Fiziksel bimetalik halka polaritesi (`50 kr` vs `1 TL / 5 TL`).
      * Yürüyüş modunda sıfır bellek ve sıfır FPS maliyeti sağlar.
      */
     private fun ensureCurrencyEnginesLoaded() {
-        if (coinEngine == null) {
+        if (currencyDetectorEngine == null) {
             try {
                 val t0 = System.nanoTime()
-                coinEngine = NativeYoloEngine(
+                currencyDetectorEngine = NativeYoloEngine(
                     context = applicationContext,
-                    modelAssetPath = "assets/models/tr_coins_yolov8_640.tflite",
-                    labelAssetPath = "assets/models/labels_tr_coins.txt",
+                    modelAssetPath = "assets/models/tr_currency_yolo11s_640.tflite",
+                    labelAssetPath = "assets/models/labels_tr_currency.txt",
                     metaAssetPath = null,
-                    confThreshold = 0.34f,
-                    iouThreshold = 0.45f,
-                    classAgnosticNms = true
+                    confThreshold = 0.28f,
+                    iouThreshold = 0.48f,
+                    classAgnosticNms = true,
+                    retainRgbCache = true
                 )
-                Log.i("BlindVisionAI", "TR Coins YOLO Init OK in ${(System.nanoTime() - t0) / 1_000_000L}ms")
+                Log.i("BlindVisionAI", "TR Currency Stage-1 YOLO11s Init OK in ${(System.nanoTime() - t0) / 1_000_000L}ms")
             } catch (e: Throwable) {
-                Log.w("BlindVisionAI", "TR Coins modeli yüklenemedi: ${e.message}")
+                Log.w("BlindVisionAI", "TR Currency Stage-1 yüklenemedi: ${e.message}")
             }
         }
-        if (banknoteEngine == null) {
+        if (currencyVerifier == null) {
             try {
                 val t0 = System.nanoTime()
-                banknoteEngine = NativeYoloEngine(
+                currencyVerifier = NativeCurrencyVerifier(
                     context = applicationContext,
-                    modelAssetPath = "assets/models/tr_banknotes_yolov8.tflite",
-                    labelAssetPath = "assets/models/labels_tr_banknotes.txt",
-                    metaAssetPath = null,
-                    confThreshold = 0.40f,
-                    iouThreshold = 0.45f,
-                    classAgnosticNms = true
+                    modelAssetPath = "assets/models/tr_currency_verifier_224.tflite",
+                    labelAssetPath = "assets/models/labels_tr_currency_verifier.txt"
                 )
-                Log.i("BlindVisionAI", "TR Banknotes YOLO Init OK in ${(System.nanoTime() - t0) / 1_000_000L}ms")
+                Log.i("BlindVisionAI", "TR Currency Stage-2 MobileNetV3 Verifier Init OK in ${(System.nanoTime() - t0) / 1_000_000L}ms")
             } catch (e: Throwable) {
-                Log.w("BlindVisionAI", "TR Banknotes modeli yüklenemedi: ${e.message}")
+                Log.w("BlindVisionAI", "TR Currency Stage-2 doğrulayıcı yüklenemedi: ${e.message}")
             }
         }
     }
@@ -540,10 +520,10 @@ class MainActivity : FlutterActivity() {
         aiExecutor.execute {
             yoloEngine?.close()
             yoloEngine = null
-            coinEngine?.close()
-            coinEngine = null
-            banknoteEngine?.close()
-            banknoteEngine = null
+            currencyDetectorEngine?.close()
+            currencyDetectorEngine = null
+            currencyVerifier?.close()
+            currencyVerifier = null
         }
         depthExecutor.execute {
             depthEngine?.close()

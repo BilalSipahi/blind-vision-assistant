@@ -33,7 +33,8 @@ class NativeYoloEngine(
     metaAssetPath: String? = "assets/models/bv30_meta.json",
     private val confThreshold: Float = 0.28f,
     private val iouThreshold: Float = 0.45f,
-    private val classAgnosticNms: Boolean = false
+    private val classAgnosticNms: Boolean = false,
+    private val retainRgbCache: Boolean = false
 ) {
     private val letterboxGrayNorm = 114.0f / 255.0f
     private val letterboxGrayRgb = (114 shl 16) or (114 shl 8) or 114
@@ -347,6 +348,7 @@ class NativeYoloEngine(
             writeIntValuesToInputBuffer()
         } else {
             inputBuffer.rewind()
+            var cacheIdx = 0
             for (dy in 0 until inputSize) {
                 val ry = ryTable[dy]
                 if (ry < 0) {
@@ -354,6 +356,7 @@ class NativeYoloEngine(
                         inputBuffer.putFloat(letterboxGrayNorm)
                         inputBuffer.putFloat(letterboxGrayNorm)
                         inputBuffer.putFloat(letterboxGrayNorm)
+                        if (retainRgbCache) intValues[cacheIdx++] = letterboxGrayRgb
                     }
                     continue
                 }
@@ -363,11 +366,13 @@ class NativeYoloEngine(
                         inputBuffer.putFloat(letterboxGrayNorm)
                         inputBuffer.putFloat(letterboxGrayNorm)
                         inputBuffer.putFloat(letterboxGrayNorm)
+                        if (retainRgbCache) intValues[cacheIdx++] = letterboxGrayRgb
                     } else {
                         val rgb = sampleRgbFast(
                             rx, ry, srcW, srcH, rotNorm,
                             yBytes, uBytes, vBytes, yRowStride, uvRowStride, uvPixelStride
                         )
+                        if (retainRgbCache) intValues[cacheIdx++] = rgb
                         inputBuffer.putFloat(((rgb shr 16) and 0xFF) * inv255)
                         inputBuffer.putFloat(((rgb shr 8) and 0xFF) * inv255)
                         inputBuffer.putFloat((rgb and 0xFF) * inv255)
@@ -375,6 +380,91 @@ class NativeYoloEngine(
                 }
             }
         }
+    }
+
+    /**
+     * Son işlenen dikey letterbox karesi (`intValues`) içinden normalize [left,top,right,bottom]
+     * kutusunu kırpıp kare 114-gri dolgu + bilinear ölçekleme ile `outSize x outSize` RGB dizisi döner.
+     * Stage-2 Non-YOLO doğrulayıcı (`NativeCurrencyVerifier`) için sıfır ek YUV dönüşümü sağlar.
+     */
+    fun cropFromLastLetterbox(
+        leftNorm: Float,
+        topNorm: Float,
+        rightNorm: Float,
+        bottomNorm: Float,
+        padRatio: Float = 0.08f,
+        outSize: Int = 224
+    ): IntArray? {
+        val x0f = lastPadX + leftNorm.coerceIn(0f, 1f) * lastScaledW
+        val y0f = lastPadY + topNorm.coerceIn(0f, 1f) * lastScaledH
+        val x1f = lastPadX + rightNorm.coerceIn(0f, 1f) * lastScaledW
+        val y1f = lastPadY + bottomNorm.coerceIn(0f, 1f) * lastScaledH
+        val bw = x1f - x0f
+        val bh = y1f - y0f
+        if (bw < 6f || bh < 6f) return null
+
+        val minX = lastPadX.toInt().coerceIn(0, inputSize - 1)
+        val minY = lastPadY.toInt().coerceIn(0, inputSize - 1)
+        val maxX = (lastPadX + lastScaledW).roundToInt().coerceIn(minX + 1, inputSize)
+        val maxY = (lastPadY + lastScaledH).roundToInt().coerceIn(minY + 1, inputSize)
+
+        val cx0 = (x0f - bw * padRatio).toInt().coerceIn(minX, maxX - 1)
+        val cy0 = (y0f - bh * padRatio).toInt().coerceIn(minY, maxY - 1)
+        val cx1 = (x1f + bw * padRatio).roundToInt().coerceIn(cx0 + 1, maxX)
+        val cy1 = (y1f + bh * padRatio).roundToInt().coerceIn(cy0 + 1, maxY)
+
+        val cw = cx1 - cx0
+        val ch = cy1 - cy0
+        if (cw < 6 || ch < 6) return null
+
+        val side = max(cw, ch).toFloat()
+        val ox = (side - cw) * 0.5f
+        val oy = (side - ch) * 0.5f
+        val out = IntArray(outSize * outSize)
+        val scale = side / outSize.toFloat()
+
+        var dstIdx = 0
+        for (dy in 0 until outSize) {
+            val fy = (dy + 0.5f) * scale - oy
+            if (fy < 0f || fy >= ch) {
+                for (dx in 0 until outSize) out[dstIdx++] = letterboxGrayRgb
+                continue
+            }
+            val sy0 = (cy0 + fy.toInt()).coerceIn(cy0, cy1 - 1)
+            val sy1 = (sy0 + 1).coerceAtMost(cy1 - 1)
+            val wy = fy - fy.toInt()
+            val row0 = sy0 * inputSize
+            val row1 = sy1 * inputSize
+            for (dx in 0 until outSize) {
+                val fx = (dx + 0.5f) * scale - ox
+                if (fx < 0f || fx >= cw) {
+                    out[dstIdx++] = letterboxGrayRgb
+                    continue
+                }
+                val sx0 = (cx0 + fx.toInt()).coerceIn(cx0, cx1 - 1)
+                val sx1 = (sx0 + 1).coerceAtMost(cx1 - 1)
+                val wx = fx - fx.toInt()
+
+                val p00 = intValues[row0 + sx0]
+                val p10 = intValues[row0 + sx1]
+                val p01 = intValues[row1 + sx0]
+                val p11 = intValues[row1 + sx1]
+
+                val w00 = (1f - wx) * (1f - wy)
+                val w10 = wx * (1f - wy)
+                val w01 = (1f - wx) * wy
+                val w11 = wx * wy
+
+                val r = (((p00 shr 16) and 0xFF) * w00 + ((p10 shr 16) and 0xFF) * w10 +
+                        ((p01 shr 16) and 0xFF) * w01 + ((p11 shr 16) and 0xFF) * w11).toInt().coerceIn(0, 255)
+                val g = (((p00 shr 8) and 0xFF) * w00 + ((p10 shr 8) and 0xFF) * w10 +
+                        ((p01 shr 8) and 0xFF) * w01 + ((p11 shr 8) and 0xFF) * w11).toInt().coerceIn(0, 255)
+                val b = ((p00 and 0xFF) * w00 + (p10 and 0xFF) * w10 +
+                        (p01 and 0xFF) * w01 + (p11 and 0xFF) * w11).toInt().coerceIn(0, 255)
+                out[dstIdx++] = (r shl 16) or (g shl 8) or b
+            }
+        }
+        return out
     }
 
     private fun writeIntValuesToInputBuffer() {

@@ -263,5 +263,68 @@ void main() {
       expect(frame2.summaryText, '25 kuruş.');
       expect(frame3Cooldown.shouldSpeak, isFalse); // cooldown içinde tekrarlanmaz
     });
+
+    test('birleşik 12-sınıf hibrit model etiketlerini (coin_500 ve banknote_5..200) doğrudan tanır', () {
+      final engine = CurrencyVisionEngine();
+      final t0 = DateTime(2026, 12, 14, 18, 0, 0);
+
+      final res = engine.evaluate(
+        detections: <DetectionResult>[
+          DetectionResult.fromCenter(
+            label: 'banknote_50',
+            confidence: 0.94,
+            cx: 0.25,
+            cy: 0.50,
+            w: 0.38,
+            h: 0.22,
+          ),
+          DetectionResult.fromCenter(
+            label: 'coin_500',
+            confidence: 0.91,
+            cx: 0.68,
+            cy: 0.35,
+            w: 0.16,
+            h: 0.16,
+          ),
+          DetectionResult.fromCenter(
+            label: 'coin_100',
+            confidence: 0.95,
+            cx: 0.68,
+            cy: 0.65,
+            w: 0.15,
+            h: 0.15,
+          ),
+          DetectionResult.fromCenter(
+            label: 'coin_50',
+            confidence: 0.93,
+            cx: 0.85,
+            cy: 0.52,
+            w: 0.14,
+            h: 0.14,
+          ),
+        ],
+        now: t0,
+      );
+
+      expect(res.totalKurus, 5650);
+      expect(res.shouldSpeak, isTrue);
+      expect(
+        res.summaryText,
+        '1 adet 50 lira banknot, 1 adet 5 lira madeni para, 1 adet 1 lira, 1 adet 50 kuruş. Toplam 56 lira 50 kuruş.',
+      );
+      expect(
+        CurrencyVisionEngine.formatOverlayLabel(
+          DetectionResult.fromCenter(
+            label: 'banknote_200',
+            confidence: 0.96,
+            cx: 0.5,
+            cy: 0.5,
+            w: 0.5,
+            h: 0.3,
+          ),
+        ),
+        '200 TL %96',
+      );
+    });
   });
 }

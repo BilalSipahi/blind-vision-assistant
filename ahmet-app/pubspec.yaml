@@ -81,10 +81,10 @@ flutter:
     - assets/models/yolo11s_bv30_416.tflite
     - assets/models/labels_bv30.txt
     - assets/models/bv30_meta.json
-    - assets/models/tr_coins_yolov8_640.tflite
-    - assets/models/labels_tr_coins.txt
-    - assets/models/tr_banknotes_yolov8.tflite
-    - assets/models/labels_tr_banknotes.txt
+    - assets/models/tr_currency_yolo11s_640.tflite
+    - assets/models/labels_tr_currency.txt
+    - assets/models/tr_currency_verifier_224.tflite
+    - assets/models/labels_tr_currency_verifier.txt
     - assets/models/midas_v21_small_256.tflite
     - assets/models/labels.txt
 
