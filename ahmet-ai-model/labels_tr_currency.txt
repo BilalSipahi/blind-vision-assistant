@@ -1,0 +1,12 @@
+coin_5
+coin_10
+coin_25
+coin_50
+coin_100
+coin_500
+banknote_5
+banknote_10
+banknote_20
+banknote_50
+banknote_100
+banknote_200

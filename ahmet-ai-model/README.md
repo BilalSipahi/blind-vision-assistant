@@ -7,8 +7,11 @@ Bu klasör, BlindVision ekibindeki tüm geliştiricilerin (Flutter, Android Nati
 | Dosya | Açıklama |
 | :--- | :--- |
 | **`yolo11s_bv30_416.tflite`** *(Önerilen v3)* | **RTX 3050 Ti 2-turlu öz-eğitimli YOLO11s-BV30**, **30 odaklı Türkçe görme engelli sınıfı** (saf `merdiven`, **`yaya_kirmizi`**, **`yaya_yesil`**, `kapi`, `masa`, `sandalye`, `raf`, `dolap`, `trafik_isigi`, `insan`, araçlar vb.), `416×416` FP16 TFLite (**18.11 MB**) |
-| **`tr_coins_yolov8_640.tflite`** *(TL Madeni Para)* | **Türk Lirası Madeni Para YOLOv8 (`640×640` FP16 TFLite, 21.36 MB)**: `5 kr, 10 kr, 25 kr, 50 kr, 1 TL` (`goruntu-isleme-odev` dalından Android LiteRT'ye aktarılmış) + `labels_tr_coins.txt` |
-| **`tr_banknotes_yolov8.tflite`** *(TL Banknot)* | **Türk Lirası Banknot YOLOv8 (`640×640` FP16 TFLite, 11.72 MB)**: `5, 10, 20, 50, 100, 200 TL` görsel tespiti (katlı/ters yüz dahil) + `labels_tr_banknotes.txt` |
+| **`tr_currency_yolo11s_640.tflite`** *(TL Para Stage-1 v2)* | **Birleşik 12-Sınıflı Türk Lirası YOLO11s R2 (`640×640` FP16 TFLite, 18.12 MB)**: 6 madeni para (`5kr, 10kr, 25kr, 50kr, 1TL, 5TL`) + 6 banknot (`5..200 TL`) — 360°, LED parlaması, makro yakın çekim, video sekansı ve zor-negatif madenciliği ile eğitilmiş (`mAP50=%98.25`, `mAP50-95=%96.42`, `P=%95.81`) + `labels_tr_currency.txt` |
+| **`tr_currency_verifier_224.tflite`** *(TL Para Stage-2 YOLO Dışı)* | **YOLO Dışı `MobileNetV3-Large` Doğrulayıcı (`224×224` FP16 TFLite, 8.09 MB)**: 13 sınıf (`12 TL kupürü + NOT_MONEY`) — fare, kulaklık kutusu, masa dokusu gibi sahte alarmları eler (`ozgurshn/test` 180 gerçek banknotta hibrit **%100.0**, 107 rastgele negatifte **%0.93 FP**) + `labels_tr_currency_verifier.txt` |
+| `training/BlindVision_Currency_MultiArch_Colab.ipynb` | Google Colab (T4/A100) çok mimarili eğitim defteri (`YOLO11s/m` + `YOLOv8s` + `RT-DETR-L` + `MobileNetV3-Large` / `EfficientNetV2-B0` / `ConvNeXt-Atto`) |
+| `training/build_currency_v2_dataset.py` | Çok kaynaklı Türk Lirası + LED parlaması + video sekansı + zor negatif veri seti üreticisi |
+| `training/train_stage1_detectors.py` / `train_stage2_multiarch.py` / `round2_hardneg_mine_and_finetune.py` / `export_and_verify_currency_v2.py` | 5 farklı derin öğrenme mimarisini (`YOLO11s`, `YOLOv8s`, `MobileNetV3-Large`, `EfficientNetV2-B0`, `ConvNeXt-Atto`) RTX 3050 Ti'da eğiten, Tur 2 madencilik yapan ve FP16 TFLite'a aktaran uçtan uca betikler |
 | `labels_bv30.txt` | `yolo11s_bv30_416.tflite` için 0–29 arası birebir sıralı 30 Türkçe sınıf etiketi |
 | `bv30_meta.json` | Eğitim/doğrulama metrikleri, 986 rastgele internet fotoğrafı Çift Öğretmen madencilik raporu ve **sınıf bazlı kalibre güven eşikleri (`per_class_thresholds`)** |
 | `training/build_blindvision30_v2_dataset.py` | COCO 2017 + Open Images V6 `train` (temiz `Stairs`, `Ladder` hariç) + zor negatif odalar + Türkiye/Avrupa 2-lensli kırmızı/yeşil yaya ışığı veri seti oluşturucu |
@@ -33,13 +36,16 @@ Bu klasör, BlindVision ekibindeki tüm geliştiricilerin (Flutter, Android Nati
 - **Doğrulanan Metrikler:** `merdiven mAP50: %58.9` (gerçek telefonda `%85.1`), `yaya_kirmizi mAP50: %99.8`, `yaya_yesil mAP50: %100.0`, 107 kör merdivensiz rastgele odada yanlış merdiven `%1.87` (2-kare onayıyla `~%0`), yanlış iç mekan yaya ışığı `%0`
 - **SHA-256:** `F1172FEDCBB48F8FE0636523D20339A872DFC158C0AB61DACC556329BD609D8D`
 
-### TL Para Tanıma — `tr_coins_yolov8_640.tflite` & `tr_banknotes_yolov8.tflite`
-- **Madeni Paralar (`tr_coins_yolov8_640.tflite` — 21.36 MB):**
-  - Giriş / Çıkış: `[1, 640, 640, 3]` → `[1, 9, 8400]` (`['10', '100', '25', '5', '50']` -> `10 kr, 1 TL, 25 kr, 5 kr, 50 kr`)
-  - **SHA-256:** `152B2F3A5E02DA2922BA6CAE88D392C73ADB49BCA654117D922AF15FB2A05940`
-- **Banknotlar (`tr_banknotes_yolov8.tflite` — 11.72 MB):**
-  - Giriş / Çıkış: `[1, 640, 640, 3]` → `[1, 10, 8400]` (`['100lira', '10lira', '200lira', '20lira', '50lira', '5lira']`)
-  - **SHA-256:** `3E1EF4B6F3A9D4CBF6B6ED348F12DC83D976F1E2AA00858495A22247AF818D29`
+### TL Para Tanıma v2 (3 Aşamalı Çok Mimarili Hibrit Motor) — `tr_currency_yolo11s_640.tflite` + `tr_currency_verifier_224.tflite`
+- **Stage-1 Birleşik Tespit (`tr_currency_yolo11s_640.tflite` — 18.12 MB, `YOLO11s R2`):**
+  - Giriş / Çıkış: `[1, 640, 640, 3]` → `[1, 16, 8400]` (12 sınıf: `coin_5, coin_10, coin_25, coin_50, coin_100, coin_500, banknote_5, banknote_10, banknote_20, banknote_50, banknote_100, banknote_200`)
+  - Metrikler: `mAP50: %98.25`, `mAP50-95: %96.42` (`YOLOv8s` `%93.60`'a karşı `+2.82%`), `Precision: %95.81`
+  - **SHA-256:** `62F365CCDA4F3A5A876CFB09FB869119AB5BEE59F6B033D2C5BD36974E6E3CF7`
+- **Stage-2 YOLO Dışı Doğrulayıcı (`tr_currency_verifier_224.tflite` — 8.09 MB, `MobileNetV3-Large R2`):**
+  - Giriş / Çıkış: `[1, 224, 224, 3]` `[0..1]` RGB (ImageNet normalizasyonu grafik içinde gömülü) → `[1, 13]` logits (`12 TL kupürü + NOT_MONEY`)
+  - Kıyaslanan 3 YOLO dışı mimari (`timm`): `MobileNetV3-Large` (`%99.16` val, **kazanan**), `EfficientNetV2-B0` (`%98.92`), `ConvNeXt-Atto` (`%98.43`)
+  - Uçtan uca TFLite doğrulaması: Görülmemiş 180 gerçek elde banknot (`ozgurshn/test`) **`180/180 (%100.0)`**, 107 görülmemiş rastgele internet fotoğrafında tek kare sahte alarm **`1/107 (%0.93)`**
+  - **SHA-256:** `41B9A728AC5DBE804D3FF31F891E365D274FF845E748285AC6220DD533A8CB46`
 
 ### v2 — `yolov8n_oiv7_416.tflite` (Geriye Dönük)
 - **Görev:** Nesne Tespiti (`detect`, 601 sınıf — merdiven, kapı, masa, raf dahil)
