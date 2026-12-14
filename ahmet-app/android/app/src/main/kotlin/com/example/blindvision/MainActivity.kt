@@ -29,6 +29,8 @@ class MainActivity : FlutterActivity() {
     private var yoloEngine: NativeYoloEngine? = null
     @Volatile
     private var depthEngine: NativeDepthEngine? = null
+    private var coinEngine: NativeYoloEngine? = null
+    private var banknoteEngine: NativeYoloEngine? = null
     private var frameCounter: Int = 0
 
     private var sensorEventSink: EventChannel.EventSink? = null
@@ -239,10 +241,104 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "detectCurrencyFrame" -> {
+                    val yBytes = call.argument<ByteArray>("yBytes")
+                    val uBytes = call.argument<ByteArray>("uBytes")
+                    val vBytes = call.argument<ByteArray>("vBytes")
+                    val width = call.argument<Int>("width") ?: 0
+                    val height = call.argument<Int>("height") ?: 0
+                    val yRowStride = call.argument<Int>("yRowStride") ?: width
+                    val uvRowStride = call.argument<Int>("uvRowStride") ?: (width / 2)
+                    val uvPixelStride = call.argument<Int>("uvPixelStride") ?: 1
+                    val rotation = call.argument<Int>("rotation") ?: 90
+
+                    if (yBytes == null || uBytes == null || vBytes == null || width <= 0 || height <= 0) {
+                        result.success(emptyList<Map<String, Any>>())
+                        return@setMethodCallHandler
+                    }
+
+                    aiExecutor.execute {
+                        try {
+                            ensureCurrencyEnginesLoaded()
+                            val combined = mutableListOf<Map<String, Any>>()
+                            coinEngine?.detectYuv420(
+                                yBytes = yBytes,
+                                uBytes = uBytes,
+                                vBytes = vBytes,
+                                width = width,
+                                height = height,
+                                yRowStride = yRowStride,
+                                uvRowStride = uvRowStride,
+                                uvPixelStride = uvPixelStride,
+                                rotationDegrees = rotation,
+                                depthEngine = null
+                            )?.forEach { item ->
+                                val tagged = HashMap(item)
+                                tagged["label"] = "coin_${item["label"]}"
+                                combined.add(tagged)
+                            }
+                            banknoteEngine?.detectYuv420(
+                                yBytes = yBytes,
+                                uBytes = uBytes,
+                                vBytes = vBytes,
+                                width = width,
+                                height = height,
+                                yRowStride = yRowStride,
+                                uvRowStride = uvRowStride,
+                                uvPixelStride = uvPixelStride,
+                                rotationDegrees = rotation,
+                                depthEngine = null
+                            )?.forEach { item ->
+                                val tagged = HashMap(item)
+                                tagged["label"] = "banknote_${item["label"]}"
+                                combined.add(tagged)
+                            }
+                            mainHandler.post { result.success(combined) }
+                        } catch (e: Exception) {
+                            mainHandler.post {
+                                result.error("CURRENCY_INFER_ERROR", e.localizedMessage, null)
+                            }
+                        }
+                    }
+                }
+
+                "detectCurrencyJpeg" -> {
+                    val jpegBytes = call.argument<ByteArray>("bytes")
+                    if (jpegBytes == null) {
+                        result.success(emptyList<Map<String, Any>>())
+                        return@setMethodCallHandler
+                    }
+                    aiExecutor.execute {
+                        try {
+                            ensureCurrencyEnginesLoaded()
+                            val combined = mutableListOf<Map<String, Any>>()
+                            coinEngine?.detectJpeg(jpegBytes)?.forEach { item ->
+                                val tagged = HashMap(item)
+                                tagged["label"] = "coin_${item["label"]}"
+                                combined.add(tagged)
+                            }
+                            banknoteEngine?.detectJpeg(jpegBytes)?.forEach { item ->
+                                val tagged = HashMap(item)
+                                tagged["label"] = "banknote_${item["label"]}"
+                                combined.add(tagged)
+                            }
+                            mainHandler.post { result.success(combined) }
+                        } catch (e: Exception) {
+                            mainHandler.post {
+                                result.error("CURRENCY_JPEG_ERROR", e.localizedMessage, null)
+                            }
+                        }
+                    }
+                }
+
                 "dispose" -> {
                     aiExecutor.execute {
                         yoloEngine?.close()
                         yoloEngine = null
+                        coinEngine?.close()
+                        coinEngine = null
+                        banknoteEngine?.close()
+                        banknoteEngine = null
                         mainHandler.post { result.success(null) }
                     }
                     depthExecutor.execute {
@@ -395,6 +491,48 @@ class MainActivity : FlutterActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    /**
+     * TL Para Tanıma moduna girildiğinde madeni para (`tr_coins_yolov8_640.tflite`) ve
+     * banknot (`tr_banknotes_yolov8.tflite`) motorlarını tembel (lazy) yükler.
+     * Yürüyüş modunda sıfır bellek ve sıfır FPS maliyeti sağlar.
+     */
+    private fun ensureCurrencyEnginesLoaded() {
+        if (coinEngine == null) {
+            try {
+                val t0 = System.nanoTime()
+                coinEngine = NativeYoloEngine(
+                    context = applicationContext,
+                    modelAssetPath = "assets/models/tr_coins_yolov8_640.tflite",
+                    labelAssetPath = "assets/models/labels_tr_coins.txt",
+                    metaAssetPath = null,
+                    confThreshold = 0.34f,
+                    iouThreshold = 0.45f,
+                    classAgnosticNms = true
+                )
+                Log.i("BlindVisionAI", "TR Coins YOLO Init OK in ${(System.nanoTime() - t0) / 1_000_000L}ms")
+            } catch (e: Throwable) {
+                Log.w("BlindVisionAI", "TR Coins modeli yüklenemedi: ${e.message}")
+            }
+        }
+        if (banknoteEngine == null) {
+            try {
+                val t0 = System.nanoTime()
+                banknoteEngine = NativeYoloEngine(
+                    context = applicationContext,
+                    modelAssetPath = "assets/models/tr_banknotes_yolov8.tflite",
+                    labelAssetPath = "assets/models/labels_tr_banknotes.txt",
+                    metaAssetPath = null,
+                    confThreshold = 0.40f,
+                    iouThreshold = 0.45f,
+                    classAgnosticNms = true
+                )
+                Log.i("BlindVisionAI", "TR Banknotes YOLO Init OK in ${(System.nanoTime() - t0) / 1_000_000L}ms")
+            } catch (e: Throwable) {
+                Log.w("BlindVisionAI", "TR Banknotes modeli yüklenemedi: ${e.message}")
+            }
+        }
+    }
+
     override fun onDestroy() {
         bluetoothSppBridge?.stop()
         usbSerialBridge?.stop()
@@ -402,6 +540,10 @@ class MainActivity : FlutterActivity() {
         aiExecutor.execute {
             yoloEngine?.close()
             yoloEngine = null
+            coinEngine?.close()
+            coinEngine = null
+            banknoteEngine?.close()
+            banknoteEngine = null
         }
         depthExecutor.execute {
             depthEngine?.close()

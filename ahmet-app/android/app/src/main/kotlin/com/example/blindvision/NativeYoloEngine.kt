@@ -32,7 +32,8 @@ class NativeYoloEngine(
     labelAssetPath: String = "assets/models/labels_bv30.txt",
     metaAssetPath: String? = "assets/models/bv30_meta.json",
     private val confThreshold: Float = 0.28f,
-    private val iouThreshold: Float = 0.45f
+    private val iouThreshold: Float = 0.45f,
+    private val classAgnosticNms: Boolean = false
 ) {
     private val letterboxGrayNorm = 114.0f / 255.0f
     private val letterboxGrayRgb = (114 shl 16) or (114 shl 8) or 114
@@ -533,10 +534,11 @@ class NativeYoloEngine(
         w: Float,
         h: Float
     ) {
-        val pxCx = if (cx <= 1.0f && w <= 1.0f) cx * inputSize else cx
-        val pxCy = if (cy <= 1.0f && h <= 1.0f) cy * inputSize else cy
-        val pxW = if (w <= 1.0f) w * inputSize else w
-        val pxH = if (h <= 1.0f) h * inputSize else h
+        val isNormalized = cx <= 2.0f && cy <= 2.0f && w <= 2.0f && h <= 2.0f
+        val pxCx = if (isNormalized) cx * inputSize else cx
+        val pxCy = if (isNormalized) cy * inputSize else cy
+        val pxW = if (isNormalized) w * inputSize else w
+        val pxH = if (isNormalized) h * inputSize else h
 
         val left = ((pxCx - pxW / 2f - lastPadX) / lastScaledW).coerceIn(0f, 1f)
         val top = ((pxCy - pxH / 2f - lastPadY) / lastScaledH).coerceIn(0f, 1f)
@@ -555,7 +557,7 @@ class NativeYoloEngine(
         for (candidate in sorted) {
             var suppressed = false
             for (kept in selected) {
-                if (candidate.label == kept.label && iou(candidate, kept) > iouThreshold) {
+                if ((classAgnosticNms || candidate.label == kept.label) && iou(candidate, kept) > iouThreshold) {
                     suppressed = true
                     break
                 }

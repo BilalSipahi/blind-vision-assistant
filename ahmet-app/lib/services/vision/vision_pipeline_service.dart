@@ -39,6 +39,8 @@ class VisionPipelineService {
 
   final StreamController<FrameAnalysisResult> _analysisController =
       StreamController<FrameAnalysisResult>.broadcast();
+  final StreamController<List<DetectionResult>> _currencyController =
+      StreamController<List<DetectionResult>>.broadcast();
   final StreamController<OcrScanResult> _ocrController =
       StreamController<OcrScanResult>.broadcast();
   final StreamController<double> _fpsController =
@@ -57,6 +59,7 @@ class VisionPipelineService {
   double get currentFps => _currentFps;
 
   Stream<FrameAnalysisResult> get analysisStream => _analysisController.stream;
+  Stream<List<DetectionResult>> get currencyStream => _currencyController.stream;
   Stream<OcrScanResult> get ocrStream => _ocrController.stream;
   Stream<double> get fpsStream => _fpsController.stream;
   Stream<bool> get aiReadyStream => _aiReadyController.stream;
@@ -169,8 +172,34 @@ class VisionPipelineService {
           }
         });
       }
+    } else if (_activeMode == AppMode.currencyRecognition) {
+      // TL Para Tanıma Modu: Çift YOLO (Madeni Para 5kr-1TL + Banknot 5-200TL)
+      // + tamamlayıcı OCR (5 TL madeni para ve banknot metin doğrulaması).
+      _yoloService
+          .detectCurrencyFrame(frame, sensorOrientation: orientation)
+          .then((currencyDets) {
+        if (currencyDets == null) return;
+        _latestDetections = currencyDets;
+        _recordFpsTick();
+        if (!_currencyController.isClosed) {
+          _currencyController.add(currencyDets);
+        }
+      });
+
+      if (now.difference(_lastAuxOcrAt) >= const Duration(milliseconds: 650)) {
+        _lastAuxOcrAt = now;
+        _ocrService
+            .processCameraImage(frame, sensorOrientation: orientation)
+            .then((ocrResult) {
+          if (ocrResult == null || ocrResult.rawFullText.isEmpty) return;
+          _latestOcrRawText = ocrResult.rawFullText;
+          if (!_ocrController.isClosed) {
+            _ocrController.add(ocrResult);
+          }
+        });
+      }
     } else {
-      // Metin Okuma veya TL Para Tanıma modunda ML Kit On-Device OCR çalışır.
+      // Metin Okuma modunda ML Kit On-Device OCR çalışır.
       _ocrService
           .processCameraImage(frame, sensorOrientation: orientation)
           .then((ocrResult) {
@@ -268,6 +297,7 @@ class VisionPipelineService {
     await _yoloService.dispose();
     await _ocrService.dispose();
     await _analysisController.close();
+    await _currencyController.close();
     await _ocrController.close();
     await _fpsController.close();
     await _aiReadyController.close();

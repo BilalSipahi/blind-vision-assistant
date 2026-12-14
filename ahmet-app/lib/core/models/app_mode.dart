@@ -14,7 +14,8 @@ enum AppMode {
   ),
   currencyRecognition(
     title: 'TL Para Tanıma',
-    spokenAnnouncement: 'Türk lirası para tanıma modu devrede.',
+    spokenAnnouncement:
+        'Türk lirası madeni para ve banknot tanıma modu devrede. Paraları kameraya göster.',
   );
 
   const AppMode({

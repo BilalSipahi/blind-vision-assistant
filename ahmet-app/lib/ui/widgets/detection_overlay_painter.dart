@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/engines/currency_parser.dart';
 import '../../core/engines/decision_engine.dart';
 import '../../core/models/detection_result.dart';
 import '../../core/models/obstacle_alert.dart';
@@ -42,8 +43,39 @@ class DetectionOverlayPainter extends CustomPainter {
       _drawTag(canvas, size, rect, 'YAKIN NESNE', amber, scaleFactor);
     }
 
-    // 2. BlindVision-30 YOLO11s tespitleri (Kalibre eşikten geçmeyen hayalet kutular çizilmez)
+    // 2. BlindVision-30 YOLO11s + TL Madeni Para / Banknot tespitleri
     for (final det in detections) {
+      final currencyItem = CurrencyVisionEngine.parseDetection(det);
+      if (currencyItem != null) {
+        final rect = Rect.fromLTRB(
+          det.left * size.width,
+          det.top * size.height,
+          det.right * size.width,
+          det.bottom * size.height,
+        );
+        final strokeColor = currencyItem.isCoin
+            ? const Color(0xFFFFD600)
+            : const Color(0xFF00E676);
+        final paint = Paint()
+          ..color = strokeColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.5 * scaleFactor;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, Radius.circular(10 * scaleFactor)),
+          paint,
+        );
+        final confPct = (det.confidence * 100).round();
+        _drawTag(
+          canvas,
+          size,
+          rect,
+          '${currencyItem.shortTag} %$confPct',
+          strokeColor,
+          scaleFactor,
+        );
+        continue;
+      }
+
       final isKnown = engine.getDisplayLabel(det.label) != null;
       if (isKnown && !engine.meetsConfidenceThreshold(det)) {
         continue;

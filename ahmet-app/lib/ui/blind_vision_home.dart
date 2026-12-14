@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../core/engines/currency_parser.dart';
 import '../core/engines/decision_engine.dart';
 import '../core/engines/local_assistant_engine.dart';
 import '../core/engines/voice_command_router.dart';
@@ -52,6 +53,7 @@ class BlindVisionHome extends StatefulWidget {
 class _BlindVisionHomeState extends State<BlindVisionHome>
     with WidgetsBindingObserver {
   final DecisionEngine _decisionEngine = DecisionEngine();
+  final CurrencyVisionEngine _currencyVisionEngine = CurrencyVisionEngine();
   late final LocalAssistantEngine _assistantEngine =
       LocalAssistantEngine(decisionEngine: _decisionEngine);
 
@@ -76,6 +78,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   ObstacleAlert? _activeAlert;
   DateTime _lastAlertAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastDetailedSpokenAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastCurrencyVisionHitAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime? _darkSince;
   DateTime _lastDarkPromptAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime? _awaitingTorchConsentUntil;
@@ -114,6 +117,9 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   void _wireStreams() {
     _subs.add(
       _visionPipeline.analysisStream.listen(_onFrameAnalysis),
+    );
+    _subs.add(
+      _visionPipeline.currencyStream.listen(_onCurrencyDetections),
     );
     _subs.add(
       _visionPipeline.ocrStream.listen(_onOcrResult),
@@ -229,7 +235,9 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     if (_mode == AppMode.textReading) {
       final trafficOrCrosswalk = analysis.detections.where((d) {
         final mapped = _decisionEngine.getDisplayLabel(d.label);
-        return mapped == 'trafik ışığı' && d.trafficLightColor != null;
+        return mapped == 'kırmızı yaya ışığı' ||
+            mapped == 'yeşil yaya ışığı' ||
+            (mapped == 'trafik ışığı' && d.trafficLightColor != null);
       }).toList();
       final hasCrosswalk =
           depth.crosswalkConfidence >= _decisionEngine.crosswalkConfidenceThreshold;
@@ -565,9 +573,54 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     }
   }
 
+  void _onCurrencyDetections(List<DetectionResult> detections) {
+    if (_mode != AppMode.currencyRecognition) return;
+    final now = DateTime.now();
+    final eval = _currencyVisionEngine.evaluate(
+      detections: detections,
+      ocrRawText: _visionPipeline.latestOcrRawText,
+      now: now,
+      speechChannelBusy: _audioCoordinator.isSpeechBusy,
+    );
+
+    if (eval.items.isNotEmpty) {
+      _lastCurrencyVisionHitAt = now;
+    }
+
+    if (mounted) {
+      setState(() {
+        _detections = eval.items.map((e) => e.detection).toList();
+        _activeAlert = null;
+        if (eval.items.isNotEmpty) {
+          _statusBanner = eval.summaryText;
+        } else if (!_isListening &&
+            !_isDropBeaconActive &&
+            now.difference(_lastCurrencyVisionHitAt) >=
+                const Duration(milliseconds: 2200)) {
+          _statusBanner = 'TL Madeni Para ve Banknot taranıyor...';
+        }
+      });
+    }
+
+    if (!_isMuted && !_isDropBeaconActive && eval.shouldSpeak) {
+      unawaited(_haptics.triggerModeSwitch());
+      unawaited(
+        _audioCoordinator.speak(
+          eval.summaryText,
+          priority: AudioPriority.normalAnnouncement,
+        ),
+      );
+    }
+  }
+
   void _onOcrResult(OcrScanResult result) {
     if (_isMuted || _isDropBeaconActive) return;
     if (_mode == AppMode.currencyRecognition) {
+      // Çift YOLO (madeni + banknot) son 2.5 sn içinde zaten para bulduysa OCR tekrar etmesin.
+      if (DateTime.now().difference(_lastCurrencyVisionHitAt) <
+          const Duration(milliseconds: 2500)) {
+        return;
+      }
       if (result.currencyText != null) {
         if (mounted) {
           setState(() => _statusBanner = 'Para: ${result.currencyText}');
@@ -608,9 +661,11 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   Future<void> _switchToMode(AppMode targetMode) async {
     _visionPipeline.setMode(targetMode);
     _decisionEngine.resetCooldowns();
+    _currencyVisionEngine.reset();
 
     setState(() {
       _mode = targetMode;
+      _detections = const <DetectionResult>[];
       _activeAlert = null;
       _statusBanner = targetMode.spokenAnnouncement;
     });

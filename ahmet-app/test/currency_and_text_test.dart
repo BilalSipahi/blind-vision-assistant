@@ -1,5 +1,6 @@
 import 'package:blindvision/core/engines/currency_parser.dart';
 import 'package:blindvision/core/engines/text_cleaner.dart';
+import 'package:blindvision/core/models/detection_result.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -63,6 +64,204 @@ void main() {
         parser.evaluateWithCooldown('100 TÜRK LİRASI', now: t0.add(const Duration(seconds: 4))),
         '100 Türk Lirası',
       );
+    });
+  });
+
+  group('CurrencyVisionEngine (Madeni Para + Banknot Çift YOLO & Toplam Tutar)', () {
+    test('tüm Türk madeni paralarını (5kr-1TL) ve banknotları (5-200TL) doğru ayrıştırır', () {
+      final oneTl = DetectionResult.fromCenter(
+        label: 'coin_100',
+        confidence: 0.88,
+        cx: 0.5,
+        cy: 0.5,
+        w: 0.2,
+        h: 0.2,
+      );
+      final fiftyKr = DetectionResult.fromCenter(
+        label: 'coin_50',
+        confidence: 0.84,
+        cx: 0.3,
+        cy: 0.5,
+        w: 0.18,
+        h: 0.18,
+      );
+      final hundredNote = DetectionResult.fromCenter(
+        label: 'banknote_100lira',
+        confidence: 0.91,
+        cx: 0.7,
+        cy: 0.5,
+        w: 0.4,
+        h: 0.25,
+      );
+
+      expect(CurrencyVisionEngine.parseDetection(oneTl)!.valueKurus, 100);
+      expect(CurrencyVisionEngine.parseDetection(fiftyKr)!.valueKurus, 50);
+      expect(CurrencyVisionEngine.parseDetection(hundredNote)!.valueKurus, 10000);
+      expect(CurrencyVisionEngine.formatOverlayLabel(oneTl), '1 TL %88');
+      expect(CurrencyVisionEngine.formatOverlayLabel(fiftyKr), '50 kr %84');
+      expect(CurrencyVisionEngine.formatOverlayLabel(hundredNote), '100 TL %91');
+    });
+
+    test('birden fazla madeni para ve banknotu toplayıp doğal Türkçe sesli özet üretir', () {
+      final engine = CurrencyVisionEngine();
+      final t0 = DateTime(2026, 12, 14, 14, 0, 0);
+
+      final res = engine.evaluate(
+        detections: <DetectionResult>[
+          DetectionResult.fromCenter(
+            label: 'banknote_100lira',
+            confidence: 0.92,
+            cx: 0.25,
+            cy: 0.50,
+            w: 0.36,
+            h: 0.22,
+          ),
+          DetectionResult.fromCenter(
+            label: 'coin_100',
+            confidence: 0.86,
+            cx: 0.65,
+            cy: 0.40,
+            w: 0.14,
+            h: 0.14,
+          ),
+          DetectionResult.fromCenter(
+            label: 'coin_100',
+            confidence: 0.84,
+            cx: 0.82,
+            cy: 0.40,
+            w: 0.14,
+            h: 0.14,
+          ),
+          DetectionResult.fromCenter(
+            label: 'coin_50',
+            confidence: 0.80,
+            cx: 0.72,
+            cy: 0.68,
+            w: 0.12,
+            h: 0.12,
+          ),
+        ],
+        now: t0,
+      );
+
+      expect(res.totalKurus, 10250);
+      expect(res.shouldSpeak, isTrue);
+      expect(
+        res.summaryText,
+        '1 adet 100 lira banknot, 2 adet 1 lira, 1 adet 50 kuruş. Toplam 102 lira 50 kuruş.',
+      );
+    });
+
+    test('banknot içine düşen sahte madeni para tespitini (filigran/amblem) otomatik eler', () {
+      final engine = CurrencyVisionEngine();
+      final t0 = DateTime(2026, 12, 14, 14, 5, 0);
+
+      final res = engine.evaluate(
+        detections: <DetectionResult>[
+          DetectionResult.fromCenter(
+            label: 'banknote_200lira',
+            confidence: 0.90,
+            cx: 0.50,
+            cy: 0.50,
+            w: 0.60,
+            h: 0.35,
+          ),
+          // Merkez koordinatı banknot kutusunun tam içinde -> sahte madeni para!
+          DetectionResult.fromCenter(
+            label: 'coin_100',
+            confidence: 0.78,
+            cx: 0.48,
+            cy: 0.50,
+            w: 0.10,
+            h: 0.10,
+          ),
+        ],
+        now: t0,
+      );
+
+      expect(res.items.length, 1);
+      expect(res.totalKurus, 20000);
+      expect(res.summaryText, '200 Türk Lirası banknot.');
+    });
+
+    test('5 TL madeni parayı hem bağıl çap oranından (1.076x) hem OCR ipucundan doğru terfi ettirir', () {
+      final engine = CurrencyVisionEngine();
+      final t0 = DateTime(2026, 12, 14, 14, 10, 0);
+
+      // 1) Aynı karede 1 TL (çap 0.140) ve 5 TL (çap 0.151 -> oran 1.078x)
+      final ratioEval = engine.evaluate(
+        detections: <DetectionResult>[
+          DetectionResult.fromCenter(
+            label: 'coin_100',
+            confidence: 0.85,
+            cx: 0.30,
+            cy: 0.50,
+            w: 0.140,
+            h: 0.140,
+          ),
+          DetectionResult.fromCenter(
+            label: 'coin_100',
+            confidence: 0.85,
+            cx: 0.70,
+            cy: 0.50,
+            w: 0.151,
+            h: 0.151,
+          ),
+        ],
+        now: t0,
+      );
+      expect(ratioEval.totalKurus, 600);
+      expect(ratioEval.summaryText, contains('5 lira madeni para'));
+      expect(ratioEval.summaryText, contains('Toplam 6 Türk Lirası'));
+
+      // 2) Tek başına 5 TL madeni para + OCR "5 TÜRK LİRASI"
+      engine.reset();
+      final ocrEval = engine.evaluate(
+        detections: <DetectionResult>[
+          DetectionResult.fromCenter(
+            label: 'coin_100',
+            confidence: 0.82,
+            cx: 0.50,
+            cy: 0.50,
+            w: 0.22,
+            h: 0.22,
+          ),
+        ],
+        ocrRawText: 'TÜRKİYE CUMHURİYETİ 5 TÜRK LİRASI',
+        now: t0.add(const Duration(seconds: 5)),
+      );
+      expect(ocrEval.totalKurus, 500);
+      expect(ocrEval.summaryText, '5 Türk Lirası madeni para.');
+    });
+
+    test('orta güvenli tespitlerde 2-kare kararlılık bekler ve aynı toplamı cooldown içinde tekrarlamaz', () {
+      final engine = CurrencyVisionEngine();
+      final t0 = DateTime(2026, 12, 14, 14, 15, 0);
+      final coin25 = <DetectionResult>[
+        DetectionResult.fromCenter(
+          label: 'coin_25',
+          confidence: 0.55,
+          cx: 0.5,
+          cy: 0.5,
+          w: 0.14,
+          h: 0.14,
+        ),
+      ];
+
+      final frame1 = engine.evaluate(detections: coin25, now: t0);
+      final frame2 = engine.evaluate(
+        detections: coin25,
+        now: t0.add(const Duration(milliseconds: 300)),
+      );
+      final frame3Cooldown = engine.evaluate(
+        detections: coin25,
+        now: t0.add(const Duration(seconds: 1)),
+      );
+
+      expect(frame1.shouldSpeak, isFalse); // 1. kare -> 2-kare onayı bekleniyor
+      expect(frame2.shouldSpeak, isTrue);  // 2. kare -> onaylandı!
+      expect(frame2.summaryText, '25 kuruş.');
+      expect(frame3Cooldown.shouldSpeak, isFalse); // cooldown içinde tekrarlanmaz
     });
   });
 }

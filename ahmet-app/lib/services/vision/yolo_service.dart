@@ -25,13 +25,17 @@ class YoloService {
 
   bool _isInitialized = false;
   bool _isBusy = false;
+  bool _isCurrencyBusy = false;
   DateTime _lastInferenceAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastCurrencyInferenceAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// Hedef hız: ~12–15 FPS (66 ms minimum kare aralığı).
   final Duration minInterval;
+  final Duration currencyMinInterval;
 
   YoloService({
     this.minInterval = const Duration(milliseconds: 66),
+    this.currencyMinInterval = const Duration(milliseconds: 260),
   });
 
   bool get isInitialized => _isInitialized;
@@ -118,6 +122,57 @@ class YoloService {
     try {
       final raw = await _channel.invokeMethod<List<dynamic>>(
         'detectJpeg',
+        <String, dynamic>{'bytes': jpegBytes},
+      );
+      return YoloPostProcessor.parseNativePayload(raw);
+    } catch (_) {
+      return const <DetectionResult>[];
+    }
+  }
+
+  /// TL Para Tanıma modunda yerel Türk madeni para (`tr_coins_yolov8_640.tflite`)
+  /// ve banknot (`tr_banknotes_yolov8.tflite`) modellerini çalıştırır.
+  Future<List<DetectionResult>?> detectCurrencyFrame(
+    CameraImage image, {
+    required int sensorOrientation,
+  }) async {
+    if (_isCurrencyBusy) return null;
+
+    final now = DateTime.now();
+    if (now.difference(_lastCurrencyInferenceAt) < currencyMinInterval) {
+      return null;
+    }
+    if (image.planes.length < 3) return null;
+
+    _isCurrencyBusy = true;
+    _lastCurrencyInferenceAt = now;
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>(
+        'detectCurrencyFrame',
+        <String, dynamic>{
+          'yBytes': image.planes[0].bytes,
+          'uBytes': image.planes[1].bytes,
+          'vBytes': image.planes[2].bytes,
+          'width': image.width,
+          'height': image.height,
+          'yRowStride': image.planes[0].bytesPerRow,
+          'uvRowStride': image.planes[1].bytesPerRow,
+          'uvPixelStride': image.planes[1].bytesPerPixel ?? 1,
+          'rotation': sensorOrientation,
+        },
+      );
+      return YoloPostProcessor.parseNativePayload(raw);
+    } catch (_) {
+      return null;
+    } finally {
+      _isCurrencyBusy = false;
+    }
+  }
+
+  Future<List<DetectionResult>> detectCurrencyJpeg(Uint8List jpegBytes) async {
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>(
+        'detectCurrencyJpeg',
         <String, dynamic>{'bytes': jpegBytes},
       );
       return YoloPostProcessor.parseNativePayload(raw);
