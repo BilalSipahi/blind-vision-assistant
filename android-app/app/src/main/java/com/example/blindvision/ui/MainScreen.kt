@@ -86,7 +86,9 @@ fun MainScreen(
     isHandsFreeWakeEnabled: Boolean = false,
     voiceModeSubtitle: String? = null,
     reminderCount: Int = 0,
+    isFallDetectionActive: Boolean = false,
     onOpenReminders: () -> Unit = {},
+    onOpenSosSettings: () -> Unit = {},
     onTriggerVoiceCommand: () -> Unit = {},
     onLongPressAnywhere: () -> Unit = {}
 ) {
@@ -307,6 +309,35 @@ fun MainScreen(
                         else -> "Sesli Komut"
                     },
                     fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onOpenSosSettings()
+                },
+                modifier = Modifier
+                    .height(44.dp)
+                    .semantics {
+                        contentDescription = if (isFallDetectionActive) {
+                            "Acil durum SOS ayarları. Düşme algılama aktif."
+                        } else {
+                            "Acil durum SOS ayarları."
+                        }
+                    },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xCC2A0B0B),
+                    contentColor = Color(0xFFFF5252)
+                ),
+                border = BorderStroke(1.5.dp, Color(0xFFFF5252)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (isFallDetectionActive) "SOS • Düşme Açık" else "SOS Ayarları",
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
             }

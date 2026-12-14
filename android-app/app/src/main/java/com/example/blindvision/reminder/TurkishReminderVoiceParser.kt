@@ -10,6 +10,8 @@ sealed interface ReminderVoiceCommand {
     data class Snooze(val minutes: Int = ReminderScheduleCalculator.DEFAULT_SNOOZE_MINUTES) : ReminderVoiceCommand
     data class Navigate(val destinationQuery: String?) : ReminderVoiceCommand
     data class DeleteReminder(val query: String) : ReminderVoiceCommand
+    data object TriggerSos : ReminderVoiceCommand
+    data object CancelSos : ReminderVoiceCommand
     data object Help : ReminderVoiceCommand
     data class Unknown(val rawText: String) : ReminderVoiceCommand
 }
@@ -30,6 +32,14 @@ object TurkishReminderVoiceParser {
         if (trimmed.isEmpty()) return ReminderVoiceCommand.Unknown("")
 
         val norm = normalize(trimmed)
+
+        // 0. Emergency SOS & Fall Cancel (highest priority!)
+        if (isSosTriggerCommand(norm)) {
+            return ReminderVoiceCommand.TriggerSos
+        }
+        if (isSosCancelCommand(norm)) {
+            return ReminderVoiceCommand.CancelSos
+        }
 
         // 1. Help
         if (norm.contains("yardim") || norm.contains("ne diyebilirim") || norm.contains("komutlar")) {
@@ -131,6 +141,26 @@ object TurkishReminderVoiceParser {
         }
 
         return ReminderVoiceCommand.Unknown(trimmed)
+    }
+
+    fun isSosTriggerCommand(norm: String): Boolean {
+        return norm.contains("acil durum") ||
+            norm.contains("yardim cagir") ||
+            norm.contains("yardim edin") ||
+            norm.contains("imdat") ||
+            norm.contains("dustum") ||
+            norm == "sos" ||
+            norm.startsWith("sos ") ||
+            norm.endsWith(" sos")
+    }
+
+    fun isSosCancelCommand(norm: String): Boolean {
+        return norm.contains("iyiyim") ||
+            norm.contains("yanlis alarm") ||
+            norm.contains("sorun yok") ||
+            norm.contains("bir sey yok") ||
+            norm.contains("bisey yok") ||
+            norm.contains("alarmi iptal")
     }
 
     private fun isMarkTakenCommand(norm: String): Boolean {

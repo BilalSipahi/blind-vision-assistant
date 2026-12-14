@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.CountDownTimer
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -33,6 +34,12 @@ import com.example.blindvision.reminder.ReminderVoiceCommand
 import com.example.blindvision.reminder.ReminderVoiceListener
 import com.example.blindvision.reminder.ReminderVoiceSession
 import com.example.blindvision.reminder.TurkishReminderVoiceParser
+import com.example.blindvision.sos.EmergencyConfig
+import com.example.blindvision.sos.EmergencyContactRepository
+import com.example.blindvision.sos.EmergencySettingsDialog
+import com.example.blindvision.sos.EmergencySosDispatcher
+import com.example.blindvision.sos.FallSensorMonitor
+import com.example.blindvision.sos.SosCountdownDialog
 import com.example.blindvision.tts.AccessibleTtsManager
 import com.example.blindvision.ui.MainScreen
 
@@ -51,11 +58,20 @@ class MainActivity : AppCompatActivity() {
     private var isReminderVoiceModeActive by mutableStateOf(false)
     private var voiceModeSubtitle by mutableStateOf<String?>(null)
 
+    private var emergencyConfig by mutableStateOf(EmergencyConfig())
+    private var showSosSettingsDialog by mutableStateOf(false)
+    private var isSosCountdownActive by mutableStateOf(false)
+    private var sosSecondsRemaining by mutableStateOf(15)
+    private var sosReasonText by mutableStateOf("Düşme algılandı")
+    private var sosCountDownTimer: CountDownTimer? = null
+
     private lateinit var distanceProvider: DistanceProvider
     private lateinit var decisionEngine: NavigationDecisionEngine
     private lateinit var ttsManager: AccessibleTtsManager
     private lateinit var reminderRepository: ReminderRepository
     private lateinit var voiceListener: ReminderVoiceListener
+    private lateinit var emergencyRepository: EmergencyContactRepository
+    private lateinit var fallSensorMonitor: FallSensorMonitor
     private val voiceSession = ReminderVoiceSession()
 
     private val requestInitialPermissionsLauncher = registerForActivityResult(
@@ -90,6 +106,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val requestSosPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* Location & SMS permissions handled gracefully at dispatch time */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -100,6 +120,18 @@ class MainActivity : AppCompatActivity() {
         reminderRepository = ReminderRepository(this)
         ReminderNotificationHelper.ensureChannel(this)
         reminders = reminderRepository.getAll()
+
+        emergencyRepository = EmergencyContactRepository(this)
+        emergencyConfig = emergencyRepository.load()
+        fallSensorMonitor = FallSensorMonitor(this) { event ->
+            runOnUiThread {
+                if (emergencyConfig.fallDetectionEnabled && !isSosCountdownActive) {
+                    startSosCountdown(
+                        reason = "Düşme algılandı (şiddet: %.1fg)".format(event.peakImpactG)
+                    )
+                }
+            }
+        }
 
         voiceListener = ReminderVoiceListener(
             context = this,
@@ -174,13 +206,18 @@ class MainActivity : AppCompatActivity() {
                 decisionEngine = decisionEngine,
                 ttsManager = ttsManager,
                 isVoiceListening = isVoiceListening,
-                isReminderVoiceModeActive = isReminderVoiceModeActive,
+                isReminderVoiceModeActive = isReminderVoiceModeActive || isSosCountdownActive,
                 isHandsFreeWakeEnabled = hasAudioPermission,
                 voiceModeSubtitle = voiceModeSubtitle,
                 reminderCount = reminders.count { it.enabled },
+                isFallDetectionActive = emergencyConfig.fallDetectionEnabled && fallSensorMonitor.isHardwareAvailable,
                 onOpenReminders = {
                     reminders = reminderRepository.getAll()
                     showReminderDialog = true
+                },
+                onOpenSosSettings = {
+                    emergencyConfig = emergencyRepository.load()
+                    showSosSettingsDialog = true
                 },
                 onTriggerVoiceCommand = {
                     toggleOrStartVoiceReminderMode()
@@ -189,6 +226,48 @@ class MainActivity : AppCompatActivity() {
                     toggleOrStartVoiceReminderMode()
                 }
             )
+
+            if (showSosSettingsDialog) {
+                EmergencySettingsDialog(
+                    initialConfig = emergencyConfig,
+                    isAccelerometerAvailable = fallSensorMonitor.isHardwareAvailable,
+                    onDismiss = { showSosSettingsDialog = false },
+                    onSave = { updated ->
+                        emergencyRepository.save(updated)
+                        emergencyConfig = updated
+                        updateFallMonitorState()
+                        requestSosPermissionsIfNeeded()
+                        showSosSettingsDialog = false
+                        val statusMsg = if (updated.hasContact) {
+                            "Acil durum kişisi kaydedildi."
+                        } else {
+                            "Acil durum ayarları kaydedildi."
+                        }
+                        speakThenListen(statusMsg, listenForActiveSession = false)
+                    },
+                    onTestFallAlert = {
+                        showSosSettingsDialog = false
+                        startSosCountdown(reason = "Test düşme alarmı")
+                    }
+                )
+            }
+
+            if (isSosCountdownActive) {
+                val contactSummary = if (emergencyConfig.hasContact) {
+                    listOf(emergencyConfig.contactName, emergencyConfig.contactPhone)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                } else {
+                    "Kayıtlı kişi yok (112 açılır)"
+                }
+                SosCountdownDialog(
+                    secondsRemaining = sosSecondsRemaining,
+                    reasonText = sosReasonText,
+                    contactSummary = contactSummary,
+                    onCancelIamOkay = { cancelSosCountdown(speakConfirm = true) },
+                    onSendNow = { dispatchSosNow() }
+                )
+            }
 
             if (showReminderDialog) {
                 ReminderManagerDialog(
@@ -230,12 +309,14 @@ class MainActivity : AppCompatActivity() {
         if (hasAudioPermission) {
             voiceListener.setStandbyEnabled(true)
         }
+        updateFallMonitorState()
     }
 
     override fun onPause() {
         super.onPause()
         voiceListener.setStandbyEnabled(false)
         voiceListener.pauseForTts()
+        fallSensorMonitor.stop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -298,6 +379,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleSessionUtterance(spokenText: String) {
+        if (isSosCountdownActive) {
+            val norm = TurkishReminderVoiceParser.normalize(spokenText)
+            if (TurkishReminderVoiceParser.isSosCancelCommand(norm) ||
+                norm == "iptal" || norm.contains("iptal et")
+            ) {
+                cancelSosCountdown(speakConfirm = true)
+                return
+            }
+            if (norm.contains("simdi") || norm.contains("gonder") || norm.contains("yardim")) {
+                dispatchSosNow()
+                return
+            }
+            // Keep listening while countdown is active
+            if (hasAudioPermission) {
+                voiceListener.resumeAfterTts(forActiveSession = true)
+            }
+            return
+        }
         val outcome = voiceSession.onSpokenText(spokenText)
         applySessionOutcome(outcome)
     }
@@ -396,6 +495,18 @@ class MainActivity : AppCompatActivity() {
                     deleteReminder(target, listenAfter = keepModeOpen)
                 } else {
                     speakThenListen("Silinecek hatırlatma bulunamadı.", listenForActiveSession = keepModeOpen)
+                }
+            }
+
+            is ReminderVoiceCommand.TriggerSos -> {
+                startSosCountdown(reason = "Sesli acil yardım çağrısı")
+            }
+
+            is ReminderVoiceCommand.CancelSos -> {
+                if (isSosCountdownActive) {
+                    cancelSosCountdown(speakConfirm = true)
+                } else {
+                    speakThenListen("Aktif bir acil durum alarmı yok.", listenForActiveSession = false)
                 }
             }
 
@@ -517,13 +628,97 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateFallMonitorState() {
+        if (emergencyConfig.fallDetectionEnabled && fallSensorMonitor.isHardwareAvailable) {
+            fallSensorMonitor.start()
+        } else {
+            fallSensorMonitor.stop()
+        }
+    }
+
+    private fun requestSosPermissionsIfNeeded() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            needed += Manifest.permission.ACCESS_FINE_LOCATION
+            needed += Manifest.permission.ACCESS_COARSE_LOCATION
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            needed += Manifest.permission.SEND_SMS
+        }
+        if (needed.isNotEmpty()) {
+            requestSosPermissionsLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun startSosCountdown(reason: String) {
+        sosCountDownTimer?.cancel()
+        sosReasonText = reason
+        sosSecondsRemaining = SOS_COUNTDOWN_SECONDS
+        isSosCountdownActive = true
+        EmergencySosDispatcher.vibrateSosPattern(this)
+
+        speakThenListen(
+            message = "Dikkat! $reason. İyi misiniz? İptal etmek için iyiyim deyin veya ekrana dokunun. " +
+                "$SOS_COUNTDOWN_SECONDS saniye içinde yardım gönderilecek.",
+            listenForActiveSession = hasAudioPermission
+        )
+
+        sosCountDownTimer = object : CountDownTimer(SOS_COUNTDOWN_SECONDS * 1_000L, 1_000L) {
+            override fun onTick(millisUntilFinished: Long) {
+                val secs = ((millisUntilFinished + 999L) / 1_000L).toInt().coerceAtLeast(1)
+                sosSecondsRemaining = secs
+                if (secs == 5) {
+                    EmergencySosDispatcher.vibrateSosPattern(this@MainActivity)
+                    ttsManager.speakSystemMessage(
+                        "5 saniye kaldı. İptal etmek için iyiyim deyin.",
+                        ignoreMute = true
+                    )
+                }
+            }
+
+            override fun onFinish() {
+                dispatchSosNow()
+            }
+        }.start()
+    }
+
+    private fun cancelSosCountdown(speakConfirm: Boolean) {
+        sosCountDownTimer?.cancel()
+        sosCountDownTimer = null
+        isSosCountdownActive = false
+        sosSecondsRemaining = SOS_COUNTDOWN_SECONDS
+        voiceListener.exitActiveSession()
+        if (speakConfirm) {
+            speakThenListen("Acil durum alarmı iptal edildi. İyi olmanıza sevindim.", listenForActiveSession = false)
+        }
+    }
+
+    private fun dispatchSosNow() {
+        sosCountDownTimer?.cancel()
+        sosCountDownTimer = null
+        isSosCountdownActive = false
+        voiceListener.exitActiveSession()
+        val result = EmergencySosDispatcher.dispatchEmergency(
+            context = this,
+            config = emergencyConfig,
+            reason = sosReasonText
+        )
+        speakThenListen(result.spokenSummaryTr, listenForActiveSession = false)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        sosCountDownTimer?.cancel()
+        fallSensorMonitor.stop()
         voiceListener.destroy()
         objectDetectorHelper?.close()
         objectDetectorHelper = null
         crosswalkDetectorHelper?.close()
         crosswalkDetectorHelper = null
         distanceProvider.close()
+    }
+
+    companion object {
+        private const val SOS_COUNTDOWN_SECONDS = 15
     }
 }

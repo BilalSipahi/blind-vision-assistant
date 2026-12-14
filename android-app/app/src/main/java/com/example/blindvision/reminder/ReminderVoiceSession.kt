@@ -131,12 +131,14 @@ class ReminderVoiceSession(
             )
         }
 
-        // 5. Direct list/delete/navigate/mark-taken/snooze inside mode
+        // 5. Direct list/delete/navigate/mark-taken/snooze/sos inside mode
         if (parsedDirect is ReminderVoiceCommand.ListReminders ||
             parsedDirect is ReminderVoiceCommand.DeleteReminder ||
             parsedDirect is ReminderVoiceCommand.Navigate ||
             parsedDirect is ReminderVoiceCommand.MarkTaken ||
-            parsedDirect is ReminderVoiceCommand.Snooze
+            parsedDirect is ReminderVoiceCommand.Snooze ||
+            parsedDirect is ReminderVoiceCommand.TriggerSos ||
+            parsedDirect is ReminderVoiceCommand.CancelSos
         ) {
             val keepOpen = parsedDirect is ReminderVoiceCommand.ListReminders ||
                 parsedDirect is ReminderVoiceCommand.DeleteReminder
@@ -202,7 +204,9 @@ class ReminderVoiceSession(
             is ReminderVoiceCommand.MarkTaken,
             is ReminderVoiceCommand.Snooze,
             is ReminderVoiceCommand.Navigate,
-            is ReminderVoiceCommand.DeleteReminder -> {
+            is ReminderVoiceCommand.DeleteReminder,
+            is ReminderVoiceCommand.TriggerSos,
+            is ReminderVoiceCommand.CancelSos -> {
                 ReminderSessionOutcome.ExecuteCommand(direct, keepModeOpen = false)
             }
             else -> ReminderSessionOutcome.Ignore
