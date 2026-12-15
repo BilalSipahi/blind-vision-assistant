@@ -317,7 +317,7 @@ class MoneyClassifier:
                 best_score = total_score
                 best_spec = spec
 
-        if best_spec is None or best_score < 0.24:
+        if best_spec is None or best_score < 0.42:
             coin.code = "UNKNOWN"
             coin.label = "?"
             coin.value_tl = 0.0
@@ -449,7 +449,7 @@ class MoneyClassifier:
                 best_score = total_score
                 best_spec = spec
 
-        if best_spec is None or best_score < 0.25:
+        if best_spec is None or best_score < 0.45:
             banknote.code = "UNKNOWN"
             banknote.label = "?"
             banknote.value_tl = 0.0

@@ -800,7 +800,7 @@ class MoneyDetector:
             hull_area = float(cv2.contourArea(hull))
             solidity = area / max(hull_area, 1.0)
 
-            if circularity < 0.52 or solidity < 0.78:
+            if circularity < 0.62 or solidity < 0.82:
                 continue
 
             _, _, bw, bh = cv2.boundingRect(cnt)
@@ -831,7 +831,7 @@ class MoneyDetector:
             if not (MIN_COIN_DIAMETER_MM <= diameter_mm <= MAX_CANDIDATE_DIAMETER_MM):
                 continue
 
-            if rim_str < 4.5 and circularity < 0.72:
+            if rim_str < 5.5 and circularity < 0.76:
                 continue
 
             coins_proc.append(

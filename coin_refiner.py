@@ -26,7 +26,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from config import COIN_BY_CODE
+from classifier import MoneyClassifier
+from config import COIN_BY_CODE, COIN_SPECS
 from detector import DetectedCoin
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -66,7 +67,7 @@ def _measure_crop_exact_radius(frame_bgr: np.ndarray, coin: DetectedCoin) -> flo
     cos_a = np.cos(angles)
     sin_a = np.sin(angles)
 
-    r_min = max(6.0, r0 * 0.84)
+    r_min = max(6.0, r0 * 0.91)
     r_max = min(min(ph, pw) * 0.48, r0 * 1.14)
     if r_max <= r_min + 0.5:
         return r0
@@ -322,6 +323,151 @@ class Coin5TLRefiner:
                 best_1tl = max(best_1tl, combined)
 
         return best_5tl, best_1tl
+
+    @staticmethod
+    def _metallurgy_family(feat: Dict[str, float]) -> Optional[str]:
+        """
+        Yüksek çözünürlüklü madeni para kırpmasından mesafeden %100 bağımsız
+        fiziksel metal/bimetalik halka ailesini belirler:
+        - 'bimetallic_gold_out': Dış sarı / iç gümüş -> 1 TL veya 5 TL
+        - 'bimetallic_silver_out': Dış gümüş / iç sarı -> kesin 50 kr
+        - 'mono_silver': Tek renk gümüş -> 25 kr
+        - 'mono_brass': Tek renk pirinç/sarı -> 5 kr veya 10 kr
+        """
+        delta_b = feat.get("delta_b", 0.0)
+        outer_b = feat.get("outer_b", 0.0)
+        inner_b = feat.get("inner_b", 0.0)
+        whole_b = feat.get("whole_b", 0.0)
+        whole_sat = feat.get("whole_sat", 0.0)
+
+        if delta_b >= 6.0 and outer_b >= 8.0 and inner_b <= 6.5:
+            return "bimetallic_gold_out"
+        if delta_b <= -6.0 and inner_b >= 8.0 and outer_b <= 6.5:
+            return "bimetallic_silver_out"
+        if abs(delta_b) <= 4.0 and whole_b <= 4.5 and whole_sat <= 45.0:
+            return "mono_silver"
+        if whole_b >= 14.0 and whole_sat >= 60.0 and inner_b >= 10.0 and outer_b >= 7.0:
+            return "mono_brass"
+        return None
+
+    def refine_scale_invariant(
+        self,
+        frame_bgr: np.ndarray,
+        coins: List[DetectedCoin],
+        has_stage2_cls: bool = False,
+    ) -> List[DetectedCoin]:
+        """
+        Aşama-2 Mesafeden Bağımsız Madeni Para Doğrulayıcı (Yüksek Çözünürlüklü Kırpma Üzerinden):
+        1. Her kutunun içindeki gerçek alt-piksel metal çember yarıçapını ölçer.
+        2. Orijinal yüksek çözünürlüklü kareden CIE Lab bimetalik halka (dış-iç sarılık farkı)
+           ve pirinç/gümüş profilini çıkarır (kameradan uzaklık ne olursa olsun değişmez!).
+        3. Fiziksel metal ailesi ile çelişen uzak-mesafe YOLO hatalarını düzeltir (ör. uzakta
+           5 kr sanılan 1 TL veya 50 kr'yi kurtarır).
+        4. Çapa (anchor) paralardan anlık `px/mm` ölçeği çıkarıp aynı karedeki tüm paraların
+           gerçek milimetre çaplarını hesaplayarak aynı renkli kupürleri (5kr/10kr, 1TL/5TL)
+           mesafeden bağımsız ayırır.
+        """
+        if not coins:
+            return coins
+
+        # 1. Orijinal kareden her madeni paranın kesin alt-piksel yarıçapı ve Lab renk fiziği
+        exact_radii: List[float] = []
+        exact_diams_px: List[float] = []
+        feats: List[Dict[str, float]] = []
+        families: List[Optional[str]] = []
+
+        for c in coins:
+            r_exact = _measure_crop_exact_radius(frame_bgr, c)
+            exact_radii.append(r_exact)
+            exact_diams_px.append(2.0 * r_exact)
+            probe_coin = DetectedCoin(
+                cx=c.cx,
+                cy=c.cy,
+                radius_px=r_exact,
+                diameter_mm=c.diameter_mm,
+                circularity=c.circularity,
+                rim_strength=c.rim_strength,
+            )
+            feat = MoneyClassifier.extract_coin_color_features(frame_bgr, probe_coin)
+            feats.append(feat)
+            families.append(self._metallurgy_family(feat))
+
+        # 2. Fiziksel metal/bimetalik ailesi çok netse ve Aşama-2 özel sınıflandırıcı yoksa
+        #    uzak mesafede yanlış sınıfa kayan YOLO tahminlerini kendi fiziksel ailesine çek
+        if not has_stage2_cls:
+            for i, c in enumerate(coins):
+                fam = families[i]
+                if fam is None:
+                    continue
+                if fam == "bimetallic_silver_out" and c.code != "50kr":
+                    # Dış gümüş / iç sarı yalnızca 50 kr'dir (eski ters 1 YTL hariç - çapla ayrılır)
+                    if c.confidence < 0.90:
+                        spec = COIN_BY_CODE["50kr"]
+                        c.code, c.label, c.value_tl = spec.code, spec.label, spec.value_tl
+                        c.color_features["stage2_metal"] = 1.0
+                elif fam == "bimetallic_gold_out" and c.code not in ("1TL", "5TL"):
+                    if c.confidence < 0.90:
+                        spec = COIN_BY_CODE["1TL"]
+                        c.code, c.label, c.value_tl = spec.code, spec.label, spec.value_tl
+                        c.color_features["stage2_metal"] = 1.0
+                elif fam == "mono_silver" and c.code != "25kr":
+                    # Tek renk gümüş yalnızca 25 kr'dir
+                    if c.confidence < 0.88:
+                        spec = COIN_BY_CODE["25kr"]
+                        c.code, c.label, c.value_tl = spec.code, spec.label, spec.value_tl
+                        c.color_features["stage2_metal"] = 1.0
+                elif fam == "mono_brass" and c.code not in ("5kr", "10kr"):
+                    if c.confidence < 0.85:
+                        spec = COIN_BY_CODE["10kr"]
+                        c.code, c.label, c.value_tl = spec.code, spec.label, spec.value_tl
+                        c.color_features["stage2_metal"] = 1.0
+
+        # 3. Fiziksel olarak kesinleşmiş veya yüksek güvenli çapa paralardan anlık px/mm ölçeği çıkar
+        scale_votes: List[float] = []
+        for i, c in enumerate(coins):
+            fam = families[i]
+            if c.code == "50kr" and (fam == "bimetallic_silver_out" or c.confidence >= 0.72):
+                scale_votes.append(exact_diams_px[i] / COIN_BY_CODE["50kr"].diameter_mm)
+            elif c.code == "25kr" and (fam == "mono_silver" or c.confidence >= 0.72):
+                scale_votes.append(exact_diams_px[i] / COIN_BY_CODE["25kr"].diameter_mm)
+            elif c.code == "1TL" and (fam == "bimetallic_gold_out" and c.confidence >= 0.78):
+                scale_votes.append(exact_diams_px[i] / COIN_BY_CODE["1TL"].diameter_mm)
+
+        frame_px_per_mm: Optional[float] = float(np.median(scale_votes)) if scale_votes else None
+
+        # 4. Anlık ölçek biliniyorsa her paranın gerçek mm çapını ölçüp aynı ailedeki
+        #    (veya kararsız) kupürleri kesinleştir (ör. 5kr 17.5mm vs 10kr 18.5mm vs 25kr 20.5mm)
+        if frame_px_per_mm is not None and frame_px_per_mm > 0.5:
+            family_allowed = {
+                "bimetallic_gold_out": ("1TL", "5TL"),
+                "bimetallic_silver_out": ("50kr", "1TL"),
+                "mono_silver": ("25kr",),
+                "mono_brass": ("5kr", "10kr"),
+            }
+            for i, c in enumerate(coins):
+                est_mm = exact_diams_px[i] / frame_px_per_mm
+                c.diameter_mm = round(est_mm, 2)
+                if has_stage2_cls and c.confidence >= 0.80:
+                    continue
+                fam = families[i]
+                allowed = family_allowed.get(fam, tuple(s.code for s in COIN_SPECS)) if fam else tuple(s.code for s in COIN_SPECS)
+                # En yakın gerçek Darphane çapını bul (1TL vs 5TL son kararı refine() verir)
+                best_code = c.code
+                best_err = 999.0
+                for cand_code in allowed:
+                    err = abs(est_mm - COIN_BY_CODE[cand_code].diameter_mm)
+                    if err < best_err:
+                        best_err = err
+                        best_code = cand_code
+                if best_code != c.code and best_err <= 0.85:
+                    # 1TL <-> 5TL geçişini aşağıdaki SIFT/Polar destekli refine() metoduna bırak
+                    if {c.code, best_code} != {"1TL", "5TL"}:
+                        spec = COIN_BY_CODE[best_code]
+                        c.code, c.label, c.value_tl = spec.code, spec.label, spec.value_tl
+                        c.color_features["stage2_ratio"] = round(est_mm, 2)
+
+        # 5. İkinci aşama: 1 TL vs Demir 5 TL ayrıştırması (bağıl çap + SIFT/Polar-FFT)
+        return self.refine(frame_bgr, coins)
 
     def refine(self, frame_bgr: np.ndarray, coins: List[DetectedCoin]) -> List[DetectedCoin]:
         """

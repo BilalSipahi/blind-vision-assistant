@@ -35,10 +35,20 @@ DEFAULT_COIN_NAMES = BASE_DIR / "models" / "tr_coins_names.json"
 DEFAULT_BANKNOTE_TFLITE = BASE_DIR / "models" / "tr_banknotes_yolov8.tflite"
 DEFAULT_BANKNOTE_ONNX = BASE_DIR / "models" / "tr_banknotes_yolov8.onnx"
 DEFAULT_BANKNOTE_CLS_TFLITE = BASE_DIR / "models" / "tr_banknotes_cls_yolo11.tflite"
+DEFAULT_BANKNOTE_CLS_LABELS = BASE_DIR / "models" / "tr_banknotes_cls_labels.json"
+DEFAULT_COIN_CLS_TFLITE = BASE_DIR / "models" / "tr_coins_cls_yolo11.tflite"
+DEFAULT_COIN_CLS_LABELS = BASE_DIR / "models" / "tr_coins_cls_labels.json"
 
 BANKNOTE_TFLITE_LABELS = ["100lira", "10lira", "200lira", "20lira", "50lira", "5lira"]
 # EchoVision YOLOv11n-cls alfabetik sınıf sırası (97.2% Top-1 doğruluk)
 BANKNOTE_CLS_CODES = ["10TL", "100TL", "20TL", "200TL", "5TL", "50TL"]
+# 7 sınıflı (not_money dahil) kendi eğittiğimiz YOLOv11n-cls alfabetik sırası
+NOT_MONEY_CODE = "not_money"
+BANKNOTE_CLS_CODES_7 = ["10TL", "100TL", "20TL", "200TL", "5TL", "50TL", NOT_MONEY_CODE]
+# 2. Aşama Madeni Para Crop Sınıflandırıcısı (YOLOv11n-cls — mesafeden bağımsız)
+NOT_COIN_CODE = "not_coin"
+COIN_CLS_CODES_6 = ["10kr", "1TL", "25kr", "50kr", "5TL", "5kr"]
+COIN_CLS_CODES_7 = ["10kr", "1TL", "25kr", "50kr", "5TL", "5kr", NOT_COIN_CODE]
 
 
 def normalize_coin_label(raw: str) -> Optional[str]:
@@ -393,12 +403,16 @@ class TfliteYoloRunner:
 
 class BanknoteClsRunner:
     """
-    Aşama 2 Banknot Doğrulayıcı ve Yeniden Sınıflandırıcı (EchoVision YOLOv11n-cls, %97.2 Top-1).
-    Aşama 1'in yakaladığı her banknot kutusunu kırpıp 5/10/20/50/100/200 TL arasında
-    yüksek doğrulukla doğrular ve uzak masa mesafesindeki sınıf karışmalarını düzeltir.
+    Aşama 2 Banknot Doğrulayıcı ve Yeniden Sınıflandırıcı (YOLOv11n-cls).
+    Hem hazır 6 sınıflı modeli hem de `not_money` (para değil) sınıfı eklenerek
+    eğitilmiş 7 sınıflı modeli otomatik olarak algılar ve çalıştırır.
     """
 
-    def __init__(self, tflite_path: Path = DEFAULT_BANKNOTE_CLS_TFLITE) -> None:
+    def __init__(
+        self,
+        tflite_path: Path = DEFAULT_BANKNOTE_CLS_TFLITE,
+        labels_path: Path = DEFAULT_BANKNOTE_CLS_LABELS,
+    ) -> None:
         from ai_edge_litert.interpreter import Interpreter
 
         self.tflite_path = Path(tflite_path)
@@ -411,8 +425,34 @@ class BanknoteClsRunner:
         self.input_index = inp["index"]
         self.output_index = out["index"]
         shape = list(inp["shape"])
-        self.img_h = int(shape[1]) if len(shape) == 4 else 640
-        self.img_w = int(shape[2]) if len(shape) == 4 else 640
+        if len(shape) == 4 and int(shape[1]) == 3:
+            self.is_nhwc = False
+            self.img_h = int(shape[2])
+            self.img_w = int(shape[3])
+        else:
+            self.is_nhwc = True
+            self.img_h = int(shape[1]) if len(shape) == 4 else 640
+            self.img_w = int(shape[2]) if len(shape) == 4 else 640
+
+        out_shape = list(out["shape"])
+        num_classes = int(out_shape[-1]) if out_shape else len(BANKNOTE_CLS_CODES)
+        self.class_codes: List[str] = self._resolve_class_codes(labels_path, num_classes)
+        self.has_not_money: bool = NOT_MONEY_CODE in self.class_codes
+
+    @staticmethod
+    def _resolve_class_codes(labels_path: Path, num_classes: int) -> List[str]:
+        if labels_path.exists():
+            try:
+                loaded = json.loads(labels_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, list) and len(loaded) == num_classes:
+                    return [str(x) for x in loaded]
+                if isinstance(loaded, dict) and len(loaded) == num_classes:
+                    return [str(loaded[str(i)]) for i in range(num_classes)]
+            except Exception:
+                pass
+        if num_classes == len(BANKNOTE_CLS_CODES_7):
+            return list(BANKNOTE_CLS_CODES_7)
+        return list(BANKNOTE_CLS_CODES)
 
     def classify_crop(self, crop_bgr: np.ndarray) -> Tuple[str, float, float]:
         """Dönüş: (top1_code, top1_prob, top2_prob)."""
@@ -420,15 +460,87 @@ class BanknoteClsRunner:
             return "", 0.0, 0.0
         resized = cv2.resize(crop_bgr, (self.img_w, self.img_h), interpolation=cv2.INTER_LINEAR)
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        self.interpreter.set_tensor(self.input_index, np.expand_dims(rgb, axis=0))
+        tensor = np.expand_dims(rgb if self.is_nhwc else np.transpose(rgb, (2, 0, 1)), axis=0)
+        self.interpreter.set_tensor(self.input_index, tensor)
         self.interpreter.invoke()
         probs = np.asarray(self.interpreter.get_tensor(self.output_index)[0], dtype=np.float32)
-        if probs.size != len(BANKNOTE_CLS_CODES):
+        if probs.size != len(self.class_codes):
             return "", 0.0, 0.0
         order = np.argsort(probs)[::-1]
         best_i = int(order[0])
         second_p = float(probs[int(order[1])]) if order.size > 1 else 0.0
-        return BANKNOTE_CLS_CODES[best_i], float(probs[best_i]), second_p
+        return self.class_codes[best_i], float(probs[best_i]), second_p
+
+
+class CoinClsRunner:
+    """
+    Aşama 2 Madeni Para Yüksek Çözünürlüklü Kırpma Sınıflandırıcısı (YOLOv11n-cls).
+    Aşama 1'in bulduğu her madeni parayı orijinal yüksek çözünürlüklü kamera karesinden
+    sıkıca kırpıp mesafeden bağımsız olarak (5kr..5TL + isteğe bağlı not_coin) sınıflandırır.
+    """
+
+    def __init__(
+        self,
+        tflite_path: Path = DEFAULT_COIN_CLS_TFLITE,
+        labels_path: Path = DEFAULT_COIN_CLS_LABELS,
+    ) -> None:
+        from ai_edge_litert.interpreter import Interpreter
+
+        self.tflite_path = Path(tflite_path)
+        self._model_bytes = self.tflite_path.read_bytes()
+        self.interpreter = Interpreter(model_content=self._model_bytes, num_threads=4)
+        self.interpreter.allocate_tensors()
+
+        inp = self.interpreter.get_input_details()[0]
+        out = self.interpreter.get_output_details()[0]
+        self.input_index = inp["index"]
+        self.output_index = out["index"]
+        shape = list(inp["shape"])
+        if len(shape) == 4 and int(shape[1]) == 3:
+            self.is_nhwc = False
+            self.img_h = int(shape[2])
+            self.img_w = int(shape[3])
+        else:
+            self.is_nhwc = True
+            self.img_h = int(shape[1]) if len(shape) == 4 else 224
+            self.img_w = int(shape[2]) if len(shape) == 4 else 224
+
+        out_shape = list(out["shape"])
+        num_classes = int(out_shape[-1]) if out_shape else len(COIN_CLS_CODES_7)
+        self.class_codes: List[str] = self._resolve_class_codes(labels_path, num_classes)
+        self.has_not_coin: bool = NOT_COIN_CODE in self.class_codes
+
+    @staticmethod
+    def _resolve_class_codes(labels_path: Path, num_classes: int) -> List[str]:
+        if labels_path.exists():
+            try:
+                loaded = json.loads(labels_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, list) and len(loaded) == num_classes:
+                    return [str(x) for x in loaded]
+                if isinstance(loaded, dict) and len(loaded) == num_classes:
+                    return [str(loaded[str(i)]) for i in range(num_classes)]
+            except Exception:
+                pass
+        if num_classes == len(COIN_CLS_CODES_6):
+            return list(COIN_CLS_CODES_6)
+        return list(COIN_CLS_CODES_7)
+
+    def classify_crop(self, crop_bgr: np.ndarray) -> Tuple[str, float, float]:
+        """Dönüş: (top1_code, top1_prob, top2_prob)."""
+        if crop_bgr is None or crop_bgr.size == 0:
+            return "", 0.0, 0.0
+        resized = cv2.resize(crop_bgr, (self.img_w, self.img_h), interpolation=cv2.INTER_LINEAR)
+        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        tensor = np.expand_dims(rgb if self.is_nhwc else np.transpose(rgb, (2, 0, 1)), axis=0)
+        self.interpreter.set_tensor(self.input_index, tensor)
+        self.interpreter.invoke()
+        probs = np.asarray(self.interpreter.get_tensor(self.output_index)[0], dtype=np.float32)
+        if probs.size != len(self.class_codes):
+            return "", 0.0, 0.0
+        order = np.argsort(probs)[::-1]
+        best_i = int(order[0])
+        second_p = float(probs[int(order[1])]) if order.size > 1 else 0.0
+        return self.class_codes[best_i], float(probs[best_i]), second_p
 
 
 def _banknote_crop_color_and_texture(crop_bgr: np.ndarray, code: str) -> Tuple[float, float, float]:
@@ -534,6 +646,74 @@ def _gentle_wb_crop(crop_bgr: np.ndarray) -> Tuple[np.ndarray, bool]:
     gains = np.clip(target / np.maximum(p96, 1.0), 0.76, 1.38).astype(np.float32)
     out = np.clip(crop_bgr.astype(np.float32) * gains.reshape(1, 1, 3), 0, 255).astype(np.uint8)
     return out, True
+
+
+def _skin_pixel_ratio(crop_bgr: np.ndarray) -> float:
+    """
+    Kırpmadaki insan teni (el/parmak) piksellerinin oranını (0..1) hesaplar.
+    Cb alt sınırı 92 tutularak turuncu 50 TL (Cb~82) ve sarı pirinç paralarla çakışma önlenir.
+    """
+    if crop_bgr is None or crop_bgr.size == 0:
+        return 0.0
+    small = cv2.resize(crop_bgr, (96, 96), interpolation=cv2.INTER_AREA)
+    ycrcb = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)
+    y_ch = ycrcb[:, :, 0]
+    cr_ch = ycrcb[:, :, 1]
+    cb_ch = ycrcb[:, :, 2]
+    skin = (y_ch > 60) & (cr_ch >= 141) & (cr_ch <= 168) & (cb_ch >= 92) & (cb_ch <= 126)
+    return float(np.mean(skin))
+
+
+def _coin_box_rim_strength(frame_bgr: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> float:
+    """
+    YOLO madeni para kutusunun içindeki dairesel metal kenar gücünü (radyal Scharr) ölçer.
+    Düz leke, gölge, parmak ucu veya kumaş dokusu gibi sahte tespitleri elemek için kullanılır.
+    """
+    fh, fw = frame_bgr.shape[:2]
+    cx = 0.5 * (x1 + x2)
+    cy = 0.5 * (y1 + y2)
+    r0 = 0.25 * ((x2 - x1) + (y2 - y1))
+    if r0 < 7.0:
+        return 0.0
+
+    pad = int(math.ceil(r0 * 1.30)) + 3
+    px0 = max(0, int(round(cx)) - pad)
+    py0 = max(0, int(round(cy)) - pad)
+    px1 = min(fw, int(round(cx)) + pad + 1)
+    py1 = min(fh, int(round(cy)) + pad + 1)
+    if px1 - px0 < 16 or py1 - py0 < 16:
+        return 0.0
+
+    patch = frame_bgr[py0:py1, px0:px1]
+    gray = cv2.GaussianBlur(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY), (3, 3), 0)
+    gx = cv2.Scharr(gray, cv2.CV_32F, 1, 0) / 16.0
+    gy = cv2.Scharr(gray, cv2.CV_32F, 0, 1) / 16.0
+    ph, pw = gray.shape[:2]
+
+    lcx = cx - px0
+    lcy = cy - py0
+    angles = np.linspace(0.0, 2.0 * math.pi, 36, endpoint=False, dtype=np.float32)
+    cos_a = np.cos(angles)
+    sin_a = np.sin(angles)
+
+    r_min = max(5.0, r0 * 0.85)
+    r_max = min(min(ph, pw) * 0.48, r0 * 1.12)
+    if r_max <= r_min:
+        return 0.0
+
+    radii = np.linspace(r_min, r_max, 9, dtype=np.float32)
+    xs = np.rint(lcx + radii[:, None] * cos_a[None, :]).astype(np.int32)
+    ys = np.rint(lcy + radii[:, None] * sin_a[None, :]).astype(np.int32)
+    valid = (xs >= 1) & (xs < pw - 1) & (ys >= 1) & (ys < ph - 1)
+    xs_c = np.clip(xs, 1, pw - 2)
+    ys_c = np.clip(ys, 1, ph - 2)
+
+    rad_g = np.abs(gx[ys_c, xs_c] * cos_a[None, :] + gy[ys_c, xs_c] * sin_a[None, :])
+    rad_g = np.where(valid, rad_g, 0.0)
+    sorted_g = np.sort(rad_g, axis=1)
+    # Çevrenin en güçlü 1/3'ü değil, orta %50 dilimi -> gerçek tam çember kenarı ister!
+    scores = np.mean(sorted_g[:, 9:27], axis=1)
+    return float(np.max(scores))
 
 
 def _propose_folded_banknotes(
@@ -644,16 +824,20 @@ class YoloMoneyDetector:
         banknote_tflite_path: Path = DEFAULT_BANKNOTE_TFLITE,
         banknote_onnx_path: Path = DEFAULT_BANKNOTE_ONNX,
         banknote_cls_tflite_path: Path = DEFAULT_BANKNOTE_CLS_TFLITE,
-        coin_conf: float = 0.40,
-        banknote_conf: float = 0.10,
+        coin_cls_tflite_path: Path = DEFAULT_COIN_CLS_TFLITE,
+        coin_conf: float = 0.56,
+        banknote_conf: float = 0.26,
         iou_thr: float = 0.45,
+        confirm_frames: int = 1,
     ) -> None:
         self.coin_conf = float(coin_conf)
         self.banknote_conf = float(banknote_conf)
         self.iou_thr = float(iou_thr)
+        self.confirm_frames = max(1, int(confirm_frames))
 
         self._coin_yolo = None
         self._coin_onnx: Optional[OnnxYoloRunner] = None
+        self._coin_cls: Optional[CoinClsRunner] = None
         self._coin_names: Dict[int, str] = {}
         self._banknote_runner: Optional[OnnxYoloRunner | TfliteYoloRunner] = None
         self._banknote_cls: Optional[BanknoteClsRunner] = None
@@ -661,9 +845,11 @@ class YoloMoneyDetector:
         self.load_errors: List[str] = []
         self.refiner = Coin5TLRefiner()
 
-        # Sınırda yanıp sönen banknot kutuları için kısa (0.45 sn) zamansal hafıza
+        # Sınırda yanıp sönen banknot kutuları ve çoklu-kare onay için zamansal hafıza
         self._prev_gray_small: Optional[np.ndarray] = None
         self._held_notes: List[Tuple[DetectedBanknote, float, int]] = []  # (note, last_seen_ts, missed_frames)
+        self._coin_hits: List[Tuple[Tuple[float, float, float, float], str, int, float]] = []
+        self._note_hits: List[Tuple[Tuple[float, float, float, float], str, int, float]] = []
 
         self._init_models(
             coin_pt_path,
@@ -671,6 +857,7 @@ class YoloMoneyDetector:
             banknote_tflite_path,
             banknote_onnx_path,
             banknote_cls_tflite_path,
+            coin_cls_tflite_path,
         )
 
     def _init_models(
@@ -680,6 +867,7 @@ class YoloMoneyDetector:
         banknote_tflite_path: Path,
         banknote_onnx_path: Path,
         banknote_cls_tflite_path: Path,
+        coin_cls_tflite_path: Path = DEFAULT_COIN_CLS_TFLITE,
     ) -> None:
         os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
         self._device = "cpu"
@@ -742,6 +930,13 @@ class YoloMoneyDetector:
             except Exception as exc:
                 self.load_errors.append(f"Banknote CLS: {exc}")
 
+        # 4. Madeni Para Aşama-2 yüksek çözünürlüklü kırpma sınıflandırıcısı (varsa otomatik aktif)
+        if coin_cls_tflite_path.exists() and coin_cls_tflite_path.stat().st_size > 100_000:
+            try:
+                self._coin_cls = CoinClsRunner(coin_cls_tflite_path)
+            except Exception as exc:
+                self.load_errors.append(f"Coin CLS: {exc}")
+
     @property
     def is_ready(self) -> bool:
         return (self._coin_onnx is not None) or (self._coin_yolo is not None) or (self._banknote_runner is not None)
@@ -750,17 +945,22 @@ class YoloMoneyDetector:
     def status_summary(self) -> str:
         parts = []
         if self._coin_onnx is not None or self._coin_yolo is not None:
-            parts.append("Madeni")
+            parts.append("Madeni-2A" if self._coin_cls is not None else "Madeni-Fizik")
         if self._banknote_runner is not None:
-            parts.append("Banknot-2A" if self._banknote_cls is not None else "Banknot")
+            if self._banknote_cls is not None:
+                parts.append("Banknot-7S" if self._banknote_cls.has_not_money else "Banknot-2A")
+            else:
+                parts.append("Banknot")
         if not parts:
             return "YOLO modeli yuklenemedi"
         dev = "GPU" if "cuda" in self._device else "ONNX+LiteRT"
         return f"YOLOv8+v11 Aktif ({'+'.join(parts)} · {dev})"
 
     def reset_temporal(self) -> None:
-        """Zamansal banknot hafızasını temizler (mod değişimi / tek fotoğraf analizi / oturum sıfırlama)."""
+        """Zamansal banknot hafızasını ve çoklu-kare onay geçmişini temizler."""
         self._held_notes.clear()
+        self._coin_hits.clear()
+        self._note_hits.clear()
         self._prev_gray_small = None
 
     def detect(self, frame_bgr: np.ndarray) -> Tuple[List[DetectedCoin], List[DetectedBanknote]]:
@@ -832,16 +1032,26 @@ class YoloMoneyDetector:
                 bw = x2 - x1
                 bh = y2 - y1
                 box_area = bw * bh
-                if bw < 28 or bh < 28 or (box_area / frame_area) > 0.92:
+                box_aspect = max(bw, bh) / max(min(bw, bh), 1.0)
+                if bw < 32 or bh < 32 or (box_area / frame_area) > 0.85 or box_aspect > 3.4:
                     continue
 
                 tight_crop = frame_bgr[max(0, int(y1)) : min(fh, int(y2)), max(0, int(x1)) : min(fw, int(x2))]
                 sq_crop = _crop_banknote_context(frame_bgr, x1, y1, x2, y2, scale=1.28, square=True)
                 col_s1, top_sat, tex_e = _banknote_crop_color_and_texture(tight_crop, s1_code)
 
-                # Düz / dokusuz masa yansımalarını anında ele
-                if tex_e < 4.0 and s1_conf < 0.75:
+                # Düz / dokusuz masa yansımalarını ve çıplak el/cilt bölgelerini anında ele
+                if tex_e < 4.8 and s1_conf < 0.78:
                     continue
+                if s1_conf < 0.72 and tex_e < 10.0 and _skin_pixel_ratio(tight_crop) >= 0.42:
+                    continue
+
+                # 7 sınıflı 'not_money' modeli yüklüyse para-dışı nesneleri doğrudan veto et
+                s2_cached: Optional[Tuple[str, float, float]] = None
+                if self._banknote_cls is not None and self._banknote_cls.has_not_money:
+                    s2_cached = self._banknote_cls.classify_crop(sq_crop)
+                    if s2_cached[0] == NOT_MONEY_CODE and s2_cached[1] >= 0.50 and s1_conf < 0.85:
+                        continue
 
                 final_code = s1_code
                 final_conf = s1_conf
@@ -850,40 +1060,44 @@ class YoloMoneyDetector:
                     # Aşama-1 sıcak oda ışığında 50/100/200 TL'yi 5 TL'ye kaydırabilir -> beyaz dengeli doğrulama
                     wb_sq, was_warm = _gentle_wb_crop(sq_crop)
                     if was_warm:
-                        z_preds = self._banknote_runner.predict(wb_sq, conf_thr=0.35, iou_thr=self.iou_thr)
+                        z_preds = self._banknote_runner.predict(wb_sq, conf_thr=0.40, iou_thr=self.iou_thr)
                         if z_preds:
                             z_code = normalize_banknote_label(z_preds[0][5])
-                            if z_code and z_code != "5TL" and z_preds[0][4] >= 0.42:
+                            if z_code and z_code != "5TL" and z_preds[0][4] >= 0.48:
                                 final_code = z_code
                                 final_conf = max(z_preds[0][4], 0.55)
                     if final_code == "5TL" and self._banknote_cls is not None:
-                        s2_code, p1, p2 = self._banknote_cls.classify_crop(sq_crop)
-                        if s2_code and s2_code != "5TL" and p1 >= 0.48 and (p1 - p2) >= 0.14:
+                        s2_code, p1, p2 = s2_cached or self._banknote_cls.classify_crop(sq_crop)
+                        if s2_code == NOT_MONEY_CODE and p1 >= 0.50:
+                            continue
+                        if s2_code and s2_code not in ("5TL", NOT_MONEY_CODE) and p1 >= 0.54 and (p1 - p2) >= 0.18:
                             final_code = s2_code
                             final_conf = 0.35 * s1_conf + 0.65 * p1
+                    if final_code == "5TL" and s1_conf < 0.50 and (tex_e < 6.0 or top_sat < 20.0):
+                        continue
 
-                elif s1_conf >= 0.42:
+                elif s1_conf >= 0.52:
                     # Aşama-1 emin (50/100/200/20/10 TL): Aşama-1 birincildir; Aşama-2'nin 50/200 TL'yi 10 TL'ye bozmasına izin verme!
                     if self._banknote_cls is not None:
-                        s2_code, p1, p2 = self._banknote_cls.classify_crop(sq_crop)
+                        s2_code, p1, p2 = s2_cached or self._banknote_cls.classify_crop(sq_crop)
                         margin = p1 - p2
                         if s2_code == s1_code:
                             final_conf = max(s1_conf, p1)
-                        elif s1_code == "10TL" and s2_code == "200TL" and p1 >= 0.80 and margin >= 0.50:
+                        elif s1_code == "10TL" and s2_code == "200TL" and p1 >= 0.82 and margin >= 0.52:
                             # Katlı 200 TL arka yüz kurtarması
                             final_code = "200TL"
                             final_conf = 0.35 * s1_conf + 0.65 * p1
-                        elif s1_conf < 0.68 and s2_code in ("100TL", "200TL", "20TL") and p1 >= 0.80 and margin >= 0.50:
+                        elif s1_conf < 0.68 and s2_code in ("100TL", "200TL", "20TL") and p1 >= 0.82 and margin >= 0.52:
                             final_code = s2_code
                             final_conf = 0.35 * s1_conf + 0.65 * p1
 
                 else:
-                    # Düşük güvenli / katlı / uzak Aşama-1 (0.10 <= s1_conf < 0.42): yakınlaştırmalı + Aşama-2 + renk doğrulama
+                    # Orta/düşük güvenli Aşama-1 (0.26 <= s1_conf < 0.52): sıkı çoklu doğrulama (para-dışı nesneleri reddet!)
                     accepted = False
                     z_crop = _crop_banknote_context(frame_bgr, x1, y1, x2, y2, scale=1.45, square=True)
                     z_wb, _ = _gentle_wb_crop(z_crop)
-                    z_preds = self._banknote_runner.predict(z_wb, conf_thr=0.38, iou_thr=self.iou_thr)
-                    if z_preds and tex_e >= 4.5:
+                    z_preds = self._banknote_runner.predict(z_wb, conf_thr=0.48, iou_thr=self.iou_thr)
+                    if z_preds and tex_e >= 5.2:
                         z_code = normalize_banknote_label(z_preds[0][5])
                         if z_code and z_code in BANKNOTE_BY_CODE:
                             final_code = z_code
@@ -891,22 +1105,33 @@ class YoloMoneyDetector:
                             accepted = True
 
                     if not accepted and self._banknote_cls is not None:
-                        s2_code, p1, p2 = self._banknote_cls.classify_crop(sq_crop)
+                        s2_code, p1, p2 = s2_cached or self._banknote_cls.classify_crop(sq_crop)
                         margin = p1 - p2
-                        if s2_code == s1_code and p1 >= 0.32 and margin >= 0.10 and tex_e >= 4.2:
+                        if s2_code == NOT_MONEY_CODE:
+                            continue
+                        if s2_code == s1_code and p1 >= 0.48 and margin >= 0.18 and tex_e >= 5.2 and top_sat >= 20.0:
                             final_code = s1_code
                             final_conf = 0.35 * s1_conf + 0.65 * p1
                             accepted = True
-                        elif s2_code and p1 >= 0.62 and margin >= 0.28 and tex_e >= 4.8:
-                            if s1_code in ("50TL", "200TL") and s2_code == "10TL" and s1_conf >= 0.22:
-                                final_code = s1_code
-                                final_conf = max(s1_conf, 0.45)
-                            else:
-                                final_code = s2_code
-                                final_conf = 0.30 * s1_conf + 0.70 * p1
-                            accepted = True
+                        elif (
+                            s1_conf >= 0.34
+                            and s2_code
+                            and s2_code in BANKNOTE_BY_CODE
+                            and p1 >= 0.78
+                            and margin >= 0.48
+                            and tex_e >= 6.0
+                        ):
+                            col_s2, ts2, _ = _banknote_crop_color_and_texture(tight_crop, s2_code)
+                            if col_s2 >= 0.42 and ts2 >= 24.0:
+                                if s1_code in ("50TL", "200TL") and s2_code == "10TL":
+                                    final_code = s1_code
+                                    final_conf = max(s1_conf, 0.48)
+                                else:
+                                    final_code = s2_code
+                                    final_conf = 0.30 * s1_conf + 0.70 * p1
+                                accepted = True
 
-                    if not accepted and s1_conf >= 0.22 and tex_e >= 6.5 and top_sat >= 22.0 and col_s1 >= 0.45:
+                    if not accepted and s1_conf >= 0.36 and tex_e >= 7.5 and top_sat >= 26.0 and col_s1 >= 0.55:
                         accepted = True
 
                     if not accepted:
@@ -914,36 +1139,47 @@ class YoloMoneyDetector:
 
                 raw_banknotes.append((x1, y1, x2, y2, final_conf, final_code))
 
-        # 1B. Katlı / 50 TL Banknot Kontur Destekleyicisi (madeni paraları ve mevcut banknotları hariç tutar)
-        if self._banknote_runner is not None or self._banknote_cls is not None:
+        # 1B. Katlı / 50 TL Banknot Kontur Destekleyicisi (yalnızca Aşama-1 yakından onaylarsa veya 7-sınıflı not_money modeli onaylarsa!)
+        if self._banknote_runner is not None:
             exclude_boxes = [b[:4] for b in raw_banknotes] + confident_coin_boxes
             for px1, py1, px2, py2 in _propose_folded_banknotes(frame_bgr, exclude_boxes):
                 tight = frame_bgr[max(0, int(py1)) : min(fh, int(py2)), max(0, int(px1)) : min(fw, int(px2))]
                 if tight.size == 0:
                     continue
                 _, top_sat, tex_e = _banknote_crop_color_and_texture(tight, "50TL")
-                # Hızlı ön filtre: düz masa, boş A4 veya tek renkli yapışkan not kağıtlarını 0.5 ms'de ele
-                if tex_e < 6.0 or top_sat < 18.0:
+                # Hızlı ön filtre: düz masa, boş A4, cilt/el veya tek renkli not kağıtlarını ele
+                if tex_e < 6.5 or top_sat < 22.0:
+                    continue
+                if tex_e < 10.5 and _skin_pixel_ratio(tight) >= 0.40:
                     continue
 
                 matched = False
-                if self._banknote_runner is not None:
-                    z_crop = _crop_banknote_context(frame_bgr, px1, py1, px2, py2, scale=1.45, square=True)
-                    z_wb, _ = _gentle_wb_crop(z_crop)
-                    z_preds = self._banknote_runner.predict(z_wb, conf_thr=0.45, iou_thr=self.iou_thr)
-                    if z_preds:
-                        z_code = normalize_banknote_label(z_preds[0][5])
-                        if z_code and z_code in BANKNOTE_BY_CODE:
+                z_crop = _crop_banknote_context(frame_bgr, px1, py1, px2, py2, scale=1.45, square=True)
+                z_wb, _ = _gentle_wb_crop(z_crop)
+                z_preds = self._banknote_runner.predict(z_wb, conf_thr=0.54, iou_thr=self.iou_thr)
+                if z_preds:
+                    z_code = normalize_banknote_label(z_preds[0][5])
+                    if z_code and z_code in BANKNOTE_BY_CODE:
+                        # 7 sınıflı not_money modeli varsa onun da veto etmediğini doğrula
+                        vetoed = False
+                        if self._banknote_cls is not None and self._banknote_cls.has_not_money:
+                            sq = _crop_banknote_context(frame_bgr, px1, py1, px2, py2, scale=1.28, square=True)
+                            c_code, c_p1, _ = self._banknote_cls.classify_crop(sq)
+                            if c_code == NOT_MONEY_CODE and c_p1 >= 0.50:
+                                vetoed = True
+                        if not vetoed:
                             raw_banknotes.append((px1, py1, px2, py2, z_preds[0][4] * 0.88, z_code))
                             matched = True
 
-                if not matched and self._banknote_cls is not None:
+                # Kapalı-küme 6 sınıflı Aşama-2 tek başına onay VEREMEZ (sahte alarm kaynağı!).
+                # Yalnızca `not_money` sınıfıyla eğitilmiş 7 sınıflı model yüklüyse ek kurtarma yapar.
+                if not matched and self._banknote_cls is not None and self._banknote_cls.has_not_money:
                     sq = _crop_banknote_context(frame_bgr, px1, py1, px2, py2, scale=1.28, square=True)
                     s2_code, p1, p2 = self._banknote_cls.classify_crop(sq)
-                    if s2_code and p1 >= 0.58 and (p1 - p2) >= 0.26:
+                    if s2_code and s2_code != NOT_MONEY_CODE and p1 >= 0.72 and (p1 - p2) >= 0.40:
                         col_match, ts, te = _banknote_crop_color_and_texture(tight, s2_code)
-                        if col_match >= 0.42 and ts >= 24.0 and te >= 6.5:
-                            raw_banknotes.append((px1, py1, px2, py2, p1 * 0.88, s2_code))
+                        if col_match >= 0.48 and ts >= 26.0 and te >= 7.0:
+                            raw_banknotes.append((px1, py1, px2, py2, p1 * 0.85, s2_code))
 
         # Son çapraz NMS (örtüşen + aynı banknot içindeki iç içe alt kutuları temizle)
         raw_banknotes.sort(key=lambda t: t[4], reverse=True)
@@ -979,22 +1215,46 @@ class YoloMoneyDetector:
                 )
             )
 
-        # 2. Madeni paralarda en-boy kontrolü + banknot içi sahte tespit filtresi + sınıflar arası NMS
+        # 2. Madeni paralarda minimum piksel çapı + en-boy + dairesel kenar + el/cilt + banknot içi filtre + NMS
         raw_coins.sort(key=lambda t: t[4], reverse=True)
         kept_coins_raw: List[Tuple[float, float, float, float, float, str]] = []
         for cand in raw_coins:
-            x1, y1, x2, y2, conf, _ = cand
+            x1, y1, x2, y2, conf, code = cand
             bw, bh = max(1.0, x2 - x1), max(1.0, y2 - y1)
-            aspect = max(bw, bh) / min(bw, bh)
-            if aspect > 1.75:
+            # 24 px altı madeni paralar fiziksel olarak okunamayacak kadar uzaktır -> yanlış değer üretme
+            if min(bw, bh) < 24.0 or ((bw * bh) / frame_area) > 0.35:
                 continue
+            aspect = max(bw, bh) / min(bw, bh)
+            if aspect > 1.50:
+                continue
+            # Orta güvenli madeni para adaylarında gerçek dairesel metal kenar + cilt dışı doğrulaması
+            if conf < 0.78:
+                rim_str = _coin_box_rim_strength(frame_bgr, x1, y1, x2, y2)
+                if rim_str < 5.5:
+                    continue
+                coin_crop = frame_bgr[max(0, int(y1)) : min(fh, int(y2)), max(0, int(x1)) : min(fw, int(x2))]
+                if _skin_pixel_ratio(coin_crop) >= 0.48:
+                    continue
             # Banknot üzerindeki dairesel baskıların düşük güvenli sahte madeni para üretmesini engelle
             inside_note = any(_containment_ratio(cand[:4], n[:4]) > 0.80 for n in kept_notes_raw)
-            if inside_note and conf < 0.78:
+            if inside_note and conf < 0.82:
                 continue
             if any(_box_iou(cand[:4], prev[:4]) > 0.45 for prev in kept_coins_raw):
                 continue
-            kept_coins_raw.append(cand)
+
+            # Aşama-2A: Özel yüksek çözünürlüklü madeni para kırpma sınıflandırıcısı (tr_coins_cls_yolo11.tflite)
+            final_coin_code = code
+            final_coin_conf = conf
+            if self._coin_cls is not None:
+                hi_crop = _crop_banknote_context(frame_bgr, x1, y1, x2, y2, scale=1.20, square=True)
+                c2_code, p1, p2 = self._coin_cls.classify_crop(hi_crop)
+                if c2_code == NOT_COIN_CODE and p1 >= 0.50 and conf < 0.88:
+                    continue
+                if c2_code in COIN_BY_CODE and p1 >= 0.55 and (p1 - p2) >= 0.16:
+                    final_coin_code = c2_code
+                    final_coin_conf = 0.35 * conf + 0.65 * p1
+
+            kept_coins_raw.append((x1, y1, x2, y2, final_coin_conf, final_coin_code))
 
         coins: List[DetectedCoin] = []
         for x1, y1, x2, y2, conf, code in kept_coins_raw:
@@ -1016,14 +1276,70 @@ class YoloMoneyDetector:
                 )
             )
 
-        # İkinci aşama: YOLO'nun '1 TL' kutuları içinden demir '5 TL' olanları ayır
+        # Aşama-2B: Orijinal yüksek çözünürlüklü kareden mesafeden bağımsız metal/bimetalik doğrulama
+        # + anlık bağıl çap oranı + 1 TL vs Demir 5 TL ayrıştırması
         if coins:
-            coins = self.refiner.refine(frame_bgr, coins)
+            coins = self.refiner.refine_scale_invariant(
+                frame_bgr, coins, has_stage2_cls=(self._coin_cls is not None)
+            )
+
+        # Çoklu-kare onay (canlı kamera akışında tek karelik hayalet yanlış alarmları eler)
+        if self.confirm_frames > 1:
+            coins, banknotes = self._apply_multi_frame_confirmation(coins, banknotes)
 
         # Sınırda yanıp sönen banknot kutuları için kısa zamansal hafıza (yalnızca sahne sakinken!)
         banknotes = self._smooth_banknotes_temporal(frame_bgr, banknotes)
 
         return coins, banknotes
+
+    def _apply_multi_frame_confirmation(
+        self,
+        coins: List[DetectedCoin],
+        banknotes: List[DetectedBanknote],
+    ) -> Tuple[List[DetectedCoin], List[DetectedBanknote]]:
+        """
+        Canlı video akışında bir nesnenin ekrana basılabilmesi için en az `confirm_frames`
+        ardışık karede aynı konumda görülmesini ister (tek karelik yanlış alarmları yok eder).
+        """
+        now = time.monotonic()
+        max_age = 1.2
+
+        def coin_box(c: DetectedCoin) -> Tuple[float, float, float, float]:
+            return (c.cx - c.radius_px, c.cy - c.radius_px, c.cx + c.radius_px, c.cy + c.radius_px)
+
+        def note_box(n: DetectedBanknote) -> Tuple[float, float, float, float]:
+            pts = n.box_points
+            return (float(np.min(pts[:, 0])), float(np.min(pts[:, 1])), float(np.max(pts[:, 0])), float(np.max(pts[:, 1])))
+
+        prev_coins = [t for t in self._coin_hits if (now - t[3]) <= max_age]
+        next_coins: List[Tuple[Tuple[float, float, float, float], str, int, float]] = []
+        confirmed_coins: List[DetectedCoin] = []
+        for c in coins:
+            cb = coin_box(c)
+            best_hits = 1
+            for pb, _, phits, _ in prev_coins:
+                if _box_iou(cb, pb) >= 0.35:
+                    best_hits = max(best_hits, phits + 1)
+            next_coins.append((cb, c.code, min(best_hits, 20), now))
+            if best_hits >= self.confirm_frames or c.confidence >= 0.88:
+                confirmed_coins.append(c)
+        self._coin_hits = next_coins
+
+        prev_notes = [t for t in self._note_hits if (now - t[3]) <= max_age]
+        next_notes: List[Tuple[Tuple[float, float, float, float], str, int, float]] = []
+        confirmed_notes: List[DetectedBanknote] = []
+        for n in banknotes:
+            nb = note_box(n)
+            best_hits = 1
+            for pb, _, phits, _ in prev_notes:
+                if _box_iou(nb, pb) >= 0.35:
+                    best_hits = max(best_hits, phits + 1)
+            next_notes.append((nb, n.code, min(best_hits, 20), now))
+            if best_hits >= self.confirm_frames or n.confidence >= 0.85:
+                confirmed_notes.append(n)
+        self._note_hits = next_notes
+
+        return confirmed_coins, confirmed_notes
 
     def _smooth_banknotes_temporal(
         self,

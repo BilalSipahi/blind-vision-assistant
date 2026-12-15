@@ -529,7 +529,7 @@
       return;
     }
 
-    const maxDim = 960;
+    const maxDim = 1280;
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     const scale = Math.min(1, maxDim / Math.max(vw, vh));

@@ -975,6 +975,192 @@ def test_12_banknote_temporal_and_zero_false_alarms() -> None:
     print("[Test 12] Katli Banknot / 50 TL Hassasiyet, WB, Zamansal Hafiza & 0 Yanlis Alarm -> BASARILI!")
 
 
+def test_13_false_positive_rejection_and_multiframe() -> None:
+    """
+    Para-dışı nesne reddi filtrelerini ve çoklu-kare onayı doğrular:
+    1. Cilt/el rengi filtresi insan tenini yüksek oranla yakalarken turuncu 50 TL'yi reddetmemeli
+    2. Madeni para dairesel kenar doğrulaması gerçek metal çemberi geçip düz leke/bulutları elemeli
+    3. 7 sınıflı `not_money` veto mekanizması ve `confirm_frames=2` tek karelik hayalet kutuyu elemeli
+    4. Dokulu renkli kart / kitap kapağı / cilt renkli sahnede 0 yanlış pozitif üretmeli
+    """
+    from detector import DetectedBanknote, DetectedCoin
+    from yolo_detector import (
+        NOT_MONEY_CODE,
+        YoloMoneyDetector,
+        _coin_box_rim_strength,
+        _skin_pixel_ratio,
+    )
+
+    # 1. Cilt filtresi: insan teni >= 0.90, turuncu 50 TL <= 0.15
+    skin_patch = np.full((120, 160, 3), (110, 145, 195), dtype=np.uint8)
+    assert _skin_pixel_ratio(skin_patch) >= 0.90, f"Cilt orani dusuk: {_skin_pixel_ratio(skin_patch)}"
+
+    note_50 = np.full((240, 520, 3), (235, 235, 235), dtype=np.uint8)
+    _draw_realistic_banknote(note_50, 260, 120, "50TL", px_per_mm=3.0, angle_deg=0.0, add_shadow=False)
+    crop_50 = note_50[25:215, 45:475]
+    assert _skin_pixel_ratio(crop_50) < 0.25, f"50 TL yanlislikla cilt sanildi: {_skin_pixel_ratio(crop_50)}"
+
+    # 2. Dairesel metal kenar gücü: gerçek 1 TL yüksek, yumuşak/düz leke düşük
+    desk = np.full((300, 500, 3), (70, 74, 78), dtype=np.uint8)
+    _draw_realistic_coin(desk, 130, 150, 26.15, px_per_mm=4.0, code="1TL", add_shadow=False)
+    # Yumuşak bulanık leke (para değil)
+    blob = np.zeros((300, 500, 3), dtype=np.uint8)
+    cv2.ellipse(blob, (360, 150), (52, 48), 0, 0, 360, (12, 12, 12), -1)
+    blob = cv2.GaussianBlur(blob, (35, 35), 14.0)
+    desk_with_blob = cv2.add(desk, blob)
+    rim_coin = _coin_box_rim_strength(desk_with_blob, 78, 98, 182, 202)
+    rim_blob = _coin_box_rim_strength(desk_with_blob, 308, 98, 412, 202)
+    assert rim_coin >= 10.0 and rim_blob < 5.5, f"Kenar ayrimi yetersiz: coin={rim_coin:.2f}, blob={rim_blob:.2f}"
+
+    # 3. Çoklu-kare onay (confirm_frames=2): tek karelik hayalet kutu elenir, 2. karede onaylanır
+    ydet = YoloMoneyDetector(confirm_frames=2)
+    assert ydet.is_ready
+    ghost_coin = DetectedCoin(cx=120, cy=120, radius_px=35, diameter_mm=26.15, circularity=1.0, rim_strength=65.0, code="1TL", label="1 TL", value_tl=1.0, confidence=0.62)
+    ghost_note = DetectedBanknote(
+        cx=300, cy=200, width_mm=68.0, length_mm=148.0, angle_deg=0.0,
+        box_points=np.array([[200, 140], [400, 140], [400, 260], [200, 260]], dtype=np.float32),
+        rectangularity=1.0, code="50TL", label="50 TL", value_tl=50.0, confidence=0.58,
+    )
+    c1, n1 = ydet._apply_multi_frame_confirmation([ghost_coin], [ghost_note])
+    assert len(c1) == 0 and len(n1) == 0, f"Tek karelik hayalet kutu elenmedi: c={c1}, n={n1}"
+    c2, n2 = ydet._apply_multi_frame_confirmation([ghost_coin], [ghost_note])
+    assert len(c2) == 1 and len(n2) == 1, f"2. karede onaylanmadi: c={c2}, n={n2}"
+
+    # 4. 7 sınıflı not_money veto testi (mock 7-class runner)
+    class _MockNotMoneyCls:
+        has_not_money = True
+        def classify_crop(self, crop_bgr):
+            return NOT_MONEY_CODE, 0.91, 0.05
+
+    class _MockStage1:
+        def predict(self, frame_bgr, conf_thr=0.26, iou_thr=0.45):
+            return [(180.0, 120.0, 480.0, 280.0, 0.62, "100lira")]
+
+    ydet_mock = YoloMoneyDetector(confirm_frames=1)
+    ydet_mock._banknote_runner = _MockStage1()
+    ydet_mock._banknote_cls = _MockNotMoneyCls()
+    ydet_mock._coin_onnx = None
+    ydet_mock._coin_yolo = None
+    textured_card = np.full((480, 640, 3), (120, 125, 130), dtype=np.uint8)
+    cv2.rectangle(textured_card, (180, 120), (480, 280), (210, 160, 100), -1)
+    for x in range(195, 470, 18):
+        cv2.line(textured_card, (x, 130), (x, 270), (70, 50, 30), 2)
+    mc, mn = ydet_mock.detect(textured_card)
+    assert len(mc) == 0 and len(mn) == 0, f"not_money veto calismadi: notes={mn}"
+
+    # 5. Gerçek modelle el/cilt + dokulu kitap kapağı negatif sahnesi -> 0 yanlış alarm!
+    rng = np.random.default_rng(7)
+    non_money_scene = np.full((720, 960, 3), (145, 148, 152), dtype=np.uint8)
+    # Sol tarafta cilt renginde el/bilek benzeri şekil
+    cv2.ellipse(non_money_scene, (260, 360), (95, 150), 12, 0, 360, (112, 148, 198), -1)
+    # Sağ tarafta yazılı renkli kitap/kart kapağı
+    cv2.rectangle(non_money_scene, (500, 210), (830, 420), (195, 145, 85), -1)
+    cv2.putText(non_money_scene, "NOTEBOOK", (530, 310), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (45, 35, 25), 3, cv2.LINE_AA)
+    noise = rng.integers(-5, 6, size=non_money_scene.shape, dtype=np.int16)
+    non_money_scene = np.clip(non_money_scene.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+    ydet_real = YoloMoneyDetector(confirm_frames=1)
+    rc, rn = ydet_real.detect(non_money_scene)
+    assert len(rc) == 0 and len(rn) == 0, f"Para-disi sahnede yanlis alarm: coins={rc}, notes={rn}"
+
+    print("[Test 13] Para-Disi Nesne Reddi (Cilt, Kenar, Coklu-Kare Onay & not_money Veto) -> BASARILI!")
+
+
+def test_14_two_stage_distant_coin_invariance() -> None:
+    """
+    2 Aşamalı Madeni Para mimarisini doğrular:
+    1. Aşama-1 YOLO uzak mesafeden (px_mm=1.6, 2.2, 3.2) tüm madeni paraları yanlışlıkla
+       '5 kr' sansa bile, Aşama-2 yüksek çözünürlüklü kırpma + CIE Lab metal/bimetalik
+       + bağıl çap doğrulayıcısı 5 kupürün tamamını (10kr, 25kr, 50kr, 1TL, 5TL) 3 farklı
+       mesafede de %100 doğru kurtarmalı!
+    2. 24 px'ten küçük aşırı uzak kutular reddedilmeli.
+    3. Özel 7 sınıflı `CoinClsRunner` (Aşama-2A) aktifken yüksek çözünürlüklü kırpmayla
+       yanlış Aşama-1 etiketini düzeltmeli ve `not_coin` adayını veto etmeli.
+    """
+    from coin_refiner import Coin5TLRefiner
+    from detector import DetectedCoin
+    from yolo_detector import NOT_COIN_CODE, YoloMoneyDetector
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        refiner = Coin5TLRefiner(refs_dir=Path(tmpdir) / "refs")
+
+        for px_mm in (1.6, 2.2, 3.2):
+            frame = np.full((720, 1280, 3), (62, 68, 76), dtype=np.uint8)
+            layout = [
+                ("10kr", 220.0, 360.0),
+                ("25kr", 430.0, 360.0),
+                ("50kr", 640.0, 360.0),
+                ("1TL",  850.0, 360.0),
+                ("5TL", 1060.0, 360.0),
+            ]
+            # Tüm paraları kasten yanlış etiketle ('5kr', düşük-orta güven) -> uzak YOLO hatası simülasyonu
+            wrong_stage1: List[DetectedCoin] = []
+            for code, cx, cy in layout:
+                d_mm = COIN_BY_CODE[code].diameter_mm
+                _draw_realistic_coin(frame, cx, cy, d_mm, px_mm, code, add_shadow=True)
+                wrong_stage1.append(
+                    DetectedCoin(
+                        cx=cx,
+                        cy=cy,
+                        radius_px=(d_mm * px_mm) / 2.0,
+                        diameter_mm=17.50,
+                        circularity=1.0,
+                        rim_strength=65.0,
+                        code="5kr",
+                        label="5 kr",
+                        value_tl=0.05,
+                        confidence=0.68,
+                        color_features={"yolo": 1.0},
+                    )
+                )
+
+            refined = refiner.refine_scale_invariant(frame, wrong_stage1, has_stage2_cls=False)
+            got = [c.code for c in refined]
+            exp = ["10kr", "25kr", "50kr", "1TL", "5TL"]
+            assert got == exp, f"px_mm={px_mm} mesafesinde yanlis kurtarma: beklenen={exp}, bulunan={got}"
+
+    # 2 & 3: Aşama-2A CoinClsRunner + 24 px minimum boyut + not_coin veto doğrulaması
+    class _MockCoinStage1:
+        def predict(self, frame_bgr, conf_thr=0.56, iou_thr=0.45):
+            return [
+                # Çok küçük (< 24 px) -> reddedilmeli
+                (50.0, 50.0, 68.0, 68.0, 0.90, "5"),
+                # Gerçek 50 kr (uzakta '5' sanılmış) -> CoinClsRunner '50kr' yapacak
+                (280.0, 280.0, 360.0, 360.0, 0.72, "5"),
+                # Sahte şişe kapağı -> CoinClsRunner 'not_coin' ile veto edecek
+                (620.0, 280.0, 700.0, 360.0, 0.74, "100"),
+            ]
+
+    class _MockCoinStage2Cls:
+        has_not_coin = True
+        def classify_crop(self, crop_bgr):
+            # Sağdaki mavi kapak mavi ağırlıklı -> not_coin; soldaki gerçek 50kr -> 50kr
+            mean_b = float(np.mean(crop_bgr[:, :, 0]))
+            mean_r = float(np.mean(crop_bgr[:, :, 2]))
+            if mean_b > mean_r + 35.0:
+                return NOT_COIN_CODE, 0.94, 0.03
+            return "50kr", 0.93, 0.04
+
+    scene = np.full((640, 960, 3), (62, 68, 76), dtype=np.uint8)
+    _draw_realistic_coin(scene, 320.0, 320.0, 23.85, px_per_mm=3.2, code="50kr", add_shadow=False)
+    # Mavi şişe kapağı (para değil)
+    cv2.circle(scene, (660, 320), 38, (215, 110, 45), -1, cv2.LINE_AA)
+    cv2.circle(scene, (660, 320), 38, (120, 60, 20), 2, cv2.LINE_AA)
+
+    ydet_2s = YoloMoneyDetector(confirm_frames=1)
+    ydet_2s._coin_onnx = _MockCoinStage1()
+    ydet_2s._coin_yolo = None
+    ydet_2s._coin_cls = _MockCoinStage2Cls()
+    ydet_2s._banknote_runner = None
+    ydet_2s._banknote_cls = None
+
+    out_coins, out_notes = ydet_2s.detect(scene)
+    assert len(out_notes) == 0
+    assert len(out_coins) == 1 and out_coins[0].code == "50kr", f"2. Asama CoinCls hatasi: {out_coins}"
+
+    print("[Test 14] 2 Asamali Uzak Madeni Para Tutarliligi (1.6x-3.2x + CoinClsRunner + not_coin) -> BASARILI!")
+
+
 if __name__ == "__main__":
     test_1_a4_perspective_all_six_coins()
     test_2_touching_coins_power_diagram()
@@ -988,4 +1174,6 @@ if __name__ == "__main__":
     test_10_yolo_engine_and_onnx()
     test_11_metal_5tl_vs_1tl_refiner()
     test_12_banknote_temporal_and_zero_false_alarms()
+    test_13_false_positive_rejection_and_multiframe()
+    test_14_two_stage_distant_coin_invariance()
     print("\nTUM TESTLER BASARIYLA GECTI!")

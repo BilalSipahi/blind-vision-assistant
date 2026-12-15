@@ -111,7 +111,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("       '--source http://TELEFON_IP:8080/video' veya '--source 1' ile deneyin.")
         return 1
 
-    yolo = YoloMoneyDetector()
+    yolo = YoloMoneyDetector(confirm_frames=1 if stream.is_image else 2)
     req_mode = args.mode.upper()
     if args.px_per_mm is not None and args.px_per_mm > 0:
         active_mode = "REFERENCE"

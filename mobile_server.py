@@ -190,11 +190,14 @@ class MobileMoneyEngine:
         log_zero: bool = False,
         px_per_mm_override: Optional[float] = None,
         enable_yolo: bool = True,
-        banknote_conf: float = 0.10,
+        banknote_conf: float = 0.26,
+        confirm_frames: int = 2,
     ) -> None:
         self._lock = threading.Lock()
         self.yolo: Optional[YoloMoneyDetector] = (
-            YoloMoneyDetector(banknote_conf=banknote_conf) if enable_yolo else None
+            YoloMoneyDetector(banknote_conf=banknote_conf, confirm_frames=confirm_frames)
+            if enable_yolo
+            else None
         )
 
         req_mode = mode.upper()
@@ -527,7 +530,6 @@ class MobileMoneyEngine:
             now = time.monotonic()
 
             if self.active_mode == "YOLO" and self.yolo is not None and self.yolo.is_ready:
-                self.yolo.reset_temporal()
                 coins, banknotes = self.yolo.detect(raw_frame)
                 self._last_work_frame = raw_frame
                 self._last_detected_coins = list(coins)
@@ -732,7 +734,13 @@ class MobileMoneyEngine:
             self._last_raw_frame = raw_frame
             if self.active_mode == "YOLO" and self.yolo is not None and self.yolo.is_ready:
                 self.yolo.reset_temporal()
-                coins, banknotes = self.yolo.detect(raw_frame)
+                prev_cf = self.yolo.confirm_frames
+                self.yolo.confirm_frames = 1
+                try:
+                    coins, banknotes = self.yolo.detect(raw_frame)
+                finally:
+                    self.yolo.confirm_frames = prev_cf
+                    self.yolo.reset_temporal()
                 counts, total_tl = self.classifier.summarize(coins, banknotes)
                 saved = False
                 if save_to_excel and (len(coins) + len(banknotes)) > 0:
@@ -964,7 +972,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--excel", default=DEFAULT_EXCEL_FILE, help=f"Excel dosya yolu (varsayilan: {DEFAULT_EXCEL_FILE})")
     parser.add_argument("--stable-seconds", type=float, default=DEFAULT_STABLE_SECONDS, help="Otomatik kayit bekleme suresi (sn)")
     parser.add_argument("--motion-threshold", type=float, default=DEFAULT_MOTION_THRESHOLD, help="Hareket algilama esigi")
-    parser.add_argument("--banknote-conf", type=float, default=0.10, help="Banknot (katli dahil) hassasiyet esigi (varsayilan: 0.10)")
+    parser.add_argument("--banknote-conf", type=float, default=0.26, help="Banknot hassasiyet esigi (varsayilan: 0.26)")
     parser.add_argument("--log-zero", action="store_true", help="Bos masayi (0 TL) da Excel'e yaz")
     parser.add_argument("--no-ssl", action="store_true", help="HTTPS kapat (sadece localhost / adb reverse icin)")
     return parser
