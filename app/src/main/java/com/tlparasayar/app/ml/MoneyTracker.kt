@@ -20,6 +20,7 @@ class MoneyTracker {
         var lastLabel: String,
         var lastAmount: Double,
         var lastConfidence: Float,
+        var lastIsCoin: Boolean,
         val classHistory: ArrayDeque<Int?> = ArrayDeque(VOTE_WINDOW_SIZE),
         var missedFrames: Int = 0
     ) {
@@ -29,6 +30,7 @@ class MoneyTracker {
             lastLabel = detection.label
             lastAmount = detection.amount
             lastConfidence = detection.confidence
+            lastIsCoin = detection.isCoin
             missedFrames = 0
             pushHistory(detection.classIndex)
         }
@@ -69,6 +71,7 @@ class MoneyTracker {
         val candidatePairs = ArrayList<Triple<Int, Int, Float>>()
         for (tIdx in tracks.indices) {
             for (dIdx in detections.indices) {
+                if (tracks[tIdx].lastIsCoin != detections[dIdx].isCoin) continue
                 val iou = tracks[tIdx].lastBox.iou(detections[dIdx].boundingBox)
                 if (iou > TRACK_IOU_THRESHOLD) {
                     candidatePairs.add(Triple(tIdx, dIdx, iou))
@@ -104,7 +107,8 @@ class MoneyTracker {
                     lastClassIndex = det.classIndex,
                     lastLabel = det.label,
                     lastAmount = det.amount,
-                    lastConfidence = det.confidence
+                    lastConfidence = det.confidence,
+                    lastIsCoin = det.isCoin
                 )
                 newTrack.recordMatch(det)
                 tracks.add(newTrack)
@@ -125,7 +129,8 @@ class MoneyTracker {
                     boundingBox = track.lastBox,
                     isConfirmed = confirmed,
                     votesInWindow = votes,
-                    windowSize = VOTE_WINDOW_SIZE
+                    windowSize = VOTE_WINDOW_SIZE,
+                    isCoin = track.lastIsCoin
                 )
             }
     }

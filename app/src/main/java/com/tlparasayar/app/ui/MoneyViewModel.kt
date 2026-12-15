@@ -10,6 +10,7 @@ import com.tlparasayar.app.domain.model.CountBatchEntry
 import com.tlparasayar.app.domain.model.DenominationCount
 import com.tlparasayar.app.domain.model.MoneyUiState
 import com.tlparasayar.app.export.ExcelExporter
+import com.tlparasayar.app.ml.CoinDetector
 import com.tlparasayar.app.ml.FrameQualityAnalyzer
 import com.tlparasayar.app.ml.MoneyTracker
 import com.tlparasayar.app.ml.YoloMoneyDetector
@@ -19,12 +20,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.roundToLong
 
 class MoneyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val mapper = DenominationMapper(application)
     private val detector = YoloMoneyDetector(application, mapper)
+    private val coinDetector = CoinDetector(application)
     private val tracker = MoneyTracker()
     private val qualityAnalyzer = FrameQualityAnalyzer()
     private val ttsManager = MoneyTtsManager(application)
@@ -33,14 +34,15 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
     private val isProcessing = AtomicBoolean(false)
     private val announcedTrackIds = HashSet<Int>()
 
-    private var lastStableSignature: Map<Double, Int>? = null
+    private var lastStableSignature: Map<Pair<Double, Boolean>, Int>? = null
     private var stableStartMs: Long = 0L
     private var waitingForBatchChange: Boolean = false
-    private var lastAutoCapturedSignature: Map<Double, Int>? = null
+    private var lastAutoCapturedSignature: Map<Pair<Double, Boolean>, Int>? = null
 
     private val _uiState = MutableStateFlow(
         MoneyUiState(
             isDemoMode = detector.isDemoMode,
+            isCoinOcrMode = coinDetector.isUsingOcrFallback,
             isTtsEnabled = true,
             isAutoHoldEnabled = true
         )
@@ -57,28 +59,33 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
             val bitmap = imageProxy.toBitmap()
             val rotationDegrees = imageProxy.imageInfo.rotationDegrees
 
-            val (rawDetections, inferenceMs) = detector.detect(bitmap, rotationDegrees)
+            val (banknoteDetections, inferenceMs) = detector.detect(bitmap, rotationDegrees)
+            val banknoteBoxes = banknoteDetections.map { it.boundingBox }
+            val coinDetections = coinDetector.detect(bitmap, rotationDegrees, banknoteBoxes)
+
             if (!bitmap.isRecycled) {
                 bitmap.recycle()
             }
 
-            val trackedBanknotes = tracker.update(rawDetections)
+            val combinedDetections = banknoteDetections + coinDetections
+            val trackedBanknotes = tracker.update(combinedDetections)
             val qualityWarning = qualityAnalyzer.analyze(imageProxy, trackedBanknotes)
 
             val confirmedNotes = trackedBanknotes.filter { it.isConfirmed }
             val instantTotal = confirmedNotes.sumOf { it.amount }
-            val currentSignature = confirmedNotes.groupingBy { it.amount }.eachCount()
+            val currentSignature = confirmedNotes.groupingBy { it.amount to it.isCoin }.eachCount()
 
-            val counts = confirmedNotes
-                .groupBy { it.amount }
-                .map { (amount, notes) ->
+            val counts = currentSignature
+                .map { (key, count) ->
+                    val (amount, isCoin) = key
                     DenominationCount(
                         amount = amount,
-                        label = mapper.shortLabelForAmount(amount),
-                        count = notes.size
+                        label = mapper.formatChipText(count, amount, isCoin),
+                        count = count,
+                        isCoin = isCoin
                     )
                 }
-                .sortedByDescending { it.amount }
+                .sortedWith(compareByDescending<DenominationCount> { it.amount }.thenBy { it.isCoin })
 
             val activeIds = trackedBanknotes.mapTo(HashSet()) { it.trackId }
             announcedTrackIds.retainAll(activeIds)
@@ -115,11 +122,21 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
                     nextHoldProgress = (elapsed.toFloat() / AUTO_HOLD_DURATION_MS).coerceIn(0f, 1f)
                     if (elapsed >= AUTO_HOLD_DURATION_MS) {
                         nextRegisterTotal = currentState.registerTotal + instantTotal
+                        val banknoteMap = currentSignature
+                            .filterKeys { !it.second }
+                            .mapKeys { it.key.first }
+                        val coinMap = currentSignature
+                            .filterKeys { it.second }
+                            .mapKeys { it.key.first }
+                        val totalMap = confirmedNotes.groupingBy { it.amount }.eachCount()
+
                         autoCapturedEntry = CountBatchEntry(
                             index = currentState.batchHistory.size + 1,
                             timestampMillis = System.currentTimeMillis(),
                             isAutoCaptured = true,
-                            countsByAmount = currentSignature,
+                            countsByAmount = totalMap,
+                            banknoteCounts = banknoteMap,
+                            coinCounts = coinMap,
                             batchTotal = instantTotal,
                             cumulativeTotal = nextRegisterTotal
                         )
@@ -141,10 +158,10 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (autoCapturedEntry != null) {
-                val addedInt = autoCapturedEntry.batchTotal.roundToLong()
-                val totalInt = autoCapturedEntry.cumulativeTotal.roundToLong()
+                val addedWords = mapper.formatAmountWords(autoCapturedEntry.batchTotal)
+                val totalWords = mapper.formatAmountWords(autoCapturedEntry.cumulativeTotal)
                 ttsManager.speakTotal(
-                    "$addedInt lira eklendi. Toplam $totalInt lira",
+                    "$addedWords eklendi. Toplam $totalWords",
                     forceManual = true
                 )
             } else if (hasNewlyConfirmed && instantTotal > 0.0 && !waitingForBatchChange) {
@@ -154,6 +171,7 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { current ->
                 current.copy(
                     isDemoMode = detector.isDemoMode,
+                    isCoinOcrMode = coinDetector.isUsingOcrFallback,
                     trackedBanknotes = trackedBanknotes,
                     instantTotal = instantTotal,
                     registerTotal = nextRegisterTotal,
@@ -218,13 +236,24 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
         val batch = current.instantTotal
         if (batch <= 0.0) return
 
-        val countsMap = current.denominationCounts.associate { it.amount to it.count }
+        val banknoteMap = current.denominationCounts
+            .filter { !it.isCoin }
+            .associate { it.amount to it.count }
+        val coinMap = current.denominationCounts
+            .filter { it.isCoin }
+            .associate { it.amount to it.count }
+        val totalMap = current.denominationCounts
+            .groupBy { it.amount }
+            .mapValues { (_, list) -> list.sumOf { it.count } }
+
         val newRegisterTotal = current.registerTotal + batch
         val entry = CountBatchEntry(
             index = current.batchHistory.size + 1,
             timestampMillis = System.currentTimeMillis(),
             isAutoCaptured = false,
-            countsByAmount = countsMap,
+            countsByAmount = totalMap,
+            banknoteCounts = banknoteMap,
+            coinCounts = coinMap,
             batchTotal = batch,
             cumulativeTotal = newRegisterTotal
         )
@@ -278,13 +307,23 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
         val entries = if (current.batchHistory.isNotEmpty()) {
             current.batchHistory
         } else if (current.instantTotal > 0.0) {
-            val countsMap = current.denominationCounts.associate { it.amount to it.count }
+            val banknoteMap = current.denominationCounts
+                .filter { !it.isCoin }
+                .associate { it.amount to it.count }
+            val coinMap = current.denominationCounts
+                .filter { it.isCoin }
+                .associate { it.amount to it.count }
+            val totalMap = current.denominationCounts
+                .groupBy { it.amount }
+                .mapValues { (_, list) -> list.sumOf { it.count } }
             listOf(
                 CountBatchEntry(
                     index = 1,
                     timestampMillis = System.currentTimeMillis(),
                     isAutoCaptured = false,
-                    countsByAmount = countsMap,
+                    countsByAmount = totalMap,
+                    banknoteCounts = banknoteMap,
+                    coinCounts = coinMap,
                     batchTotal = current.instantTotal,
                     cumulativeTotal = current.instantTotal
                 )
@@ -299,6 +338,7 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         detector.close()
+        coinDetector.close()
         ttsManager.shutdown()
     }
 

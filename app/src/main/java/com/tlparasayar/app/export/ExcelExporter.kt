@@ -53,8 +53,8 @@ class ExcelExporter(private val context: Context) {
     <col min="1" max="1" width="8" customWidth="1"/>
     <col min="2" max="2" width="21" customWidth="1"/>
     <col min="3" max="3" width="18" customWidth="1"/>
-    <col min="4" max="9" width="10" customWidth="1"/>
-    <col min="10" max="11" width="18" customWidth="1"/>
+    <col min="4" max="15" width="13" customWidth="1"/>
+    <col min="16" max="17" width="18" customWidth="1"/>
   </cols>
   <sheetData>
 """
@@ -65,7 +65,13 @@ class ExcelExporter(private val context: Context) {
             "Sıra",
             "Tarih / Saat",
             "Kayıt Türü",
-            "5 TL",
+            "5 Kr",
+            "10 Kr",
+            "25 Kr",
+            "50 Kr",
+            "1 TL",
+            "5 TL (Madeni)",
+            "5 TL (Kağıt)",
             "10 TL",
             "20 TL",
             "50 TL",
@@ -76,7 +82,13 @@ class ExcelExporter(private val context: Context) {
         )
         appendRow(sb, rowIndex = 1, styleId = 1, values = headers.map { CellVal.Text(it) })
 
-        var total5 = 0
+        var total005 = 0
+        var total010 = 0
+        var total025 = 0
+        var total050 = 0
+        var total1 = 0
+        var total5Coin = 0
+        var total5Note = 0
         var total10 = 0
         var total20 = 0
         var total50 = 0
@@ -86,14 +98,33 @@ class ExcelExporter(private val context: Context) {
 
         entries.forEachIndexed { idx, entry ->
             val rowNum = idx + 2
-            val c5 = entry.countsByAmount[5.0] ?: 0
-            val c10 = entry.countsByAmount[10.0] ?: 0
-            val c20 = entry.countsByAmount[20.0] ?: 0
-            val c50 = entry.countsByAmount[50.0] ?: 0
-            val c100 = entry.countsByAmount[100.0] ?: 0
-            val c200 = entry.countsByAmount[200.0] ?: 0
+            val coins = entry.coinCounts
+            val notes = if (entry.banknoteCounts.isNotEmpty() || coins.isNotEmpty()) {
+                entry.banknoteCounts
+            } else {
+                entry.countsByAmount
+            }
 
-            total5 += c5
+            val c005 = coins[0.05] ?: 0
+            val c010 = coins[0.10] ?: 0
+            val c025 = coins[0.25] ?: 0
+            val c050 = coins[0.50] ?: 0
+            val c1 = coins[1.0] ?: 0
+            val c5Coin = coins[5.0] ?: 0
+            val c5Note = notes[5.0] ?: 0
+            val c10 = notes[10.0] ?: 0
+            val c20 = notes[20.0] ?: 0
+            val c50 = notes[50.0] ?: 0
+            val c100 = notes[100.0] ?: 0
+            val c200 = notes[200.0] ?: 0
+
+            total005 += c005
+            total010 += c010
+            total025 += c025
+            total050 += c050
+            total1 += c1
+            total5Coin += c5Coin
+            total5Note += c5Note
             total10 += c10
             total20 += c20
             total50 += c50
@@ -106,7 +137,13 @@ class ExcelExporter(private val context: Context) {
                 CellVal.Number(entry.index.toDouble()),
                 CellVal.Text(timeFmt.format(Date(entry.timestampMillis))),
                 CellVal.Text(modeLabel),
-                CellVal.Number(c5.toDouble()),
+                CellVal.Number(c005.toDouble()),
+                CellVal.Number(c010.toDouble()),
+                CellVal.Number(c025.toDouble()),
+                CellVal.Number(c050.toDouble()),
+                CellVal.Number(c1.toDouble()),
+                CellVal.Number(c5Coin.toDouble()),
+                CellVal.Number(c5Note.toDouble()),
                 CellVal.Number(c10.toDouble()),
                 CellVal.Number(c20.toDouble()),
                 CellVal.Number(c50.toDouble()),
@@ -124,7 +161,13 @@ class ExcelExporter(private val context: Context) {
             CellVal.Text(""),
             CellVal.Text("GENEL TOPLAM"),
             CellVal.Text("${entries.size} Küme"),
-            CellVal.Number(total5.toDouble()),
+            CellVal.Number(total005.toDouble()),
+            CellVal.Number(total010.toDouble()),
+            CellVal.Number(total025.toDouble()),
+            CellVal.Number(total050.toDouble()),
+            CellVal.Number(total1.toDouble()),
+            CellVal.Number(total5Coin.toDouble()),
+            CellVal.Number(total5Note.toDouble()),
             CellVal.Number(total10.toDouble()),
             CellVal.Number(total20.toDouble()),
             CellVal.Number(total50.toDouble()),

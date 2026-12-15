@@ -47,14 +47,56 @@ class DenominationMapper(context: Context) {
         return DENOMINATION_MAP[normalized] ?: 0.0
     }
 
-    fun shortLabelForAmount(amount: Double): String {
-        val intAmount = amount.roundToLong()
-        return "$intAmount ₺"
+    fun shortLabelForAmount(amount: Double, isCoin: Boolean = false): String {
+        if (isCoin && amount < 1.0) {
+            return "${(amount * 100).roundToLong()} kr"
+        }
+        if (isCoin && amount == 5.0) {
+            return "5 ₺ (Madeni)"
+        }
+        val totalKurus = (amount * 100).roundToLong()
+        val lira = totalKurus / 100
+        val kurus = totalKurus % 100
+        return if (kurus == 0L) {
+            "$lira ₺"
+        } else {
+            String.format(Locale("tr", "TR"), "%d,%02d ₺", lira, kurus)
+        }
+    }
+
+    fun formatTotalAmount(amount: Double): String {
+        val totalKurus = (amount * 100).roundToLong()
+        val lira = totalKurus / 100
+        val kurus = totalKurus % 100
+        return if (kurus == 0L) {
+            "$lira ₺"
+        } else {
+            String.format(Locale("tr", "TR"), "%d,%02d ₺", lira, kurus)
+        }
+    }
+
+    fun formatChipText(count: Int, amount: Double, isCoin: Boolean): String {
+        return when {
+            isCoin && amount == 5.0 -> "${count}×5₺ (Madeni)"
+            !isCoin && amount == 5.0 -> "${count}×5₺ (Kağıt)"
+            isCoin && amount < 1.0 -> "${count}×${(amount * 100).roundToLong()}kr"
+            else -> "${count}×${amount.roundToLong()}₺"
+        }
+    }
+
+    fun formatAmountWords(amount: Double): String {
+        val totalKurus = (amount * 100).roundToLong()
+        val lira = totalKurus / 100
+        val kurus = totalKurus % 100
+        return when {
+            lira > 0 && kurus > 0 -> "$lira lira $kurus kuruş"
+            lira == 0L && kurus > 0 -> "$kurus kuruş"
+            else -> "$lira lira"
+        }
     }
 
     fun formatSpokenTotal(amount: Double): String {
-        val intAmount = amount.roundToLong()
-        return "Toplam $intAmount lira"
+        return "Toplam ${formatAmountWords(amount)}"
     }
 
     companion object {

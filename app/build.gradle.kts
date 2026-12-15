@@ -87,5 +87,7 @@ dependencies {
     implementation(libs.tensorflow.lite.gpu)
     implementation(libs.tensorflow.lite.gpu.api)
 
+    implementation(libs.mlkit.text.recognition)
+
     implementation(libs.kotlinx.coroutines.android)
 }

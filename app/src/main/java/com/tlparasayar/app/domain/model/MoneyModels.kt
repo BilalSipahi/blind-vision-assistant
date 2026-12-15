@@ -15,6 +15,12 @@ data class BoundingBox(
     val width: Float get() = max(0f, right - left)
     val height: Float get() = max(0f, bottom - top)
     val area: Float get() = width * height
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+
+    fun containsPoint(x: Float, y: Float): Boolean {
+        return x in left..right && y in top..bottom
+    }
 
     fun iou(other: BoundingBox): Float {
         val interLeft = max(left, other.left)
@@ -40,11 +46,12 @@ data class RawDetection(
     val label: String,
     val amount: Double,
     val confidence: Float,
-    val boundingBox: BoundingBox
+    val boundingBox: BoundingBox,
+    val isCoin: Boolean = false
 )
 
 /**
- * Temporally tracked banknote with multi-frame voting state.
+ * Temporally tracked banknote or coin with multi-frame voting state.
  */
 data class TrackedBanknote(
     val trackId: Int,
@@ -55,16 +62,18 @@ data class TrackedBanknote(
     val boundingBox: BoundingBox,
     val isConfirmed: Boolean,
     val votesInWindow: Int,
-    val windowSize: Int
+    val windowSize: Int,
+    val isCoin: Boolean = false
 )
 
 /**
- * Aggregated count per banknote denomination (e.g. 1 x 200 TL).
+ * Aggregated count per banknote or coin denomination (e.g. 1x200 TL, 2x5 TL Madeni).
  */
 data class DenominationCount(
     val amount: Double,
     val label: String,
-    val count: Int
+    val count: Int,
+    val isCoin: Boolean = false
 )
 
 /**
@@ -84,6 +93,8 @@ data class CountBatchEntry(
     val timestampMillis: Long,
     val isAutoCaptured: Boolean,
     val countsByAmount: Map<Double, Int>,
+    val banknoteCounts: Map<Double, Int> = emptyMap(),
+    val coinCounts: Map<Double, Int> = emptyMap(),
     val batchTotal: Double,
     val cumulativeTotal: Double
 )
@@ -93,6 +104,7 @@ data class CountBatchEntry(
  */
 data class MoneyUiState(
     val isDemoMode: Boolean = false,
+    val isCoinOcrMode: Boolean = false,
     val trackedBanknotes: List<TrackedBanknote> = emptyList(),
     val instantTotal: Double = 0.0,
     val registerTotal: Double = 0.0,

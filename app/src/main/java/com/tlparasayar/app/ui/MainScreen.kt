@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
@@ -94,8 +95,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tlparasayar.app.domain.model.DenominationCount
 import com.tlparasayar.app.domain.model.MoneyUiState
 import com.tlparasayar.app.domain.model.TrackedBanknote
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 private val ConfirmedGreen = Color(0xFF00E676)
 private val VerifyingYellow = Color(0xFFFFD600)
@@ -153,6 +156,7 @@ fun MainScreen(viewModel: MoneyViewModel) {
                 isFlashEnabled = uiState.isFlashEnabled,
                 isTtsEnabled = uiState.isTtsEnabled,
                 isAutoHoldEnabled = uiState.isAutoHoldEnabled,
+                isCoinOcrMode = uiState.isCoinOcrMode,
                 inferenceTimeMs = uiState.inferenceTimeMs,
                 onToggleFlash = viewModel::toggleFlash,
                 onToggleTts = viewModel::toggleTts,
@@ -344,7 +348,7 @@ private fun DetectionOverlay(trackedBanknotes: List<TrackedBanknote>) {
 
                 val bgColor = if (note.isConfirmed) ConfirmedGreen else VerifyingYellow
                 val tagText = if (note.isConfirmed) {
-                    "${note.amount.roundToInt()} ₺"
+                    formatOverlayAmount(note.amount, note.isCoin)
                 } else {
                     "Doğrulanıyor..."
                 }
@@ -373,6 +377,7 @@ private fun TopControlBar(
     isFlashEnabled: Boolean,
     isTtsEnabled: Boolean,
     isAutoHoldEnabled: Boolean,
+    isCoinOcrMode: Boolean,
     inferenceTimeMs: Long,
     onToggleFlash: () -> Unit,
     onToggleTts: () -> Unit,
@@ -387,21 +392,47 @@ private fun TopControlBar(
     ) {
         Surface(
             color = Color.Black.copy(alpha = 0.58f),
-            shape = RoundedCornerShape(16.dp)
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.weight(1f, fill = false)
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                Text(
-                    text = "TL Para Sayar",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                if (inferenceTimeMs > 0L) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "${inferenceTimeMs} ms",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ConfirmedGreen
+                        text = "TL Para Sayar",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
                     )
+                    if (inferenceTimeMs > 0L) {
+                        Text(
+                            text = "${inferenceTimeMs} ms",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ConfirmedGreen
+                        )
+                    }
+                }
+                if (isCoinOcrMode) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = VerifyingYellow,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Madeni paralar: Yazı yüzü okuma aktif",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VerifyingYellow,
+                            fontSize = 10.sp
+                        )
+                    }
                 }
             }
         }
@@ -612,7 +643,7 @@ private fun BottomSummaryCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${uiState.instantTotal.roundToInt()} ₺",
+                        text = formatCurrencyDisplay(uiState.instantTotal),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = ConfirmedGreen
@@ -633,7 +664,7 @@ private fun BottomSummaryCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${uiState.registerTotal.roundToInt()} ₺",
+                        text = formatCurrencyDisplay(uiState.registerTotal),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -646,7 +677,7 @@ private fun BottomSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    items(uiState.denominationCounts, key = { it.amount }) { item ->
+                    items(uiState.denominationCounts, key = { "${it.amount}_${it.isCoin}" }) { item ->
                         DenominationChip(item = item)
                     }
                 }
@@ -732,16 +763,35 @@ private fun BottomSummaryCard(
 @Composable
 private fun DenominationChip(item: DenominationCount) {
     Surface(
-        color = Color(0xFF21262D),
+        color = if (item.isCoin) Color(0xFF1F2B38) else Color(0xFF21262D),
         shape = RoundedCornerShape(10.dp)
     ) {
         Text(
-            text = "${item.count}×${item.amount.roundToInt()}₺",
+            text = item.label,
             color = Color.White,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         )
+    }
+}
+
+private fun formatCurrencyDisplay(amount: Double): String {
+    val totalKurus = (amount * 100).roundToLong()
+    val lira = totalKurus / 100
+    val kurus = totalKurus % 100
+    return if (kurus == 0L) {
+        "$lira ₺"
+    } else {
+        String.format(Locale("tr", "TR"), "%d,%02d ₺", lira, kurus)
+    }
+}
+
+private fun formatOverlayAmount(amount: Double, isCoin: Boolean): String {
+    return when {
+        isCoin && amount < 1.0 -> "${(amount * 100).roundToLong()} kr"
+        isCoin && amount == 5.0 -> "5 ₺ (Madeni)"
+        else -> "${amount.roundToLong()} ₺"
     }
 }
 
