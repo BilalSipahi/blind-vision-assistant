@@ -42,9 +42,9 @@ class YoloService {
   bool get isBusy => _isBusy;
 
   Future<bool> initialize({
-    String modelPath = 'assets/models/yolo11s_bv30_416.tflite',
-    String labelPath = 'assets/models/labels_bv30.txt',
-    String metaPath = 'assets/models/bv30_meta.json',
+    String modelPath = 'assets/models/yolo11s_bv40_416.tflite',
+    String labelPath = 'assets/models/labels_bv40.txt',
+    String metaPath = 'assets/models/bv40_meta.json',
     String depthModelPath = 'assets/models/midas_v21_small_256.tflite',
   }) async {
     try {

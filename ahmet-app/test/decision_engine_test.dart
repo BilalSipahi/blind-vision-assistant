@@ -632,5 +632,37 @@ void main() {
       expect(vehicleGreen, isNotNull);
       expect(vehicleGreen!.spokenMessage, 'Karşıda araç ışığı yeşil.');
     });
+
+    test('Bilal GitHub YOLO (BV40) dış mekan tehlike sınıflarını (çukur, su kanalı, yaya geçidi, yol engeli) yüksek öncelikle bildirir', () {
+      final engine = DecisionEngine();
+      final t0 = DateTime(2026, 12, 15, 13, 0, 0);
+
+      expect(engine.getDisplayLabel('cukur'), 'çukur');
+      expect(engine.getDisplayLabel('lubang'), 'çukur');
+      expect(engine.getDisplayLabel('su_birikintisi'), 'su birikintisi');
+      expect(engine.getDisplayLabel('bozuk_yol'), 'bozuk yol');
+      expect(engine.getDisplayLabel('su_kanali'), 'su kanalı');
+      expect(engine.getDisplayLabel('yaya_gecidi'), 'yaya geçidi');
+      expect(engine.getDisplayLabel('yol_engeli'), 'yol engeli');
+      expect(engine.getDisplayLabel('bariyer'), 'bariyer');
+
+      final pothole = DetectionResult.fromCenter(
+        label: 'cukur',
+        confidence: 0.72,
+        cx: 0.50,
+        cy: 0.72,
+        w: 0.36,
+        h: 0.26,
+      );
+      final alert = engine.evaluate(
+        detections: <DetectionResult>[pothole],
+        now: t0,
+      );
+      expect(alert, isNotNull);
+      expect(alert!.objectLabel, 'çukur');
+      expect(alert.urgency, AlertUrgency.critical);
+      expect(alert.shouldVibrate, isTrue);
+      expect(alert.spokenMessage!.toLowerCase(), contains('çukur'));
+    });
   });
 }

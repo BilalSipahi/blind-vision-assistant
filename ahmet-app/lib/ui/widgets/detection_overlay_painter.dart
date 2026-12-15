@@ -96,6 +96,13 @@ class DetectionOverlayPainter extends CustomPainter {
       );
 
       final isStairs = displayName == 'merdiven';
+      final isOutdoorDanger = displayName == 'çukur' ||
+          displayName == 'su kanalı' ||
+          displayName == 'bozuk yol' ||
+          displayName == 'su birikintisi' ||
+          displayName == 'bariyer' ||
+          displayName == 'yol engeli';
+      final isCrosswalk = displayName == 'yaya geçidi';
       final isPedRed = displayName == 'kırmızı yaya ışığı';
       final isPedGreen = displayName == 'yeşil yaya ışığı';
       final isTrafficRed =
@@ -108,11 +115,12 @@ class DetectionOverlayPainter extends CustomPainter {
           activeAlert != null && activeAlert!.objectLabel == displayName;
       final Color strokeColor;
       if (isStairs ||
+          isOutdoorDanger ||
           isPedRed ||
           isTrafficRed ||
           (isTopAlert && activeAlert!.urgency == AlertUrgency.critical)) {
         strokeColor = const Color(0xFFFF1744);
-      } else if (isPedGreen || isTrafficGreen) {
+      } else if (isPedGreen || isTrafficGreen || isCrosswalk) {
         strokeColor = const Color(0xFF00E676);
       } else if (isTrafficYellow) {
         strokeColor = const Color(0xFFFFD600);
@@ -121,13 +129,13 @@ class DetectionOverlayPainter extends CustomPainter {
       } else if (displayName == 'nesne') {
         strokeColor = const Color(0xFFFF9100);
       } else {
-        strokeColor = const Color(0xFF00E676);
+        strokeColor = const Color(0xFF00E5FF);
       }
 
       final paint = Paint()
         ..color = strokeColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = (isTopAlert || isStairs || isPedRed || isPedGreen || isTrafficRed
+        ..strokeWidth = (isTopAlert || isStairs || isOutdoorDanger || isPedRed || isPedGreen || isTrafficRed
                 ? 4.0
                 : 2.5) *
             scaleFactor;

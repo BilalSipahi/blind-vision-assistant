@@ -41,23 +41,38 @@ void main() {
     });
   });
 
-  group('BlindVision %100 Gözsüz (Sıfır Görsel Buton) Arayüz Testleri', () {
-    testWidgets('ana ekranda görme engellinin araması gereken hiçbir görsel buton veya metin kutusu yoktur',
+  group('BlindVision Hibrit Bilal UI + Gözsüz Hareket Arayüz Testleri', () {
+    testWidgets('Bilal hibrit üst HUD, telemetri kartı, Şimdi Oku, Sesli Asistan ve 4 mod sekmesi mevcuttur',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const BlindVisionApp(autoStartPlatformServices: false),
       );
 
       expect(find.byKey(const Key('eyes_free_surface')), findsOneWidget);
+      expect(find.byKey(const Key('telemetry_hud_card')), findsOneWidget);
+      expect(find.byKey(const Key('btn_read_now')), findsOneWidget);
+      expect(find.byKey(const Key('btn_voice_assistant')), findsOneWidget);
+      expect(find.byKey(const Key('btn_replay_announcement')), findsOneWidget);
+      expect(find.byKey(const Key('btn_toggle_mute')), findsOneWidget);
       expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);
 
-      // Sıfır buton ilkesi: Harita, Bağlantı, Bas-Konuş butonu, TextField veya Switch olmamalı!
-      expect(find.byType(ElevatedButton), findsNothing);
-      expect(find.byType(OutlinedButton), findsNothing);
-      expect(find.byType(TextField), findsNothing);
-      expect(find.byType(Switch), findsNothing);
-      expect(find.text('Harita'), findsNothing);
-      expect(find.text('Bağlantı'), findsNothing);
+      // Alt 4 mod sekmesine dokunarak doğrudan mod seçimi
+      await tester.tap(find.byKey(const Key('mode_tab_currencyRecognition')));
+      await tester.pumpAndSettle();
+      expect(find.text('TL Para Tanıma'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('mode_tab_textReading')));
+      await tester.pumpAndSettle();
+      expect(find.text('Metin ve İlaç Okuma'), findsOneWidget);
+
+      // Şimdi Oku ve Sesli Asistan butonları çalışır
+      await tester.tap(find.byKey(const Key('btn_read_now')));
+      await tester.pump();
+      expect(find.textContaining('metin'), findsWidgets);
+
+      await tester.tap(find.byKey(const Key('btn_voice_assistant')));
+      await tester.pump();
+      expect(find.text('DİNLENİYOR...'), findsOneWidget);
     });
 
     testWidgets('tek dokunma modu değiştirmez; 2 dokunma 4 modu döndürür; 3 dokunma fener onayı ister',

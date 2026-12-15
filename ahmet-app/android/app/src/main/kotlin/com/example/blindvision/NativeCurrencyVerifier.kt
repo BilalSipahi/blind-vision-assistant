@@ -159,10 +159,13 @@ class NativeCurrencyVerifier(
                 continue
             }
 
-            // Koruma 3: Stage-3 Bimetalik Halka Polaritesi (50 kr vs 1 TL / 25 kr)
+            // Koruma 3: Stage-3 Gelişmiş Bimetalik Halka Polaritesi (uzak çekimde 50 kr vs 5 kr / 10 kr / 25 kr / 1 TL)
+            // 50 kr: gümüş dış halka + pirinç iç disk (deltaY >= +4.2) -> tek tip pirinç 5 kr / 10 kr OLAMAZ!
             if (bestCid < 6 && aspect in 0.72f..1.38f) {
                 val deltaY = computeBimetallicYellowDelta(crop, inputSize)
-                if ((bestCid == 2 || bestCid == 4) && pBest < 0.80f && deltaY >= 5.5f && probs[3] >= 0.12f) {
+                if ((bestCid == 0 || bestCid == 1 || bestCid == 2 || bestCid == 4) &&
+                    pBest < 0.85f && deltaY >= 4.2f && probs[3] >= 0.08f
+                ) {
                     bestCid = 3 // 50 kuruş (gümüş dış halka, pirinç iç disk)
                     pBest = probs[3]
                 } else if (bestCid == 3 && pBest < 0.80f && deltaY <= -5.0f && probs[4] >= 0.12f) {

@@ -28,3 +28,13 @@ ekran_cihaz
 bitki_agac
 yaya_kirmizi
 yaya_yesil
+cukur
+su_birikintisi
+bozuk_yol
+su_kanali
+yaya_gecidi
+bariyer
+yol_engeli
+el_arabasi
+engel
+yon_donus

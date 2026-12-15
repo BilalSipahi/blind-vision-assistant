@@ -61,6 +61,49 @@ class DecisionEngine {
     'porch': 'korkuluk',
     'fence': 'korkuluk',
     'korkuluk': 'korkuluk',
+    'pagar': 'korkuluk',
+
+    // --- BİLAL GITHUB YOLO (BV40) ABSORBE EDİLEN DIŞ MEKAN TEHLİKELERİ ---
+    'cukur': 'çukur',
+    'çukur': 'çukur',
+    'lubang': 'çukur',
+    'su_birikintisi': 'su birikintisi',
+    'su birikintisi': 'su birikintisi',
+    'genangan air': 'su birikintisi',
+    'bozuk_yol': 'bozuk yol',
+    'bozuk yol': 'bozuk yol',
+    'jalan rusak': 'bozuk yol',
+    'su_kanali': 'su kanalı',
+    'su kanali': 'su kanalı',
+    'su kanalı': 'su kanalı',
+    'selokan': 'su kanalı',
+    'yaya_gecidi': 'yaya geçidi',
+    'yaya gecidi': 'yaya geçidi',
+    'yaya geçidi': 'yaya geçidi',
+    'zebra cross': 'yaya geçidi',
+    'bariyer': 'bariyer',
+    'palang gerbang': 'bariyer',
+    'yol_engeli': 'yol engeli',
+    'yol engeli': 'yol engeli',
+    'penghalang jalan': 'yol engeli',
+    'el_arabasi': 'el arabası',
+    'el arabasi': 'el arabası',
+    'gerobak': 'el arabası',
+    'engel': 'engel',
+    'hambatan': 'engel',
+    'yon_donus': 'yol dönüşü',
+    'belokan kanan': 'sağa dönüş',
+    'belokan kiri': 'sola dönüş',
+    'tangga': 'merdiven',
+    'pintu': 'kapı',
+    'kursi': 'sandalye',
+    'tiang': 'direk',
+    'pohon': 'ağaç',
+    'pot': 'saksı',
+    'kotak sampah': 'çöp kutusu',
+    'orang': 'insan',
+    'mobil': 'araba',
+    'motor': 'motosiklet',
 
     // --- MASA, TEZGAH, SANDALYE, TABURE, RAF, DOLAP ---
     'table': 'masa',
@@ -346,6 +389,18 @@ class DecisionEngine {
     if (mapped == 'kırmızı yaya ışığı' || mapped == 'yeşil yaya ışığı') {
       return det.confidence >= 0.38;
     }
+    if (mapped == 'çukur' ||
+        mapped == 'su kanalı' ||
+        mapped == 'bozuk yol' ||
+        mapped == 'su birikintisi' ||
+        mapped == 'yaya geçidi' ||
+        mapped == 'yol engeli' ||
+        mapped == 'bariyer') {
+      return det.confidence >= 0.36;
+    }
+    if (mapped == 'yol dönüşü' || mapped == 'engel') {
+      return det.confidence >= 0.42;
+    }
     if (mapped == 'kutu' || mapped == 'pencere' || mapped == 'korkuluk') {
       return det.confidence >= 0.34;
     }
@@ -456,13 +511,24 @@ class DecisionEngine {
       final distanceCm = useUltrasonic ? ultrasonicCm : item.smoothedDistanceCm;
 
       final isStairs = turkishLabel == 'merdiven';
+      final isGroundDropHazard = turkishLabel == 'çukur' ||
+          turkishLabel == 'su kanalı' ||
+          turkishLabel == 'bozuk yol';
+      final isStreetBarrierHazard = turkishLabel == 'su birikintisi' ||
+          turkishLabel == 'bariyer' ||
+          turkishLabel == 'yol engeli';
+      final isCrosswalk = turkishLabel == 'yaya geçidi';
       final isRedPedLight = turkishLabel == 'kırmızı yaya ışığı';
       final isGreenPedLight = turkishLabel == 'yeşil yaya ışığı';
       final isColoredTrafficLight =
           turkishLabel == 'trafik ışığı' && det.trafficLightColor != null;
       var urgency = _urgencyForDistance(distanceCm);
-      if (isStairs) {
+      if (isStairs || isGroundDropHazard) {
         urgency = distanceCm <= 180 ? AlertUrgency.critical : AlertUrgency.high;
+      } else if (isStreetBarrierHazard) {
+        urgency = distanceCm <= 150 ? AlertUrgency.critical : AlertUrgency.high;
+      } else if (isCrosswalk) {
+        urgency = AlertUrgency.high;
       } else if (isRedPedLight) {
         urgency = AlertUrgency.critical;
       } else if (isGreenPedLight) {
@@ -481,6 +547,9 @@ class DecisionEngine {
           urgency: urgency,
           isUltrasonicFused: useUltrasonic,
           isPriorityHazard: isStairs ||
+              isGroundDropHazard ||
+              isStreetBarrierHazard ||
+              isCrosswalk ||
               isRedPedLight ||
               isGreenPedLight ||
               turkishLabel == 'kapı' ||

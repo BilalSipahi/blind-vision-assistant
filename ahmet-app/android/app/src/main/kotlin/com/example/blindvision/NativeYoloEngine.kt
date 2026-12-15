@@ -28,9 +28,9 @@ import kotlin.math.roundToInt
  */
 class NativeYoloEngine(
     context: Context,
-    modelAssetPath: String = "assets/models/yolo11s_bv30_416.tflite",
-    labelAssetPath: String = "assets/models/labels_bv30.txt",
-    metaAssetPath: String? = "assets/models/bv30_meta.json",
+    modelAssetPath: String = "assets/models/yolo11s_bv40_416.tflite",
+    labelAssetPath: String = "assets/models/labels_bv40.txt",
+    metaAssetPath: String? = "assets/models/bv40_meta.json",
     private val confThreshold: Float = 0.28f,
     private val iouThreshold: Float = 0.45f,
     private val classAgnosticNms: Boolean = false,

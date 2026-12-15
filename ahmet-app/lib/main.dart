@@ -26,10 +26,10 @@ class BlindVisionApp extends StatelessWidget {
         brightness: Brightness.dark,
         scaffoldBackgroundColor: Colors.black,
         colorScheme: const ColorScheme.dark(
-          primary: Color(0xFFFFD600),
+          primary: Color(0xFF00E5FF),
           onPrimary: Colors.black,
-          secondary: Color(0xFF00E676),
-          surface: Color(0xFF121212),
+          secondary: Color(0xFFFFD600),
+          surface: Color(0xFF0E1116),
         ),
         useMaterial3: true,
       ),

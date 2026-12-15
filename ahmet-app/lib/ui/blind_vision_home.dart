@@ -726,18 +726,49 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     }
   }
 
-  /// Ses Açma tuşu -> Tek basışta %100 çevrimdışı "Etrafımda ne var?" özeti okur.
+  /// Tek dokunuşla son anonsu veya aktif modun özetini tekrarlar (Bilal Flutter üst HUD butonu).
+  Future<void> _repeatLastAnnouncement() async {
+    final text = _statusBanner.trim().isNotEmpty
+        ? _statusBanner
+        : _mode.spokenAnnouncement;
+    if (widget.autoStartPlatformServices) {
+      unawaited(_haptics.triggerModeSwitch());
+      await _audioCoordinator.speak(
+        text,
+        priority: AudioPriority.userInteraction,
+      );
+    }
+  }
+
+  /// "Şimdi Oku" (Bilal Compose butonu) + Ses Açma tuşu -> Cooldown beklemeden anlık özet okur.
   Future<void> _speakQuickSceneOverview() async {
-    final summary = _decisionEngine.buildDetailedSceneDescription(
-      detections: _visionPipeline.latestDetections,
-      depthSummary: _visionPipeline.latestDepthSummary,
-      sensorReading: _sensorManager.latestReading,
-      ocrRawText: _visionPipeline.latestOcrRawText,
-      currentAddress: _locationService.snapshot.address,
-      includeAddress: false,
-    );
+    final String summary;
+    if (_mode == AppMode.currencyRecognition) {
+      final eval = _currencyVisionEngine.evaluate(
+        detections: _detections,
+        ocrRawText: _visionPipeline.latestOcrRawText,
+      );
+      summary = eval.items.isNotEmpty
+          ? eval.summaryText
+          : 'Kamera önünde henüz Türk lirası algılanmadı. Paraları kameraya yaklaştır.';
+    } else if (_mode == AppMode.textReading) {
+      final raw = _visionPipeline.latestOcrRawText.trim();
+      summary = raw.isNotEmpty
+          ? 'Okunan metin: $raw'
+          : 'Henüz okunabilir metin algılanmadı.';
+    } else {
+      summary = _decisionEngine.buildDetailedSceneDescription(
+        detections: _visionPipeline.latestDetections,
+        depthSummary: _visionPipeline.latestDepthSummary,
+        sensorReading: _sensorManager.latestReading,
+        ocrRawText: _visionPipeline.latestOcrRawText,
+        currentAddress: _locationService.snapshot.address,
+        includeAddress: false,
+      );
+    }
     if (mounted) setState(() => _statusBanner = summary);
     if (widget.autoStartPlatformServices) {
+      unawaited(_haptics.triggerModeSwitch());
       await _audioCoordinator.speak(
         summary,
         priority: AudioPriority.userInteraction,
@@ -1143,137 +1174,211 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   @override
   Widget build(BuildContext context) {
     final cameraController = _visionPipeline.cameraController;
+    final accent = _mode.accentColor;
     final isCritical =
         _activeAlert?.urgency == AlertUrgency.critical || _isDropBeaconActive;
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
-        child: Stack(
-          fit: StackFit.expand,
+        child: Column(
           children: <Widget>[
-            // 1. %100 GÖZSÜZ TAM EKRAN ETKİLEŞİM YÜZEYİ (SIFIR BUTON — NEREYE DOKUNURSAN AYNI!)
-            //    - Uzun basma / Ses Kısma / Kulaklık tuşu : Sesli Komut (Her şeyi yönetir)
-            //    - 2x Dokunma veya Sağa/Sola Kaydırma     : Mod değiştir (4 çevrimdışı mod)
-            //    - 3x Dokunma                             : Sesli onaylı Fener
-            //    - Yukarı Kaydırma                        : Hızlı "Neredeyim?" konum oku
-            //    - Aşağı Kaydırma                         : Anında Sustur / Devam Et
-            Semantics(
-              label:
-                  'BlindVision tam ekran gözsüz arayüz. Aktif mod: ${_mode.title}. '
-                  'Sesli komut için herhangi bir yere uzun bas veya ses kısma tuşuna bas. '
-                  'Mod için iki kez dokun veya yana kaydır. Konum için yukarı, susturmak için aşağı kaydır. '
-                  'Fener için üç kez dokun.',
-              child: GestureDetector(
-                key: const Key('eyes_free_surface'),
-                behavior: HitTestBehavior.opaque,
-                onTap: _handleScreenTap,
-                onLongPress: _startPushToTalk,
-                onHorizontalDragEnd: _handleHorizontalSwipe,
-                onVerticalDragEnd: _handleVerticalSwipe,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: <Widget>[
-                    if (cameraController != null &&
-                        cameraController.value.isInitialized)
-                      _buildAlignedCameraAndOverlay(cameraController)
-                    else
+            // 1. BİLAL FLUTTER ÜST HUD: Aktif mod ikonu + başlık + sensör durumu + Tekrarla / Sustur
+            _buildTopHud(accent),
+
+            // 2. ORTA CANLI KAMERA ALANI + KUTU OVERLAY + BİLAL COMPOSE TELEMETRİ HUD + TAM GÖZSÜZ HAREKETLER
+            Expanded(
+              child: _buildCameraViewport(
+                cameraController: cameraController,
+                accent: accent,
+                isCritical: isCritical,
+              ),
+            ),
+
+            // 3. BİLAL HİBRİT ALT PANEL: Canlı Durum Kartı + 'Şimdi Oku' & 'Sesli Asistan' + 4 Büyük Mod Sekmesi
+            _buildBottomPanel(accent: accent, isCritical: isCritical),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopHud(Color accent) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: const BoxDecoration(
+        color: Color(0xFF0E1116),
+        border: Border(
+          bottom: BorderSide(color: Color(0xFF232A36), width: 1.2),
+        ),
+      ),
+      child: StreamBuilder<SensorConnectionState>(
+        stream: _sensorManager.stateStream,
+        initialData: _sensorManager.state,
+        builder: (context, sensorSnap) {
+          final reading = sensorSnap.data?.latestReading;
+          final bool sensorConnected = reading != null && reading.isValid;
+          final String sensorText = sensorConnected
+              ? 'Ultrasonik: ${reading.filteredCm} cm'
+              : (sensorSnap.data?.shortSummary ?? 'Kamera Modu');
+
+          return Row(
+            children: <Widget>[
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  label: 'Aktif mod: ${_mode.title}. $sensorText',
+                  child: Row(
+                    children: <Widget>[
                       Container(
-                        color: Colors.black,
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.all(24),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: accent, width: 1.5),
+                        ),
+                        child: Icon(_mode.icon, color: accent, size: 22),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
                         child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            Icon(
-                              _isListening ? Icons.mic : Icons.visibility,
-                              color: _isListening
-                                  ? const Color(0xFFFF1744)
-                                  : const Color(0xFFFFD600),
-                              size: 76,
-                            ),
-                            const SizedBox(height: 16),
                             Text(
-                              _cameraError ?? 'BlindVision Gözsüz Rehber Hazır',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 19,
+                              _mode.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: accent,
+                                fontSize: 16,
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    if (isCritical)
-                      IgnorePointer(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                              color: const Color(0xFFFF1744),
-                              width: 8,
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (_isListening)
-                      IgnorePointer(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                              color: const Color(0xFFFFD600),
-                              width: 8,
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 24,
-                              vertical: 16,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.85),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: const Color(0xFFFFD600),
-                                width: 2,
-                              ),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
+                            const SizedBox(height: 2),
+                            Row(
                               children: <Widget>[
-                                Icon(
-                                  Icons.mic,
-                                  color: Color(0xFFFF1744),
-                                  size: 34,
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: sensorConnected
+                                        ? const Color(0xFF00E676)
+                                        : Colors.amberAccent,
+                                  ),
                                 ),
-                                SizedBox(width: 10),
-                                Text(
-                                  'DİNLENİYOR...',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w900,
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    _isMuted ? 'SESSİZ • $sensorText' : sensorText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
-                          ),
+                          ],
                         ),
                       ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_isTorchOn)
+                const Padding(
+                  padding: EdgeInsets.only(right: 4),
+                  child: Icon(
+                    Icons.flashlight_on_rounded,
+                    color: Color(0xFFFFD600),
+                    size: 20,
+                  ),
+                ),
+              IconButton(
+                key: const Key('btn_replay_announcement'),
+                tooltip: 'Son anonsu tekrarla',
+                onPressed: _repeatLastAnnouncement,
+                icon: const Icon(Icons.replay_rounded, color: Colors.white),
+              ),
+              IconButton(
+                key: const Key('btn_toggle_mute'),
+                tooltip: _isMuted ? 'Sesi aç' : 'Sesi kapat',
+                onPressed: () => unawaited(_toggleMute()),
+                icon: Icon(
+                  _isMuted
+                      ? Icons.volume_off_rounded
+                      : Icons.volume_up_rounded,
+                  color: _isMuted ? Colors.redAccent : accent,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCameraViewport({
+    required CameraController? cameraController,
+    required Color accent,
+    required bool isCritical,
+  }) {
+    return Semantics(
+      label:
+          'BlindVision kamera alanı. Aktif mod: ${_mode.title}. '
+          'Sesli komut için uzun bas, mod için çift dokun veya yana kaydır, '
+          'fener için üç kez dokun, konum için yukarı, susturmak için aşağı kaydır.',
+      child: GestureDetector(
+        key: const Key('eyes_free_surface'),
+        behavior: HitTestBehavior.opaque,
+        onTap: _handleScreenTap,
+        onLongPress: _startPushToTalk,
+        onHorizontalDragEnd: _handleHorizontalSwipe,
+        onVerticalDragEnd: _handleVerticalSwipe,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (cameraController != null && cameraController.value.isInitialized)
+              _buildAlignedCameraAndOverlay(cameraController)
+            else
+              Container(
+                color: Colors.black,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(
+                      _isListening ? Icons.mic_rounded : _mode.icon,
+                      color: _isListening ? const Color(0xFFFF1744) : accent,
+                      size: 68,
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      _cameraError ?? 'BlindVision Hazır • ${_mode.title}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ),
 
-            // 2. SALT-OKUNUR (DOKUNULMAZ) ÜST DURUM BANDI + 3B YÖN RADARI
-            //    Gören refakatçi / sunum için bilgi gösterir; dokunmaları ASLA engellemez.
+            // Bilal Compose Sol Üst Telemetri Kartı (FPS • Tespit Sayısı • 3B Kulaklık) + Yön Radarı
             Positioned(
-              top: 8,
-              left: 12,
-              right: 12,
+              top: 10,
+              left: 10,
+              right: 10,
               child: IgnorePointer(
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     StreamBuilder<AudioOutputMode>(
@@ -1282,69 +1387,43 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
                       builder: (context, audioSnap) {
                         final headphones =
                             audioSnap.data == AudioOutputMode.headphones3D;
-                        return StreamBuilder<SensorConnectionState>(
-                          stream: _sensorManager.stateStream,
-                          initialData: _sensorManager.state,
-                          builder: (context, sensorSnap) {
-                            final sensorText =
-                                sensorSnap.data?.shortSummary ?? 'Kamera Modu';
-                            return Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
+                        return Container(
+                          key: const Key('telemetry_hud_card'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.74),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: accent.withValues(alpha: 0.7),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                headphones
+                                    ? Icons.headphones_rounded
+                                    : Icons.volume_up_rounded,
+                                color: headphones
+                                    ? const Color(0xFF00E676)
+                                    : accent,
+                                size: 16,
                               ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.80),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: _isMuted
-                                      ? Colors.white38
-                                      : (headphones
-                                          ? const Color(0xFF00E676)
-                                          : const Color(0xFFFFD600)),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${_fps.toStringAsFixed(0)} FPS • Tespit: ${_detections.length} • ${headphones ? '3B Kulaklık' : 'Hoparlör'}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              child: Row(
-                                children: <Widget>[
-                                  Icon(
-                                    _isMuted
-                                        ? Icons.volume_off
-                                        : (headphones
-                                            ? Icons.headphones
-                                            : Icons.volume_up),
-                                    color: _isMuted
-                                        ? Colors.white54
-                                        : (headphones
-                                            ? const Color(0xFF00E676)
-                                            : const Color(0xFFFFD600)),
-                                    size: 18,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      _isMuted
-                                          ? 'SESSİZ • $sensorText'
-                                          : '${headphones ? '3B Kulaklık' : 'Hoparlör'} • $sensorText • ${_fps.toStringAsFixed(0)} FPS',
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  if (_isTorchOn) ...<Widget>[
-                                    const SizedBox(width: 6),
-                                    const Icon(
-                                      Icons.flashlight_on,
-                                      color: Color(0xFFFFD600),
-                                      size: 16,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            );
-                          },
+                            ],
+                          ),
                         );
                       },
                     ),
@@ -1358,104 +1437,254 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
               ),
             ),
 
-            // 3. SALT-OKUNUR (DOKUNULMAZ) ALT YÜKSEK KONTRASTLI ALTYAZI BANDI
-            //    Hiçbir küçük buton yok — ekranın bu alanı da sesli komut/hareketleri alır!
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: IgnorePointer(
+            if (isCritical)
+              IgnorePointer(
                 child: Container(
-                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.88),
-                    borderRadius: BorderRadius.circular(18),
                     border: Border.all(
-                      color: isCritical
-                          ? const Color(0xFFFF1744)
-                          : const Color(0xFFFFD600),
-                      width: 2,
+                      color: const Color(0xFFFF1744),
+                      width: 6,
                     ),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: <Widget>[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFD600),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              _mode.title,
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontWeight: FontWeight.w900,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                          StreamBuilder<SensorConnectionState>(
-                            stream: _sensorManager.stateStream,
-                            initialData: _sensorManager.state,
-                            builder: (context, snap) {
-                              final reading = snap.data?.latestReading;
-                              final distLabel = reading != null && reading.isValid
-                                  ? '${reading.filteredCm} cm'
-                                  : (_activeAlert != null
-                                      ? '~${_activeAlert!.distanceCm} cm'
-                                      : 'Sesli Kontrol');
-                              return Text(
-                                distLabel,
-                                style: TextStyle(
-                                  color: isCritical
-                                      ? const Color(0xFFFF5252)
-                                      : const Color(0xFF00E676),
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 14,
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          _isListening && _lastTranscript.isNotEmpty
-                              ? 'Komut: "$_lastTranscript"'
-                              : _statusBanner,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Uzun Bas / Ses Kısma: Komut • 2x Dokun / Yana Kaydır: Mod • Yukarı: Konum • Aşağı: Sustur',
-                        style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
                   ),
                 ),
               ),
-            ),
+
+            if (_isListening)
+              IgnorePointer(
+                child: Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: const Color(0xFFFFD600),
+                      width: 6,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.88),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: const Color(0xFFFFD600),
+                        width: 2,
+                      ),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          Icons.mic_rounded,
+                          color: Color(0xFFFF1744),
+                          size: 32,
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'DİNLENİYOR...',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildBottomPanel({
+    required Color accent,
+    required bool isCritical,
+  }) {
+    final borderAccent = isCritical ? const Color(0xFFFF1744) : accent;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: const BoxDecoration(
+        color: Color(0xFF0E1116),
+        border: Border(
+          top: BorderSide(color: Color(0xFF232A36), width: 1.5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          // Canlı Durum / Uyarı Kartı (Bilal Flutter stili)
+          Semantics(
+            liveRegion: true,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: const Color(0xFF171C24),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: borderAccent.withValues(alpha: 0.75),
+                  width: 1.6,
+                ),
+              ),
+              child: Text(
+                _isListening && _lastTranscript.isNotEmpty
+                    ? 'Komut: "$_lastTranscript"'
+                    : _statusBanner,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  height: 1.28,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // Bilal Compose Hızlı Erişim Butonları: 'Şimdi Oku' + 'Sesli Asistan'
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: SizedBox(
+                  height: 52,
+                  child: Semantics(
+                    button: true,
+                    label:
+                        'Şimdi Oku. Bekleme süresi olmadan önünüzdeki sahneyi veya parayı hemen özetler.',
+                    child: ElevatedButton.icon(
+                      key: const Key('btn_read_now'),
+                      onPressed: () => unawaited(_speakQuickSceneOverview()),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFFFD600),
+                        foregroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: const BorderSide(color: Colors.white, width: 1.5),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.record_voice_over_rounded, size: 20),
+                      label: const Text(
+                        'Şimdi Oku',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 52,
+                  child: Semantics(
+                    button: true,
+                    label:
+                        'Sesli Asistan. Rota, konum, fener, sensör veya çevre sorusu sormak için dokunun.',
+                    child: ElevatedButton.icon(
+                      key: const Key('btn_voice_assistant'),
+                      onPressed: () => unawaited(_startPushToTalk()),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _isListening
+                            ? const Color(0xFFFF1744)
+                            : const Color(0xFF1A202B),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(
+                            color: _isListening ? Colors.white : accent,
+                            width: 1.6,
+                          ),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: Icon(
+                        _isListening ? Icons.stop_rounded : Icons.mic_rounded,
+                        size: 20,
+                        color: _isListening ? Colors.white : accent,
+                      ),
+                      label: Text(
+                        _isListening ? 'Dinleniyor' : 'Sesli Asistan',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Bilal Flutter Alt 4 Mod Sekmesi (Nesne | Detaylı | Metin | Para)
+          Row(
+            children: AppMode.values.map((mode) {
+              final bool selected = mode == _mode;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Semantics(
+                    selected: selected,
+                    button: true,
+                    label: mode.title,
+                    child: InkWell(
+                      key: Key('mode_tab_${mode.name}'),
+                      borderRadius: BorderRadius.circular(13),
+                      onTap: () => unawaited(_switchToMode(mode)),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? mode.accentColor
+                              : const Color(0xFF1A202B),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: selected ? mode.accentColor : Colors.white24,
+                            width: 1.4,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              mode.icon,
+                              size: 22,
+                              color: selected ? Colors.black : Colors.white,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              mode.shortLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: selected ? Colors.black : Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(growable: false),
+          ),
+        ],
       ),
     );
   }

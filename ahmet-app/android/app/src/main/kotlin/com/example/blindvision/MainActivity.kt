@@ -62,11 +62,11 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "initialize" -> {
                     val modelPath = call.argument<String>("modelPath")
-                        ?: "assets/models/yolo11s_bv30_416.tflite"
+                        ?: "assets/models/yolo11s_bv40_416.tflite"
                     val labelPath = call.argument<String>("labelPath")
-                        ?: "assets/models/labels_bv30.txt"
+                        ?: "assets/models/labels_bv40.txt"
                     val metaPath = call.argument<String>("metaPath")
-                        ?: "assets/models/bv30_meta.json"
+                        ?: "assets/models/bv40_meta.json"
                     val depthModelPath = call.argument<String>("depthModelPath")
                         ?: "assets/models/midas_v21_small_256.tflite"
 
