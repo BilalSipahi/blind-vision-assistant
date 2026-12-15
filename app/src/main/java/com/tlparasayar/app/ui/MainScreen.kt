@@ -145,7 +145,11 @@ fun MainScreen(viewModel: MoneyViewModel) {
 
         GuideFrameOverlay()
 
-        DetectionOverlay(trackedBanknotes = uiState.trackedBanknotes)
+        DetectionOverlay(
+            trackedBanknotes = uiState.trackedBanknotes,
+            sourceWidth = uiState.sourceWidth,
+            sourceHeight = uiState.sourceHeight
+        )
 
         Column(
             modifier = Modifier
@@ -156,7 +160,9 @@ fun MainScreen(viewModel: MoneyViewModel) {
                 isFlashEnabled = uiState.isFlashEnabled,
                 isTtsEnabled = uiState.isTtsEnabled,
                 isAutoHoldEnabled = uiState.isAutoHoldEnabled,
+                isInitializing = uiState.isInitializing,
                 isCoinOcrMode = uiState.isCoinOcrMode,
+                coinEngineLabel = uiState.coinEngineLabel,
                 inferenceTimeMs = uiState.inferenceTimeMs,
                 onToggleFlash = viewModel::toggleFlash,
                 onToggleTts = viewModel::toggleTts,
@@ -291,9 +297,26 @@ private fun GuideFrameOverlay() {
 }
 
 @Composable
-private fun DetectionOverlay(trackedBanknotes: List<TrackedBanknote>) {
+private fun DetectionOverlay(
+    trackedBanknotes: List<TrackedBanknote>,
+    sourceWidth: Int,
+    sourceHeight: Int
+) {
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
+
+    // PreviewView ScaleType.FILL_CENTER ile tam eşleşen AR koordinat dönüşümü
+    fun mapNormPoint(nx: Float, ny: Float, viewW: Float, viewH: Float): Pair<Float, Float> {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || viewW <= 0f || viewH <= 0f) {
+            return (nx * viewW) to (ny * viewH)
+        }
+        val scale = maxOf(viewW / sourceWidth.toFloat(), viewH / sourceHeight.toFloat())
+        val scaledW = sourceWidth * scale
+        val scaledH = sourceHeight * scale
+        val offsetX = (viewW - scaledW) / 2f
+        val offsetY = (viewH - scaledH) / 2f
+        return (offsetX + nx * scaledW) to (offsetY + ny * scaledH)
+    }
 
     Box(
         modifier = Modifier
@@ -306,10 +329,10 @@ private fun DetectionOverlay(trackedBanknotes: List<TrackedBanknote>) {
 
             for (note in trackedBanknotes) {
                 val box = note.boundingBox
-                val left = box.left * w
-                val top = box.top * h
-                val boxW = (box.right - box.left) * w
-                val boxH = (box.bottom - box.top) * h
+                val (left, top) = mapNormPoint(box.left, box.top, w, h)
+                val (right, bottom) = mapNormPoint(box.right, box.bottom, w, h)
+                val boxW = (right - left).coerceAtLeast(2f)
+                val boxH = (bottom - top).coerceAtLeast(2f)
 
                 val strokeColor = if (note.isConfirmed) ConfirmedGreen else VerifyingYellow
                 val strokeStyle = if (note.isConfirmed) {
@@ -340,10 +363,13 @@ private fun DetectionOverlay(trackedBanknotes: List<TrackedBanknote>) {
 
         if (canvasSize.width > 0 && canvasSize.height > 0) {
             val tagOffsetPx = with(density) { 28.dp.roundToPx() }
+            val vw = canvasSize.width.toFloat()
+            val vh = canvasSize.height.toFloat()
             for (note in trackedBanknotes) {
-                val xPx = (note.boundingBox.left * canvasSize.width).roundToInt()
+                val (mappedL, mappedT) = mapNormPoint(note.boundingBox.left, note.boundingBox.top, vw, vh)
+                val xPx = mappedL.roundToInt()
                     .coerceIn(0, (canvasSize.width - 120).coerceAtLeast(0))
-                val yPx = ((note.boundingBox.top * canvasSize.height).roundToInt() - tagOffsetPx)
+                val yPx = (mappedT.roundToInt() - tagOffsetPx)
                     .coerceAtLeast(0)
 
                 val bgColor = if (note.isConfirmed) ConfirmedGreen else VerifyingYellow
@@ -377,7 +403,9 @@ private fun TopControlBar(
     isFlashEnabled: Boolean,
     isTtsEnabled: Boolean,
     isAutoHoldEnabled: Boolean,
+    isInitializing: Boolean,
     isCoinOcrMode: Boolean,
+    coinEngineLabel: String,
     inferenceTimeMs: Long,
     onToggleFlash: () -> Unit,
     onToggleTts: () -> Unit,
@@ -414,7 +442,13 @@ private fun TopControlBar(
                         )
                     }
                 }
-                if (isCoinOcrMode) {
+                val subtitleText = when {
+                    isInitializing -> "Yapay zeka modelleri yükleniyor..."
+                    coinEngineLabel.isNotBlank() -> coinEngineLabel
+                    isCoinOcrMode -> "Madeni paralar: Yazı yüzü okuma aktif"
+                    else -> ""
+                }
+                if (subtitleText.isNotBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -423,13 +457,13 @@ private fun TopControlBar(
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = null,
-                            tint = VerifyingYellow,
+                            tint = if (isCoinOcrMode || isInitializing) VerifyingYellow else ConfirmedGreen,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "Madeni paralar: Yazı yüzü okuma aktif",
+                            text = subtitleText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = VerifyingYellow,
+                            color = if (isCoinOcrMode || isInitializing) VerifyingYellow else ConfirmedGreen,
                             fontSize = 10.sp
                         )
                     }
@@ -601,7 +635,7 @@ private fun BottomSummaryCard(
                 val remainingSec = ((1f - uiState.holdProgress) * 3.5f).coerceAtLeast(0f)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = String.format("Sabit tutuluyor: %.1f sn sonra kasaya eklenecek", remainingSec),
+                        text = String.format(Locale("tr", "TR"), "Sabit tutuluyor: %.1f sn sonra kasaya eklenecek", remainingSec),
                         style = MaterialTheme.typography.labelSmall,
                         color = VerifyingYellow,
                         fontWeight = FontWeight.SemiBold

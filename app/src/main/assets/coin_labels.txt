@@ -1,0 +1,5 @@
+﻿10_kurus
+1_tl
+25_kurus
+5_kurus
+50_kurus

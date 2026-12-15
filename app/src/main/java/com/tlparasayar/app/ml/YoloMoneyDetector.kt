@@ -15,6 +15,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -132,6 +134,10 @@ class YoloMoneyDetector(
 
         fillInputBufferNchw(scaledBitmap)
 
+        val candidates = parseOutputTensor()
+        val nmsDetections = applyAgnosticNms(candidates)
+        val finalDetections = filterFalsePositiveBanknotes(rotatedBitmap, nmsDetections)
+
         if (scaledBitmap !== rotatedBitmap && scaledBitmap !== bitmap) {
             scaledBitmap.recycle()
         }
@@ -139,13 +145,113 @@ class YoloMoneyDetector(
             rotatedBitmap.recycle()
         }
 
-        interpreter?.run(inputBuffer, outputBuffer)
-
-        val candidates = parseOutputTensor()
-        val finalDetections = applyAgnosticNms(candidates)
         val elapsedMs = SystemClock.elapsedRealtime() - startMs
 
         return finalDetections to elapsedMs
+    }
+
+    /**
+     * Para-dışı nesne reddi (el/cilt, düz masa yansıması, aşırı ince/dev kutular).
+     * Turuncu 50 TL (Cb~82) ve filigran krem şeridi (Cr~138) ile çakışmayan YCrCb sınırları kullanılır.
+     */
+    private fun filterFalsePositiveBanknotes(
+        uprightBitmap: Bitmap,
+        detections: List<RawDetection>
+    ): List<RawDetection> {
+        if (detections.isEmpty()) return detections
+        val fw = uprightBitmap.width
+        val fh = uprightBitmap.height
+        if (fw < 32 || fh < 32) return detections
+
+        val kept = ArrayList<RawDetection>(detections.size)
+        for (det in detections) {
+            val box = det.boundingBox
+            val bwPx = box.width * fw
+            val bhPx = box.height * fh
+            if (bwPx < MIN_BANKNOTE_PX || bhPx < MIN_BANKNOTE_PX) continue
+            if (box.area > MAX_BANKNOTE_AREA) continue
+            val aspect = max(bwPx, bhPx) / max(min(bwPx, bhPx), 1f)
+            if (aspect > MAX_BANKNOTE_ASPECT) continue
+
+            val (texEnergy, skinRatio) = analyzeCropTextureAndSkin(uprightBitmap, box)
+            // Düz/dokusuz masa, duvar veya tek renkli kart yansımalarını ele
+            if (texEnergy < MIN_TEXTURE_ENERGY && det.confidence < 0.88f) continue
+            // Pürüzsüz insan teni (el/bilek) kutularını ele (turuncu 50 TL'yi korur)
+            if (det.confidence < 0.86f && texEnergy < 10.0f && skinRatio >= 0.42f) continue
+
+            kept.add(det)
+        }
+        return kept
+    }
+
+    private fun analyzeCropTextureAndSkin(
+        bitmap: Bitmap,
+        box: BoundingBox
+    ): Pair<Float, Float> {
+        val fw = bitmap.width
+        val fh = bitmap.height
+        val x0 = (box.left * fw).toInt().coerceIn(0, fw - 1)
+        val y0 = (box.top * fh).toInt().coerceIn(0, fh - 1)
+        val x1 = (box.right * fw).toInt().coerceIn(x0 + 1, fw)
+        val y1 = (box.bottom * fh).toInt().coerceIn(y0 + 1, fh)
+        val cw = x1 - x0
+        val ch = y1 - y0
+        if (cw < 8 || ch < 8) return 0f to 0f
+
+        val mx = (cw * 0.08f).toInt().coerceAtLeast(1)
+        val my = (ch * 0.08f).toInt().coerceAtLeast(1)
+        val ix0 = (x0 + mx).coerceAtMost(x1 - 2)
+        val iy0 = (y0 + my).coerceAtMost(y1 - 2)
+        val iw = (x1 - mx - ix0).coerceAtLeast(2)
+        val ih = (y1 - my - iy0).coerceAtLeast(2)
+
+        val gridW = 48
+        val gridH = 36
+        val gray = FloatArray(gridW * gridH)
+        var skinCount = 0
+        val total = gridW * gridH
+
+        for (gy in 0 until gridH) {
+            val sy = iy0 + (gy * ih) / gridH
+            for (gx in 0 until gridW) {
+                val sx = ix0 + (gx * iw) / gridW
+                val px = bitmap.getPixel(sx, sy)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+
+                val yVal = 0.299f * r + 0.587f * g + 0.114f * b
+                val cr = 128f + 0.713f * (r - yVal)
+                val cb = 128f + 0.564f * (b - yVal)
+                gray[gy * gridW + gx] = yVal
+                if (yVal > 60f && cr in 141f..168f && cb in 92f..126f) {
+                    skinCount++
+                }
+            }
+        }
+
+        // Sobel gradyan büyüklüğü ortalaması (baskı dokusu)
+        var gradSum = 0f
+        var gradCnt = 0
+        for (gy in 1 until gridH - 1) {
+            for (gx in 1 until gridW - 1) {
+                val idx = gy * gridW + gx
+                val sobelX = (
+                    -gray[idx - gridW - 1] + gray[idx - gridW + 1]
+                        - 2f * gray[idx - 1] + 2f * gray[idx + 1]
+                        - gray[idx + gridW - 1] + gray[idx + gridW + 1]
+                    ) / 4f
+                val sobelY = (
+                    -gray[idx - gridW - 1] - 2f * gray[idx - gridW] - gray[idx - gridW + 1]
+                        + gray[idx + gridW - 1] + 2f * gray[idx + gridW] + gray[idx + gridW + 1]
+                    ) / 4f
+                gradSum += hypot(sobelX.toDouble(), sobelY.toDouble()).toFloat()
+                gradCnt++
+            }
+        }
+        val texEnergy = if (gradCnt > 0) gradSum / gradCnt else 0f
+        val skinRatio = skinCount.toFloat() / total.toFloat()
+        return texEnergy to skinRatio
     }
 
     private fun rotateBitmapIfNeeded(source: Bitmap, rotationDegrees: Int): Bitmap {
@@ -316,5 +422,9 @@ class YoloMoneyDetector(
         private const val NUM_BOXES = 8400
         private const val CONFIDENCE_THRESHOLD = 0.75f
         private const val NMS_IOU_THRESHOLD = 0.45f
+        private const val MIN_BANKNOTE_PX = 32f
+        private const val MAX_BANKNOTE_AREA = 0.85f
+        private const val MAX_BANKNOTE_ASPECT = 3.4f
+        private const val MIN_TEXTURE_ENERGY = 4.5f
     }
 }

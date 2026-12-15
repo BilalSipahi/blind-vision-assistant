@@ -103,8 +103,12 @@ data class CountBatchEntry(
  * Immutable UI state consumed by Compose screens.
  */
 data class MoneyUiState(
+    val isInitializing: Boolean = true,
     val isDemoMode: Boolean = false,
     val isCoinOcrMode: Boolean = false,
+    val coinEngineLabel: String = "",
+    val sourceWidth: Int = 0,
+    val sourceHeight: Int = 0,
     val trackedBanknotes: List<TrackedBanknote> = emptyList(),
     val instantTotal: Double = 0.0,
     val registerTotal: Double = 0.0,

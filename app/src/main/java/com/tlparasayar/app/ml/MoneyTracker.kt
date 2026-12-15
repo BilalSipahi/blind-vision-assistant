@@ -115,9 +115,9 @@ class MoneyTracker {
             }
         }
 
-        // Return only currently visible tracks (missedFrames == 0) for overlay & totals
+        // Return visible tracks with 2-frame flicker grace so single missed frames do not reset 3.5s hold
         return tracks
-            .filter { it.missedFrames == 0 }
+            .filter { it.missedFrames <= VISIBLE_GRACE_FRAMES }
             .map { track ->
                 val (confirmed, votes) = track.evaluate()
                 TrackedBanknote(
@@ -142,8 +142,9 @@ class MoneyTracker {
 
     companion object {
         private const val TRACK_IOU_THRESHOLD = 0.40f
-        private const val VOTE_WINDOW_SIZE = 8
-        private const val REQUIRED_VOTES = 6
-        private const val MAX_MISSED_FRAMES = 10
+        private const val VOTE_WINDOW_SIZE = 6
+        private const val REQUIRED_VOTES = 4
+        private const val VISIBLE_GRACE_FRAMES = 2
+        private const val MAX_MISSED_FRAMES = 8
     }
 }

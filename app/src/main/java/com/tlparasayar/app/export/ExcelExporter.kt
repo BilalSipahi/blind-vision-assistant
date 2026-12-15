@@ -206,10 +206,11 @@ class ExcelExporter(private val context: Context) {
                         .append("</t></is></c>\n")
                 }
                 is CellVal.Number -> {
-                    val numStr = if (cellVal.value % 1.0 == 0.0) {
-                        cellVal.value.roundToLong().toString()
+                    val rounded = (cellVal.value * 100.0).roundToLong() / 100.0
+                    val numStr = if (rounded % 1.0 == 0.0) {
+                        rounded.roundToLong().toString()
                     } else {
-                        cellVal.value.toString()
+                        String.format(Locale.US, "%.2f", rounded)
                     }
                     sb.append("      <c r=\"").append(cellRef)
                         .append("\" s=\"").append(styleId)
