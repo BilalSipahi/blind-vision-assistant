@@ -6,9 +6,11 @@ Bu klasör, BlindVision ekibindeki tüm geliştiricilerin (Flutter, Android Nati
 
 | Dosya | Açıklama |
 | :--- | :--- |
-| **`yolo11s_bv30_416.tflite`** *(Önerilen v3)* | **RTX 3050 Ti 2-turlu öz-eğitimli YOLO11s-BV30**, **30 odaklı Türkçe görme engelli sınıfı** (saf `merdiven`, **`yaya_kirmizi`**, **`yaya_yesil`**, `kapi`, `masa`, `sandalye`, `raf`, `dolap`, `trafik_isigi`, `insan`, araçlar vb.), `416×416` FP16 TFLite (**18.11 MB**) |
-| **`tr_currency_yolo11s_640.tflite`** *(TL Para Stage-1 v2)* | **Birleşik 12-Sınıflı Türk Lirası YOLO11s R2 (`640×640` FP16 TFLite, 18.12 MB)**: 6 madeni para (`5kr, 10kr, 25kr, 50kr, 1TL, 5TL`) + 6 banknot (`5..200 TL`) — 360°, LED parlaması, makro yakın çekim, video sekansı ve zor-negatif madenciliği ile eğitilmiş (`mAP50=%98.25`, `mAP50-95=%96.42`, `P=%95.81`) + `labels_tr_currency.txt` |
-| **`tr_currency_verifier_224.tflite`** *(TL Para Stage-2 YOLO Dışı)* | **YOLO Dışı `MobileNetV3-Large` Doğrulayıcı (`224×224` FP16 TFLite, 8.09 MB)**: 13 sınıf (`12 TL kupürü + NOT_MONEY`) — fare, kulaklık kutusu, masa dokusu gibi sahte alarmları eler (`ozgurshn/test` 180 gerçek banknotta hibrit **%100.0**, 107 rastgele negatifte **%0.93 FP**) + `labels_tr_currency_verifier.txt` |
+| **`yolo11s_bv40_416.tflite`** *(Önerilen v4 — Bilal YOLO Absorbe)* | **RTX 3050 Ti Bilal Öğretmen Damıtmalı Birleşik YOLO11s-BV40**, **40 odaklı Türkçe görme engelli sınıfı** (30 BV30 sınıfı + `origin/bilal:best_float32.tflite` modelinden absorbe edilen **`çukur`, `su birikintisi`, `bozuk yol`, `su kanalı`, `yaya geçidi`, `bariyer`, `yol engeli`, `el arabası`, `engel`, `yol dönüşü`**), `416×416` FP16 TFLite (**18.12 MB**) |
+| **`tr_currency_yolo11s_640.tflite`** *(TL Para Stage-1 v3 — Uzaklıktan Bağımsız)* | **Birleşik 12-Sınıflı Türk Lirası YOLO11s v3 (`640×640` FP16 TFLite, 18.12 MB)**: 6 madeni para (`5kr..5TL`) + 6 banknot (`5..200 TL`) — ölçekten bağımsız 15–85 cm uzak-yakın eğitim (uzaktaki `50 kr` → `10 kr` sapması giderildi) + `labels_tr_currency.txt` |
+| **`tr_currency_verifier_224.tflite`** *(TL Para Stage-2 v3 — YOLO Dışı)* | **YOLO Dışı `MobileNetV3-Large v3` Doğrulayıcı (`224×224` FP16 TFLite, 8.09 MB)**: 13 sınıf (`12 TL kupürü + NOT_MONEY`) — düşük çözünürlüklü uzak çekim bulanıklığı + `NOT_MONEY` %100.0 doğrulama reddi (`ozgurshn/test` **180/180 %100.0**, 107 rastgele negatif **%0.93 FP**) + `labels_tr_currency_verifier.txt` |
+| `labels_bv40.txt` / `bv40_meta.json` | `yolo11s_bv40_416.tflite` için 0–39 arası birebir sıralı 40 Türkçe sınıf etiketi, Bilal öğretmen damıtma raporu ve kalibre sınıf eşikleri (`per_class_thresholds`) |
+| `training/build_and_train_bv40_absorb_bilal.py` / `training/train_currency_v3_distance_proof.py` | Bilal'in 22 sınıflı GitHub YOLO modelini (`best_float32.tflite`) `BV40`'a absorbe eden ve uzaklıktan bağımsız Madeni Para v3 eğiten uçtan uca betikler |
 | `training/BlindVision_Currency_MultiArch_Colab.ipynb` | Google Colab (T4/A100) çok mimarili eğitim defteri (`YOLO11s/m` + `YOLOv8s` + `RT-DETR-L` + `MobileNetV3-Large` / `EfficientNetV2-B0` / `ConvNeXt-Atto`) |
 | `training/build_currency_v2_dataset.py` | Çok kaynaklı Türk Lirası + LED parlaması + video sekansı + zor negatif veri seti üreticisi |
 | `training/train_stage1_detectors.py` / `train_stage2_multiarch.py` / `round2_hardneg_mine_and_finetune.py` / `export_and_verify_currency_v2.py` | 5 farklı derin öğrenme mimarisini (`YOLO11s`, `YOLOv8s`, `MobileNetV3-Large`, `EfficientNetV2-B0`, `ConvNeXt-Atto`) RTX 3050 Ti'da eğiten, Tur 2 madencilik yapan ve FP16 TFLite'a aktaran uçtan uca betikler |
@@ -28,24 +30,22 @@ Bu klasör, BlindVision ekibindeki tüm geliştiricilerin (Flutter, Android Nati
 
 ## Model Teknik Özellikleri
 
-### v3 — `yolo11s_bv30_416.tflite` (Önerilen — Güncel Üretim Modeli)
-- **Görev:** Nesne Tespiti (`detect`, **30 odaklı Türkçe görme engelli sınıfı** — saf `merdiven`, **`yaya_kirmizi`**, **`yaya_yesil`**, `kapi`, `masa`, `sandalye`, `raf`, `dolap`, `trafik_isigi` vb.)
-- **Giriş Tensörü:** `[1, 416, 416, 3]` `float32`, `[0.0, 1.0]` normalize RGB (Letterbox 114/255 gri dolgu)
-- **Çıkış Tensörü:** `[1, 34, 3549]` (4 koordinat `cx, cy, w, h` + 30 sınıf olasılığı — 601 sınıflı OIV7 çıkışından **18× daha hafif**!)
-- **Önerilen Eşikler:** `bv30_meta.json` içindeki `per_class_thresholds` (`merdiven: 0.52`, `yaya_kirmizi/yaya_yesil: 0.40`, `masa/kapi/raf: 0.28`, `insan: 0.36`, `iouThreshold = 0.45`)
-- **Doğrulanan Metrikler:** `merdiven mAP50: %58.9` (gerçek telefonda `%85.1`), `yaya_kirmizi mAP50: %99.8`, `yaya_yesil mAP50: %100.0`, 107 kör merdivensiz rastgele odada yanlış merdiven `%1.87` (2-kare onayıyla `~%0`), yanlış iç mekan yaya ışığı `%0`
-- **SHA-256:** `F1172FEDCBB48F8FE0636523D20339A872DFC158C0AB61DACC556329BD609D8D`
+### v4 — `yolo11s_bv40_416.tflite` (Önerilen — Bilal GitHub YOLO Absorbe Edilmiş Güncel Model)
+- **Görev:** Birleşik İç + Dış Mekan Engel Tespiti (**40 sınıf** = 30 BV30 sınıfı + Bilal'in `origin/bilal:best_float32.tflite` modelinden damıtılan 10 yeni dış mekan tehlikesi: `cukur`, `su_birikintisi`, `bozuk_yol`, `su_kanali`, `yaya_gecidi`, `bariyer`, `yol_engeli`, `el_arabasi`, `engel`, `yon_donus`)
+- **Giriş / Çıkış Tensörü:** `[1, 416, 416, 3]` `float32` RGB `[0..1]` → `[1, 44, 3549]`
+- **Önerilen Eşikler:** `bv40_meta.json` içindeki `per_class_thresholds` (`merdiven: 0.52`, `cukur/su_kanali/bozuk_yol/yaya_gecidi: 0.36`, `yaya_kirmizi/yaya_yesil: 0.40`)
+- **Doğrulanan Metrikler:** `Precision: %54.5`, gerçek ahşap merdiven `%74.3`, 107 kör iç mekan testinde yanlış merdiven **`1/107 (%0.93)`**, yanlış iç mekan dış-tehlike **`1/107 (%0.93)`**
+- **SHA-256:** `9B69500E9982905D2BEEDB5E05E21C9871B1E11613C002F0A3940D9FD637DA4F`
 
-### TL Para Tanıma v2 (3 Aşamalı Çok Mimarili Hibrit Motor) — `tr_currency_yolo11s_640.tflite` + `tr_currency_verifier_224.tflite`
-- **Stage-1 Birleşik Tespit (`tr_currency_yolo11s_640.tflite` — 18.12 MB, `YOLO11s R2`):**
-  - Giriş / Çıkış: `[1, 640, 640, 3]` → `[1, 16, 8400]` (12 sınıf: `coin_5, coin_10, coin_25, coin_50, coin_100, coin_500, banknote_5, banknote_10, banknote_20, banknote_50, banknote_100, banknote_200`)
-  - Metrikler: `mAP50: %98.25`, `mAP50-95: %96.42` (`YOLOv8s` `%93.60`'a karşı `+2.82%`), `Precision: %95.81`
-  - **SHA-256:** `62F365CCDA4F3A5A876CFB09FB869119AB5BEE59F6B033D2C5BD36974E6E3CF7`
-- **Stage-2 YOLO Dışı Doğrulayıcı (`tr_currency_verifier_224.tflite` — 8.09 MB, `MobileNetV3-Large R2`):**
-  - Giriş / Çıkış: `[1, 224, 224, 3]` `[0..1]` RGB (ImageNet normalizasyonu grafik içinde gömülü) → `[1, 13]` logits (`12 TL kupürü + NOT_MONEY`)
-  - Kıyaslanan 3 YOLO dışı mimari (`timm`): `MobileNetV3-Large` (`%99.16` val, **kazanan**), `EfficientNetV2-B0` (`%98.92`), `ConvNeXt-Atto` (`%98.43`)
-  - Uçtan uca TFLite doğrulaması: Görülmemiş 180 gerçek elde banknot (`ozgurshn/test`) **`180/180 (%100.0)`**, 107 görülmemiş rastgele internet fotoğrafında tek kare sahte alarm **`1/107 (%0.93)`**
-  - **SHA-256:** `41B9A728AC5DBE804D3FF31F891E365D274FF845E748285AC6220DD533A8CB46`
+### TL Para Tanıma v3 (Uzaklıktan Bağımsız 3 Aşamalı Çok Mimarili Hibrit Motor) — `tr_currency_yolo11s_640.tflite` + `tr_currency_verifier_224.tflite`
+- **Stage-1 Birleşik Tespit (`tr_currency_yolo11s_640.tflite` — 18.12 MB, `YOLO11s v3`):**
+  - Giriş / Çıkış: `[1, 640, 640, 3]` → `[1, 16, 8400]` (12 sınıf: `coin_5..coin_500`, `banknote_5..banknote_200`)
+  - Ölçekten bağımsız eğitim ile 15 cm–65 cm mesafe merdiveninde gerçek `50 kuruş` **sıfır `10 kuruş` sapması**
+  - **SHA-256:** `DAFE6AAB9443AE28D5DA669C2EBE1C4216D793539EC9553A2369FF4807A4F784`
+- **Stage-2 YOLO Dışı Doğrulayıcı (`tr_currency_verifier_224.tflite` — 8.09 MB, `MobileNetV3-Large v3`):**
+  - Giriş / Çıkış: `[1, 224, 224, 3]` `[0..1]` RGB (ImageNet normalizasyonu gömülü) → `[1, 13]` logits (`12 TL kupürü + NOT_MONEY`)
+  - Düşük çözünürlüklü uzak çekim doğrulaması: `val=%98.70`, `NOT_MONEY=%100.0`, 180 görülmemiş gerçek banknot (`ozgurshn/test`) **`180/180 (%100.0)`**, 107 rastgele negatif **`1/107 (%0.93)`**
+  - **SHA-256:** `9081043446437F3DB65466CA4F19AE037149FAECFD38DA8B77FFC096EE5F9CD7`
 
 ### v2 — `yolov8n_oiv7_416.tflite` (Geriye Dönük)
 - **Görev:** Nesne Tespiti (`detect`, 601 sınıf — merdiven, kapı, masa, raf dahil)
