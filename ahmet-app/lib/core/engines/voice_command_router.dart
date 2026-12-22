@@ -1,5 +1,8 @@
+import '../../features/lost_item/domain/item_detector.dart';
+import '../../features/lost_item/domain/item_query_parser.dart';
 import '../../services/location/location_navigation_service.dart';
 import '../models/app_mode.dart';
+import '../text/turkish_text.dart';
 import 'lost_item_catalog.dart';
 
 /// %100 Gözsüz (Eyes-Free) kullanım için tüm uygulama işlevlerini görsel menüye
@@ -24,6 +27,7 @@ enum VoiceCommandType {
   describeScene,
   findLostItem,
   stopLostItemSearch,
+  listSearchableItems,
   whichMode,
   torchOn,
   torchOff,
@@ -43,6 +47,7 @@ class ParsedVoiceCommand {
     this.targetMode,
     this.lostItem,
     this.lostItemSupported = false,
+    this.itemQuery,
     this.originalText = '',
   });
 
@@ -55,6 +60,9 @@ class ParsedVoiceCommand {
 
   /// Aranan eşya model tarafından tanınıyor mu?
   final bool lostItemSupported;
+
+  /// [VoiceCommandType.findLostItem] için tam sorgu (renk, nitelik, sınıflar).
+  final ItemQuery? itemQuery;
   final String originalText;
 }
 
@@ -70,7 +78,8 @@ class VoiceCommandRouter {
       'Neredeyim veya Beni en yakın eczaneye götür. '
       'Sensöre bağlan, bağlantı durumu veya ses testi yap. '
       'Yürüyüş modu, kayıp eşya modu, para modu, market modu veya hangi moddayım. '
-      'Çantamı bul, çantam nerede, aramayı durdur, detaylı anlat, feneri aç veya sus. '
+      'Çantamı bul, mavi kupa nerede, ne arayabiliyorum, aramayı durdur, '
+      'etrafımda neler var, feneri aç veya sus. '
       'Sağa veya sola kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
       'yukarı kaydırarak konumunu dinle, aşağı kaydırarak sustur.';
 
@@ -124,6 +133,14 @@ class VoiceCommandRouter {
     if (RegExp(r'aramayi (durdur|bitir|iptal|kapat|birak|kes)').hasMatch(q)) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.stopLostItemSearch,
+        originalText: trimmed,
+      );
+    }
+
+    // 1b2. "Ne arayabiliyorum?"
+    if (RegExp(r'(ne|neleri|hangi esyalari|hangi seyleri) (arayabil|bulabil)').hasMatch(q)) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.listSearchableItems,
         originalText: trimmed,
       );
     }
@@ -289,22 +306,22 @@ class VoiceCommandRouter {
       );
     }
 
-    // 8. Kayıp Eşya araması ("Çantamı bul", "Anahtarım nerede",
-    //    "Cüzdanımı kaybettim", ya da yalnızca "bardak")
-    final words = q.split(' ');
-    final asksForItem = RegExp(r'\bbul').hasMatch(q) ||
-        words.any((w) => w == 'nerede' || w == 'nerde' || w.startsWith('kayb'));
-    final item = LostItemCatalog.resolve(q);
-    if (item != null && (asksForItem || words.length == 1)) {
+    // 8. Kayıp Eşya araması ("Çantamı bul", "Mavi kupa nerede?", "Şarj
+    //    cihazını ara", "Kitap görüyor musun?", ya da yalnızca "bardak").
+    //    Sözlük dışı kişisel eşyalar da ("tespihimi bul") aranır.
+    final request = ItemQueryParser.parse(trimmed);
+    if (request != null && request.searchable) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.findLostItem,
-        lostItem: item.item,
-        lostItemSupported: item.supported,
+        lostItem: request.query.target,
+        lostItemSupported: LostItemCatalog.isSupported(request.query.target),
+        itemQuery: request.query,
         originalText: trimmed,
       );
     }
     // "Eşyamı kaybettim": eşya adı yoksa Kayıp Eşya modunu aç (ne aradığını sorar).
-    if (item == null && words.any((w) => w.startsWith('kaybet'))) {
+    final words = q.split(' ');
+    if (request == null && words.any((w) => w.startsWith('kaybet'))) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.switchMode,
         targetMode: AppMode.lostItem,
@@ -317,6 +334,9 @@ class VoiceCommandRouter {
         q.contains('detayli tarif et') ||
         q.contains('cevremi anlat') ||
         q.contains('etrafimi anlat') ||
+        q.contains('etrafimda ne') ||
+        q.contains('cevremde ne') ||
+        q.contains('ne goruyorsun') ||
         q.contains('cevreyi anlat')) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.describeScene,
@@ -425,21 +445,6 @@ class VoiceCommandRouter {
     return normalizedQ;
   }
 
-  static String _normalizeTurkish(String input) {
-    // Dart'ın toLowerCase'i Türkçe İ/I'yı bilmez: 'İ' → 'i' + birleşik nokta
-    // olur ve nokta aşağıda boşluğa çevrilince "İLAÇ" "i lac" olurdu.
-    return input
-        .replaceAll('İ', 'i')
-        .replaceAll('I', 'ı')
-        .toLowerCase()
-        .replaceAll('ç', 'c')
-        .replaceAll('ğ', 'g')
-        .replaceAll('ı', 'i')
-        .replaceAll('ö', 'o')
-        .replaceAll('ş', 's')
-        .replaceAll('ü', 'u')
-        .replaceAll(RegExp(r'[^\w\s]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
+  static String _normalizeTurkish(String input) => normalizeTurkish(input);
+
 }

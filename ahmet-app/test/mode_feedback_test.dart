@@ -82,13 +82,13 @@ void main() {
   });
 
   group('Kayıp Eşya iskeleti', () {
-    test('katalog desteklenen ve desteklenmeyen eşyaları ayırır', () {
-      expect(LostItemCatalog.resolve('cantami bul'), (item: 'çanta', supported: true));
-      expect(LostItemCatalog.resolve('siseyi bul'), (item: 'şişe', supported: true));
-      expect(LostItemCatalog.resolve('kutuyu bul'), (item: 'kutu', supported: true));
-      expect(LostItemCatalog.resolve('anahtarimi bul'), (item: 'anahtar', supported: false));
-      expect(LostItemCatalog.resolve('gozlugumu bul'), (item: 'gözlük', supported: false));
-      expect(LostItemCatalog.resolve('sandalye nerede'), isNull);
+    test('katalog şu an yüklü modelle aranabilen eşyaları ayırır', () {
+      for (final item in ['çanta', 'şişe', 'bardak', 'kutu']) {
+        expect(LostItemCatalog.isSupported(item), isTrue, reason: item);
+      }
+      for (final item in ['anahtar', 'gözlük', 'sandalye', 'tespihim']) {
+        expect(LostItemCatalog.isSupported(item), isFalse, reason: item);
+      }
       expect(
         LostItemCatalog.unsupportedMessage('anahtar'),
         'Henüz anahtar tanıyamıyorum. Şimdilik çanta, şişe, bardak ve kutu bulabilirim.',

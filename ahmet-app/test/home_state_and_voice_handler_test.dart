@@ -50,6 +50,8 @@ class _FakeActions implements VoiceCommandActions {
   @override
   AppMode currentMode = AppMode.freeWalk;
   @override
+  String describeSearchCapabilities() => 'yetenekler';
+  @override
   String describeScene() => 'Önün açık.';
   @override
   void openDeveloperPanel() => calls.add('openDeveloperPanel');
@@ -206,6 +208,11 @@ void main() {
         'stopSearch',
         'runAudioTest',
       ]);
+    });
+
+    test('"ne arayabiliyorum" yetenekleri söyler', () async {
+      await handler.handle('Ne arayabiliyorum?');
+      expect(spoken.single, 'yetenekler');
     });
 
     test('"hangi moddayım" açık modu söyler', () async {

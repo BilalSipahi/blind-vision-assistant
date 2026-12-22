@@ -1,8 +1,8 @@
-/// Kayıp Eşya modunun bu aşamada tanıyabildiği ve tanıyamadığı eşyalar.
+/// Kayıp Eşya modunun şu an yüklü (BV40) modelle arayabildiği eşyalar.
 ///
-/// Model bugün çanta, şişe, bardak ve kutuyu tanıyor. Anahtar, cüzdan,
-/// telefon ve gözlük sınıfları modelde yok; bunlar istenince kullanıcıya
-/// açıkça "henüz tanıyamıyorum" denir (sessiz kalınmaz).
+/// Geçici: COCO modeli ve VLM katmanı (Aşama 1, 2. alt modül) gelince
+/// `features/lost_item` katmanlarıyla değişecek. Eşya adlarını artık
+/// [ItemQueryParser] çıkarır; burada yalnızca "şu an aranabilir mi" kararı var.
 class LostItemCatalog {
   const LostItemCatalog._();
 
@@ -14,40 +14,15 @@ class LostItemCatalog {
     'kutu': <String>{'kutu'},
   };
 
-  /// Kullanıcının sorabileceği ama modelin henüz tanımadığı eşyalar.
-  static const List<String> unsupportedItems = <String>[
-    'anahtar',
-    'cüzdan',
-    'telefon',
-    'gözlük',
-  ];
-
   static const String supportedListText = 'çanta, şişe, bardak ve kutu';
 
-  // Aksansız (normalize edilmiş) kök → eşya adı. Uzun kökler önce denenir.
-  static const List<({String stem, String item, bool supported})> _stems =
-      <({String stem, String item, bool supported})>[
-    (stem: 'canta', item: 'çanta', supported: true),
-    (stem: 'sise', item: 'şişe', supported: true),
-    (stem: 'bardag', item: 'bardak', supported: true),
-    (stem: 'bardak', item: 'bardak', supported: true),
-    (stem: 'kutu', item: 'kutu', supported: true),
-    (stem: 'anahtar', item: 'anahtar', supported: false),
-    (stem: 'cuzdan', item: 'cüzdan', supported: false),
-    (stem: 'telefon', item: 'telefon', supported: false),
-    (stem: 'gozlug', item: 'gözlük', supported: false),
-    (stem: 'gozluk', item: 'gözlük', supported: false),
-  ];
+  /// Şu an yüklü modelle aranabilir mi?
+  static bool isSupported(String item) => supportedItems.containsKey(item);
 
-  /// Aksansız küçük harfli metinde geçen eşyayı bulur (yoksa `null`).
-  static ({String item, bool supported})? resolve(String normalizedText) {
-    for (final entry in _stems) {
-      if (normalizedText.contains(entry.stem)) {
-        return (item: entry.item, supported: entry.supported);
-      }
-    }
-    return null;
-  }
+  /// "Ne arayabiliyorum?" cevabı.
+  static const String capabilitiesMessage =
+      'Şu an $supportedListText arayabilirim. Ev eşyalarının çoğunu tanıyan model ve '
+      'listede olmayan eşyalar için yerel akıllı tarama hazırlanıyor.';
 
   /// Desteklenmeyen eşya istendiğinde söylenecek cümle.
   static String unsupportedMessage(String item) =>

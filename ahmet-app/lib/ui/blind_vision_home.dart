@@ -806,6 +806,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   @override
   AppMode get currentMode => _mode;
 
+  @override
+  String describeSearchCapabilities() => LostItemCatalog.capabilitiesMessage;
+
   /// "Aramayı durdur": süren kayıp eşya aramasını bitirir.
   @override
   Future<void> stopLostItemSearch() async {

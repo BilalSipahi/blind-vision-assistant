@@ -160,11 +160,26 @@ void main() {
         );
       }
 
-      // "nerede" sorusu yerel asistana gider
+      // Sözlükteki her eşya aranabilir; sözlükte olmayan yer/sahne soruları
+      // ("Kapı nerede?") yerel asistana gider.
+      final chair = VoiceCommandRouter.parse('Sandalye nerede?');
+      expect(chair.type, VoiceCommandType.findLostItem);
+      expect(chair.itemQuery?.cocoClasses, [56]);
       expect(
-        VoiceCommandRouter.parse('Sandalye nerede?').type,
+        VoiceCommandRouter.parse('Kapı nerede?').type,
         VoiceCommandType.askSceneAssistant,
       );
+      expect(
+        VoiceCommandRouter.parse('Ne arayabiliyorum?').type,
+        VoiceCommandType.listSearchableItems,
+      );
+      expect(
+        VoiceCommandRouter.parse('Etrafımda neler var?').type,
+        VoiceCommandType.describeScene,
+      );
+      final blueCup = VoiceCommandRouter.parse('Mavi kupa nerede?');
+      expect(blueCup.lostItem, 'bardak');
+      expect(blueCup.itemQuery?.color?.turkish, 'mavi');
     });
 
     test('fener sesli onayını ve serbest çevre sorularını doğru yönlendirir', () {
@@ -238,7 +253,6 @@ void main() {
         'bulut',
         'Bulut var mı',
         'merhaba',
-        'Sandalye nerede?',
         'kapı nerede',
       ]) {
         expect(
