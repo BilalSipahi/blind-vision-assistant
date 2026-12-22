@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:material_ui/material_ui.dart';
 
+import 'app/service_providers.dart';
 import 'services/logging/app_logger.dart';
 import 'ui/blind_vision_home.dart';
 
@@ -24,16 +27,33 @@ Future<void> main() async {
 
 /// BlindVision — Görme Engelliler İçin 3B Mekansal Ses, YOLOv8n, ML Kit OCR,
 /// ESP32 (USB + Bluetooth SPP) ve Google Maps Destekli Çevre Asistanı.
+///
+/// Riverpod kapsamı ([ProviderScope]) uygulamanın kökündedir; tüm servisler
+/// buradan gelir ve uygulama kapanınca burada kapatılır.
 class BlindVisionApp extends StatelessWidget {
   const BlindVisionApp({
     super.key,
     this.autoStartPlatformServices = true,
+    this.overrides = const <Override>[],
   });
 
   final bool autoStartPlatformServices;
 
+  /// Testlerde servisleri sahteleriyle değiştirmek için.
+  final List<Override> overrides;
+
   @override
   Widget build(BuildContext context) {
+    return ProviderScope(
+      overrides: <Override>[
+        platformServicesEnabledProvider.overrideWithValue(autoStartPlatformServices),
+        ...overrides,
+      ],
+      child: _buildMaterialApp(),
+    );
+  }
+
+  Widget _buildMaterialApp() {
     return MaterialApp(
       title: 'BlindVision',
       debugShowCheckedModeBanner: false,

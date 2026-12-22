@@ -5,6 +5,7 @@ import 'package:camera/camera.dart';
 import '../../core/models/app_mode.dart';
 import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
+import '../../core/models/scene_data.dart';
 import '../logging/app_logger.dart';
 import 'frame_source.dart';
 import 'ocr_vision_service.dart';
@@ -15,7 +16,7 @@ import 'yolo_service.dart';
 ///
 /// Varsayılan kaynak telefon kamerasıdır ([PhoneCameraFrameSource]); ESP32-CAM
 /// gibi başka bir kaynak [useFrameSource] ile takılabilir.
-class VisionPipelineService {
+class VisionPipelineService implements SceneData {
   static const String _tag = 'Kamera';
 
   VisionPipelineService({
@@ -70,8 +71,11 @@ class VisionPipelineService {
   bool get isTorchOn => _isTorchOn;
   AppMode get activeMode => _activeMode;
   FrameSource get activeSource => _activeSource;
+  @override
   List<DetectionResult> get latestDetections => _latestDetections;
+  @override
   DepthZoneSummary? get latestDepthSummary => _latestDepthSummary;
+  @override
   String get latestOcrRawText => _latestOcrRawText;
   double get currentFps => _currentFps;
 

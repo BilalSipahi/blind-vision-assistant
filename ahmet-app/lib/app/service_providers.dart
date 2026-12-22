@@ -1,0 +1,129 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/engines/currency_parser.dart';
+import '../core/engines/decision_engine.dart';
+import '../core/engines/local_assistant_engine.dart';
+import '../core/engines/object_finder_engine.dart';
+import '../services/audio/audio_coordinator.dart';
+import '../services/audio/audio_interruption_service.dart';
+import '../services/audio/haptic_service.dart';
+import '../services/audio/spatial_audio_service.dart';
+import '../services/audio/voice_assistant_service.dart';
+import '../services/hardware/device_sensors_service.dart';
+import '../services/hardware/hardware_trigger_source.dart';
+import '../services/location/location_navigation_service.dart';
+import '../services/permissions/permission_service.dart';
+import '../services/sensor/sensor_connection_manager.dart';
+import '../services/vision/vision_pipeline_service.dart';
+
+/// Uygulama genelindeki servislerin tek kaynağı.
+///
+/// Her servis uygulama ömrü boyunca bir kez kurulur ve [ProviderScope]
+/// kapanınca burada kapatılır. Ana ekran servisleri artık kendisi oluşturmaz.
+
+/// Kamera, GPS, mikrofon gibi platform servisleri gerçekten başlatılsın mı?
+/// Widget testlerinde `false` ile geçersiz kılınır.
+final platformServicesEnabledProvider = Provider<bool>((ref) => true);
+
+// --- Saf karar motorları -----------------------------------------------------
+
+final decisionEngineProvider = Provider<DecisionEngine>((ref) => DecisionEngine());
+
+final currencyVisionEngineProvider =
+    Provider<CurrencyVisionEngine>((ref) => CurrencyVisionEngine());
+
+final localAssistantEngineProvider = Provider<LocalAssistantEngine>(
+  (ref) => LocalAssistantEngine(decisionEngine: ref.watch(decisionEngineProvider)),
+);
+
+final objectFinderEngineProvider = Provider<ObjectFinderEngine>(
+  (ref) => ObjectFinderEngine(decisionEngine: ref.watch(decisionEngineProvider)),
+);
+
+// --- Ses ve titreşim ---------------------------------------------------------
+
+final spatialAudioServiceProvider = Provider<SpatialAudioService>((ref) {
+  final service = SpatialAudioService();
+  ref.onDispose(() => unawaited(service.dispose()));
+  return service;
+});
+
+final voiceAssistantServiceProvider = Provider<VoiceAssistantService>((ref) {
+  final service = VoiceAssistantService();
+  ref.onDispose(() => unawaited(service.dispose()));
+  return service;
+});
+
+final hapticServiceProvider = Provider<HapticService>((ref) => HapticService());
+
+/// Tek ses hakemi: konuşma, sonar, kısa sesler ve mikrofon kilidi.
+final audioCoordinatorProvider = Provider<AudioCoordinator>((ref) {
+  final coordinator = AudioCoordinator.fromServices(
+    voice: ref.watch(voiceAssistantServiceProvider),
+    spatial: ref.watch(spatialAudioServiceProvider),
+    haptics: ref.watch(hapticServiceProvider),
+  );
+  ref.onDispose(coordinator.dispose);
+  return coordinator;
+});
+
+final audioInterruptionServiceProvider = Provider<AudioInterruptionService>((ref) {
+  final service = AudioInterruptionService();
+  ref.onDispose(() => unawaited(service.dispose()));
+  return service;
+});
+
+// --- Donanım tetikleri ve sensörler ----------------------------------------
+
+final volumeKeyTriggerSourceProvider =
+    Provider<VolumeKeyTriggerSource>((ref) => VolumeKeyTriggerSource());
+
+final simulatedTriggerSourceProvider =
+    Provider<SimulatedTriggerSource>((ref) => SimulatedTriggerSource());
+
+/// Ses tuşu + simülasyon + BLE düğme iskeleti tek komut akışında.
+/// Kaynakları merkez kapatır.
+final hardwareTriggerHubProvider = Provider<HardwareTriggerHub>((ref) {
+  final hub = HardwareTriggerHub(
+    sources: <HardwareTriggerSource>[
+      ref.watch(volumeKeyTriggerSourceProvider),
+      ref.watch(simulatedTriggerSourceProvider),
+      BleTriggerSource(),
+    ],
+  );
+  ref.onDispose(() => unawaited(hub.dispose()));
+  return hub;
+});
+
+final deviceSensorsServiceProvider = Provider<DeviceSensorsService>((ref) {
+  final service = DeviceSensorsService();
+  ref.onDispose(() => unawaited(service.dispose()));
+  return service;
+});
+
+final sensorConnectionManagerProvider = Provider<SensorConnectionManager>((ref) {
+  final manager = SensorConnectionManager(
+    enablePlatformChannels: ref.watch(platformServicesEnabledProvider),
+  );
+  ref.onDispose(() => unawaited(manager.dispose()));
+  return manager;
+});
+
+final locationNavigationServiceProvider = Provider<LocationNavigationService>((ref) {
+  final service = LocationNavigationService();
+  ref.onDispose(() => unawaited(service.dispose()));
+  return service;
+});
+
+// --- Görüntü ve izinler ------------------------------------------------------
+
+final visionPipelineServiceProvider = Provider<VisionPipelineService>((ref) {
+  final pipeline = VisionPipelineService();
+  ref.onDispose(() => unawaited(pipeline.dispose()));
+  return pipeline;
+});
+
+final permissionServiceProvider =
+    Provider<PermissionService>((ref) => PermissionService());
