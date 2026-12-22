@@ -35,6 +35,7 @@ enum VoiceCommandType {
   torchDecline,
   openDeveloperPanel,
   openLostItemTestPanel,
+  openMoneyEvalPanel,
   markTrialFalseAlarm,
   markTrialCorrect,
   readTrialSummary,
@@ -161,6 +162,9 @@ class VoiceCommandRouter {
     }
     if (RegExp(r'deneme sonuc|test sonuc|basari orani').hasMatch(q)) {
       return ParsedVoiceCommand(type: VoiceCommandType.readTrialSummary, originalText: trimmed);
+    }
+    if (RegExp(r'para (testi|test|olcum|degerlendirme)|para modeli (test|olcum)').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.openMoneyEvalPanel, originalText: trimmed);
     }
     if (RegExp(r'test ayar|deneme ayar|deneme kayd|kayip esya test').hasMatch(q)) {
       return ParsedVoiceCommand(type: VoiceCommandType.openLostItemTestPanel, originalText: trimmed);

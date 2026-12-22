@@ -37,6 +37,9 @@ abstract interface class VoiceCommandActions {
   /// Kayıp eşya test ve ayar sayfası.
   void openLostItemTestPanel();
 
+  /// Para modeli ölçüm sayfası.
+  void openMoneyEvalPanel();
+
   /// "Yanlış alarm" / "deneme doğru" / "deneme sonuçları": söylenecek cümle.
   String markTrialFalseAlarm();
   String markTrialCorrect();
@@ -229,6 +232,11 @@ class VoiceCommandHandler {
       case VoiceCommandType.openLostItemTestPanel:
         actions.openLostItemTestPanel();
         await _announce('Kayıp eşya test ayarları açıldı.');
+        return;
+
+      case VoiceCommandType.openMoneyEvalPanel:
+        actions.openMoneyEvalPanel();
+        await _announce('Para modeli ölçüm sayfası açıldı.');
         return;
 
       case VoiceCommandType.markTrialFalseAlarm:

@@ -51,6 +51,8 @@ class _FakeActions implements VoiceCommandActions {
   @override
   void openLostItemTestPanel() => calls.add('testPanel');
   @override
+  void openMoneyEvalPanel() => calls.add('moneyEval');
+  @override
   String markTrialFalseAlarm() => 'yanlış';
   @override
   String markTrialCorrect() => 'doğru';
