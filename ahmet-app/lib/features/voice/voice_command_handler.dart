@@ -27,6 +27,9 @@ abstract interface class VoiceCommandActions {
   Future<void> switchToMode(AppMode mode);
   Future<void> startLostItemSearch(String item, {required bool supported});
 
+  /// Süren kayıp eşya aramasını durdurur ve sonucu söyler.
+  Future<void> stopLostItemSearch();
+
   /// Serbest Yürüyüş'ün detaylı çevre tarifi.
   String describeScene();
 
@@ -200,6 +203,10 @@ class VoiceCommandHandler {
             supported: cmd.lostItemSupported,
           );
         }
+        return;
+
+      case VoiceCommandType.stopLostItemSearch:
+        await actions.stopLostItemSearch();
         return;
 
       case VoiceCommandType.openAppSettings:

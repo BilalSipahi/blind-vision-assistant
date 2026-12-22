@@ -12,6 +12,7 @@ class ObjectFinderFeedback {
     this.distanceCm,
     this.spokenHint,
     this.sonarUrgency = AlertUrgency.low,
+    this.match,
   });
 
   final String targetLabel;
@@ -20,6 +21,9 @@ class ObjectFinderFeedback {
   final int? distanceCm;
   final String? spokenHint;
   final AlertUrgency sonarUrgency;
+
+  /// Hedefle eşleşen en büyük kutu (bulunamadıysa `null`).
+  final DetectionResult? match;
 }
 
 /// İleri aşama "Eşyamı Bul" (Sıcak-Soğuk 3B Sonar) özelliği için hazırlanmış
@@ -121,6 +125,7 @@ class ObjectFinderEngine {
       distanceCm: distCm,
       spokenHint: hint,
       sonarUrgency: urgency,
+      match: best,
     );
   }
 }

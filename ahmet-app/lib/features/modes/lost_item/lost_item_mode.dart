@@ -5,15 +5,33 @@ import '../../../core/models/app_mode.dart';
 import '../../../core/models/obstacle_alert.dart';
 import '../../../services/audio/audio_coordinator.dart';
 import '../../../services/audio/binaural_synthesizer.dart' show Earcon;
+import '../../../core/engines/decision_engine.dart';
 import '../../../services/vision/yolo_service.dart';
 import '../mode_controller.dart';
+import 'lost_item_search.dart';
 
-/// Kayıp Eşya (iskelet): çanta, şişe, bardak ve kutu aranabilir.
+/// Kayıp Eşya: çanta, şişe, bardak ve kutu aranabilir.
 ///
-/// Güvenlik için yalnızca ACİL engeller konuşulur. Aranan eşya kadraja
-/// girince yön ve mesafe söylenir; konuşmalar arasında 3B ses ipucu çalar.
+/// Güvenlik için yalnızca ACİL engeller konuşulur. Arama sürerken
+/// ([LostItemSearch]) eşya görününce yönü söylenir, görünürken yaklaştıkça
+/// hızlanan titreşim çalar, konuşmalar arasında 3B ses ipucu yönü gösterir.
+/// Eşya ortada ve çok yakınsa "elini uzat" denip arama biter; 30 saniye
+/// görülmezse vazgeçilir.
 class LostItemMode extends ModeController {
-  LostItemMode(super.services, super.host);
+  LostItemMode(
+    super.services,
+    super.host, {
+    this.tickInterval = const Duration(milliseconds: 100),
+  });
+
+  /// Kare gelmese de titreşim, "kayboldu" ve zaman aşımı kararları için.
+  final Duration tickInterval;
+
+  LostItemSearch? _search;
+  Timer? _ticker;
+
+  /// Süren arama (yoksa `null`).
+  LostItemSearch? get search => _search;
 
   @override
   AppMode get mode => AppMode.lostItem;
@@ -24,17 +42,67 @@ class LostItemMode extends ModeController {
   String? get activeTarget => services.objectFinder.activeTarget;
 
   /// Desteklenen eşya için aramayı başlatır ve söylenecek cümleyi döner.
-  String beginSearch(String item) {
+  String beginSearch(String item, {DateTime? now}) {
+    _endSearch();
     services.objectFinder.setTarget(
       item,
       matchLabels: LostItemCatalog.supportedItems[item],
     );
-    final msg = '$item arıyorum. Telefonu yavaşça sağa sola çevir.';
-    return msg[0].toUpperCase() + msg.substring(1);
+    _search = LostItemSearch(item: item, startedAt: now ?? DateTime.now());
+    _ticker = Timer.periodic(tickInterval, (_) => tick(DateTime.now()));
+    return '${LostItemSearch.capitalize(item)} arıyorum. '
+        'Telefonu göğsünün önünde dik tut, yavaşça sağa sola çevir.';
+  }
+
+  /// "Aramayı durdur": süren aramayı sessizce bitirir. Arama varsa `true`.
+  bool cancelSearch() {
+    final had = _search != null;
+    _endSearch();
+    return had;
+  }
+
+  /// Zamanlayıcıdan (veya testten) çağrılır.
+  void tick(DateTime now) {
+    final search = _search;
+    if (search == null) return;
+    _handle(search.tick(now));
+  }
+
+  void _endSearch() {
+    _ticker?.cancel();
+    _ticker = null;
+    _search?.cancel();
+    _search = null;
+    services.objectFinder.clearTarget();
+  }
+
+  void _handle(List<LostItemSearchEvent> events, {bool critical = false}) {
+    for (final event in events) {
+      switch (event) {
+        case SearchSpeak(:final text, :final important):
+          if (critical && !important) continue;
+          host.showStatus(text);
+          if (feedbackSuppressed) continue;
+          unawaited(
+            services.audio.speak(
+              text,
+              priority: important
+                  ? AudioPriority.userInteraction
+                  : AudioPriority.normalAnnouncement,
+            ),
+          );
+        case SearchPulse():
+          // Acil uyarının titreşimiyle karışmasın.
+          if (critical || feedbackSuppressed) continue;
+          unawaited(services.haptics.triggerSearchPulse());
+        case SearchEnded():
+          _endSearch();
+      }
+    }
   }
 
   @override
-  void onExit() => services.objectFinder.clearTarget();
+  void onExit() => _endSearch();
 
   @override
   void onFrameAnalysis(FrameAnalysisResult analysis, DateTime now) {
@@ -59,8 +127,21 @@ class LostItemMode extends ModeController {
     host.showAlert(criticalAlert);
     if (criticalAlert?.spokenMessage != null) {
       host.showStatus(criticalAlert!.spokenMessage!);
-    } else if (feedback?.spokenHint != null) {
-      host.showStatus(feedback!.spokenHint!);
+    }
+
+    final search = _search;
+    var searchSpoke = false;
+    if (search != null) {
+      final distance = feedback?.distanceCm;
+      final events = search.onFrame(
+        feedback?.match,
+        now,
+        distanceText: distance == null
+            ? null
+            : DecisionEngine.formatTurkishDistance(distance),
+      );
+      searchSpoke = events.any((e) => e is SearchSpeak);
+      _handle(events, critical: criticalAlert != null);
     }
 
     if (criticalAlert != null) {
@@ -73,10 +154,8 @@ class LostItemMode extends ModeController {
     }
 
     if (feedbackSuppressed || feedback == null || !feedback.found) return;
-    final hint = feedback.spokenHint;
-    if (hint != null) {
-      unawaited(audio.speak(hint, priority: AudioPriority.normalAnnouncement));
-    } else if (feedback.distanceCm != null) {
+    // Yön cümlelerini arama oturumu söyler; aradaki karelerde 3B ses ipucu.
+    if (!searchSpoke && feedback.distanceCm != null) {
       // Konuşmalar arasında eşyanın yönünü 3B ses ipucuyla takip ettir.
       unawaited(
         audio.playDirectionalCueIfSilent(

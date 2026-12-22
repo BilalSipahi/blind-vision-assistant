@@ -98,6 +98,19 @@ class HapticService {
     await HapticFeedback.mediumImpact();
   }
 
+  /// Kayıp eşya görünürken çalan kısa darbe; eşya yaklaştıkça sıklaşır.
+  Future<void> triggerSearchPulse() async {
+    if (await _canVibrate()) {
+      try {
+        await Vibration.vibrate(duration: 40);
+        return;
+      } catch (e, st) {
+        log.warning('Titreşim', 'triggerSearchPulse başarısız', e, st);
+      }
+    }
+    await HapticFeedback.lightImpact();
+  }
+
   /// Bas-Konuş dinleme başladığında çift yumuşak tik.
   Future<void> triggerListeningStart() async {
     if (await _canVibrate()) {

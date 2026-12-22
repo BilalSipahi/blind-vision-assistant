@@ -102,6 +102,28 @@ Ayarlar → Erişilebilirlik → TalkBack'i aç.
 - [ ] Hata kaydı (uygulama destek klasöründe `logs/app.log`) her hatayı içeriyor;
       sessiz kalan hata yok.
 
+## 8. Kayıp eşya araması
+
+Masaya bir bardak (veya şişe, çanta, kutu) koy, 1–2 metreden dene.
+
+- [ ] Uzun bas, "bardağımı bul" de: "Bardak arıyorum. Telefonu göğsünün önünde dik
+      tut, yavaşça sağa sola çevir." deniyor; başka moddaysan Kayıp Eşya açılıyor.
+- [ ] Telefonu yavaşça çevir: bardak görününce "Bardak görüldü. Solda, biraz
+      aşağıda, … metre." deniyor; kısa titreşimler başlıyor.
+- [ ] Bardağa yaklaştıkça titreşimler sıklaşıyor (uzakta ~saniyede 1, çok yakında
+      saniyede 5–6).
+- [ ] Bardak ortada ve çok yakınken "Bardak tam önünde, çok yakın. Elini uzat."
+      deniyor ve arama bitiyor (titreşim duruyor).
+- [ ] Bardağı kameradan çıkar: "Bardak kayboldu. Telefonu yavaşça geri çevir."
+- [ ] Bardak yokken ara, 30 sn bekle: "Bardak görünmedi. Başka bir yerde deneyelim."
+- [ ] Arama sürerken "aramayı durdur" de: "Arama durduruldu." Arama yokken: "Şu an
+      aranan bir eşya yok."
+- [ ] "Anahtarımı bul": henüz tanıyamadığını ve neleri bulabildiğini söylüyor.
+- [ ] Arama sırasında önüne yakın bir engel çıkınca acil uyarı önce söyleniyor,
+      arama titreşimi o anda susuyor.
+- [ ] Her eşya için 10 denemede kaçında bulduğunu not al: çanta __ şişe __
+      bardak __ kutu __ (hedef: 10'da 8).
+
 ## Otomatik testlerin kapsadıkları
 
 `flutter test` şunları her çalıştırmada doğrular (cihaz gerekmez):

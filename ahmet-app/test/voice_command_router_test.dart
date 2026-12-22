@@ -141,6 +141,20 @@ void main() {
         expect(cmd.lostItemSupported, isFalse, reason: spoken);
       }
 
+      // Aramayı durdurma; "konuşmayı durdur" gibi başka komutlara karışmaz.
+      for (final spoken in <String>[
+        'Aramayı durdur',
+        'aramayı bitir',
+        'Aramayı iptal et',
+        'Aramayı bırak',
+      ]) {
+        expect(
+          VoiceCommandRouter.parse(spoken).type,
+          VoiceCommandType.stopLostItemSearch,
+          reason: spoken,
+        );
+      }
+
       // "nerede" sorusu yerel asistana gider
       expect(
         VoiceCommandRouter.parse('Sandalye nerede?').type,

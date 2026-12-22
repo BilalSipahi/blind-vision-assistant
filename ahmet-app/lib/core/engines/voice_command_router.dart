@@ -23,6 +23,7 @@ enum VoiceCommandType {
   switchMode,
   describeScene,
   findLostItem,
+  stopLostItemSearch,
   torchOn,
   torchOff,
   torchDecline,
@@ -68,7 +69,7 @@ class VoiceCommandRouter {
       'Neredeyim veya Beni en yakın eczaneye götür. '
       'Sensöre bağlan, bağlantı durumu veya ses testi yap. '
       'Yürüyüş modu, kayıp eşya modu, para modu veya market modu. '
-      'Çantamı bul, detaylı anlat, feneri aç veya sus. '
+      'Çantamı bul, aramayı durdur, detaylı anlat, feneri aç veya sus. '
       'Sağa veya sola kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
       'yukarı kaydırarak konumunu dinle, aşağı kaydırarak sustur.';
 
@@ -114,6 +115,14 @@ class VoiceCommandRouter {
     if (awaitingTorchConsent && (q == 'hayir' || q.startsWith('hayir '))) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.torchDecline,
+        originalText: trimmed,
+      );
+    }
+
+    // 1b. Kayıp eşya aramasını durdur ("Aramayı durdur", "aramayı bitir")
+    if (RegExp(r'aramayi (durdur|bitir|iptal|kapat|birak|kes)').hasMatch(q)) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.stopLostItemSearch,
         originalText: trimmed,
       );
     }

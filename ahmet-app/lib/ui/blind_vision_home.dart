@@ -803,6 +803,21 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
   }
 
+  /// "Aramayı durdur": süren kayıp eşya aramasını bitirir.
+  @override
+  Future<void> stopLostItemSearch() async {
+    final msg = _modes.lostItem.cancelSearch()
+        ? 'Arama durduruldu.'
+        : 'Şu an aranan bir eşya yok.';
+    if (mounted) _statusBanner = msg;
+    if (widget.autoStartPlatformServices) {
+      await _audioCoordinator.speak(
+        msg,
+        priority: AudioPriority.userInteraction,
+      );
+    }
+  }
+
   /// Yukarı kaydırma veya sesli "Neredeyim?" -> Canlı GPS adresini doğrudan sesli okur.
   Future<void> _speakCurrentLocation() async {
     final loc = _locationService.snapshot;

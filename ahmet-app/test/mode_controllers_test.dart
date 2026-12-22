@@ -66,6 +66,14 @@ class _FakeScene implements SceneData {
   String latestOcrRawText = '';
 }
 
+/// Titreşim platformuna gitmeden arama darbelerini sayar.
+class _CountingHaptics extends HapticService {
+  int searchPulses = 0;
+
+  @override
+  Future<void> triggerSearchPulse() async => searchPulses++;
+}
+
 class _Harness {
   _Harness() {
     audio = AudioCoordinator(
@@ -85,7 +93,7 @@ class _Harness {
         currencyEngine: CurrencyVisionEngine(),
         objectFinder: ObjectFinderEngine(decisionEngine: decision),
         audio: audio,
-        haptics: HapticService(),
+        haptics: haptics,
         scene: scene,
         latestSensorReading: () => null,
         currentAddress: () => null,
@@ -94,6 +102,7 @@ class _Harness {
     );
   }
 
+  final _CountingHaptics haptics = _CountingHaptics();
   final _FakeHost host = _FakeHost();
   final _FakeScene scene = _FakeScene();
   final List<String> spoken = <String>[];
@@ -150,12 +159,93 @@ void main() {
       final mode = h.registry.lostItem;
       expect(mode.buildSummary(), startsWith('Kadrajda aranabilir eşya yok.'));
 
-      expect(mode.beginSearch('çanta'), 'Çanta arıyorum. Telefonu yavaşça sağa sola çevir.');
+      expect(
+        mode.beginSearch('çanta'),
+        'Çanta arıyorum. Telefonu göğsünün önünde dik tut, yavaşça sağa sola çevir.',
+      );
       expect(mode.activeTarget, 'çanta');
+      expect(mode.search, isNotNull);
       expect(mode.buildSummary(), contains('Aradığın eşya: çanta'));
 
       mode.onExit();
       expect(mode.activeTarget, isNull);
+      expect(mode.search, isNull);
+    });
+
+    FrameAnalysisResult cupFrame(double size) => FrameAnalysisResult(
+      detections: <DetectionResult>[
+        DetectionResult(
+          label: 'cup',
+          confidence: 0.8,
+          left: 0.5 - size / 2,
+          right: 0.5 + size / 2,
+          top: 0.5 - size / 2,
+          bottom: 0.5 + size / 2,
+        ),
+      ],
+      depthSummary: _clearDepth,
+    );
+
+    test('bardak görününce yön söylenir, titreşir; çok yakında "elini uzat" deyip biter', () async {
+      final h = _Harness();
+      final mode = h.registry.lostItem;
+      final t0 = DateTime(2026, 12, 22, 10);
+      mode.beginSearch('bardak', now: t0);
+
+      mode.onFrameAnalysis(cupFrame(0.2), t0);
+      mode.onFrameAnalysis(cupFrame(0.2), t0.add(const Duration(milliseconds: 100)));
+      await _flush();
+      expect(h.spoken.single, startsWith('Bardak görüldü. Tam önünde'));
+      expect(h.host.statuses.last, startsWith('Bardak görüldü.'));
+      expect(h.haptics.searchPulses, 1);
+
+      // Bu boyutta (alan 0,04) darbe aralığı ~0,82 sn.
+      mode.tick(t0.add(const Duration(milliseconds: 700)));
+      expect(h.haptics.searchPulses, 1);
+      mode.onFrameAnalysis(cupFrame(0.2), t0.add(const Duration(milliseconds: 950)));
+      expect(h.haptics.searchPulses, 2);
+
+      mode.onFrameAnalysis(cupFrame(0.7), t0.add(const Duration(milliseconds: 1000)));
+      await _flush();
+      expect(h.spoken.last, 'Bardak tam önünde, çok yakın. Elini uzat.');
+      expect(mode.search, isNull);
+      expect(mode.activeTarget, isNull);
+    });
+
+    test('sessizdeyken konuşmaz ve titremez ama durumu yazar', () async {
+      final h = _Harness();
+      final mode = h.registry.lostItem;
+      final t0 = DateTime(2026, 12, 22, 10);
+      h.host.isMuted = true;
+      mode.beginSearch('bardak', now: t0);
+      mode.onFrameAnalysis(cupFrame(0.2), t0);
+      mode.onFrameAnalysis(cupFrame(0.2), t0.add(const Duration(milliseconds: 100)));
+      await _flush();
+      expect(h.spoken, isEmpty);
+      expect(h.haptics.searchPulses, 0);
+      expect(h.host.statuses.last, startsWith('Bardak görüldü.'));
+      mode.onExit();
+    });
+
+    test('aramayı durdur: arama varsa bitirir, yoksa false döner', () {
+      final h = _Harness();
+      final mode = h.registry.lostItem;
+      expect(mode.cancelSearch(), isFalse);
+      mode.beginSearch('şişe');
+      expect(mode.cancelSearch(), isTrue);
+      expect(mode.search, isNull);
+      expect(mode.activeTarget, isNull);
+    });
+
+    test('30 sn görülmezse vazgeçer ve hedefi temizler', () async {
+      final h = _Harness();
+      final mode = h.registry.lostItem;
+      final t0 = DateTime(2026, 12, 22, 10);
+      mode.beginSearch('kutu', now: t0);
+      mode.tick(t0.add(const Duration(seconds: 30)));
+      await _flush();
+      expect(h.spoken.single, 'Kutu görünmedi. Başka bir yerde deneyelim.');
+      expect(mode.search, isNull);
     });
   });
 

@@ -46,6 +46,8 @@ class _FakeActions implements VoiceCommandActions {
     required bool supported,
   }) async => calls.add('lostItem:$item:$supported');
   @override
+  Future<void> stopLostItemSearch() async => calls.add('stopSearch');
+  @override
   String describeScene() => 'Önün açık.';
   @override
   void openDeveloperPanel() => calls.add('openDeveloperPanel');
@@ -192,12 +194,14 @@ void main() {
       await handler.handle('Sus');
       await handler.handle('Devam et');
       await handler.handle('Çantamı bul');
+      await handler.handle('Aramayı durdur');
       await handler.handle('Ses testi yap');
       expect(actions.calls, <String>[
         'switchToMode:money',
         'setMuted:true',
         'setMuted:false',
         'lostItem:çanta:true',
+        'stopSearch',
         'runAudioTest',
       ]);
     });
