@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:audio_session/audio_session.dart' as audio_session;
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/models/obstacle_alert.dart';
 import 'binaural_synthesizer.dart';
@@ -168,6 +169,28 @@ class SpatialAudioService {
     try {
       await _player.stop();
     } catch (_) {}
+  }
+
+  /// Kısa arayüz sesini (earcon) çalar ve ses **tamamen bitince** döner.
+  ///
+  /// Mikrofon açılış sesi bu sayede STT başlamadan biter ve tanıyıcıya karışmaz.
+  /// `onPlayerComplete` bazı Android cihazlarda gelmediği için bitiş, sesin
+  /// bilinen süresi ve küçük bir pay ile beklenir.
+  Future<void> playEarcon(Earcon earcon) async {
+    if (_isDisposed) return;
+    await stop();
+    final wav = _synthesizer.synthesizeEarconWav(earcon);
+    final waitFor =
+        _synthesizer.earconDuration(earcon) + const Duration(milliseconds: 40);
+    try {
+      _isPlaying = true;
+      await _player.play(BytesSource(wav), volume: 1.0);
+      await Future<void>.delayed(waitFor);
+    } catch (e) {
+      debugPrint('Earcon çalınamadı ($earcon): $e');
+    } finally {
+      _isPlaying = false;
+    }
   }
 
   /// Kulaklık yön testinde manuel olarak Sol / Orta / Sağ 3B sonar çalar.

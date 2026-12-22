@@ -102,6 +102,42 @@ void main() {
       expect(rms.left, greaterThan(6000));
       expect(rms.right, greaterThan(6000));
     });
+
+    test('mikrofon açılış ve kapanış earcon\'ları farklıdır ve 150 ms\'den kısadır', () {
+      const synth = BinauralSynthesizer();
+      final start = synth.earconTones(Earcon.listenStart);
+      final stop = synth.earconTones(Earcon.listenStop);
+
+      // Açılış yükselen, kapanış alçalan
+      expect(start.first.hz, lessThan(start.last.hz));
+      expect(stop.first.hz, greaterThan(stop.last.hz));
+      expect(start.map((t) => t.hz).toList(), isNot(equals(stop.map((t) => t.hz).toList())));
+
+      for (final earcon in <Earcon>[Earcon.listenStart, Earcon.listenStop]) {
+        final duration = synth.earconDuration(earcon);
+        expect(duration.inMilliseconds, lessThanOrEqualTo(150));
+        final wav = synth.synthesizeEarconWav(earcon);
+        final expectedFrames = (44100 * duration.inMilliseconds / 1000).round();
+        // 44 bayt başlık + stereo 16-bit örnekler (yuvarlama payı ±2 kare)
+        expect((wav.length - 44) ~/ 4, closeTo(expectedFrames, 2));
+        expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      }
+    });
+
+    test('TTS yedeği için acil earcon normalden uzun ve tizdir', () {
+      const synth = BinauralSynthesizer();
+      final normal = synth.earconTones(Earcon.speechFallback);
+      final critical = synth.earconTones(Earcon.speechFallbackCritical);
+
+      expect(
+        synth.earconDuration(Earcon.speechFallbackCritical),
+        greaterThan(synth.earconDuration(Earcon.speechFallback)),
+      );
+      final maxCritical = critical.map((t) => t.hz).reduce((a, b) => a > b ? a : b);
+      expect(maxCritical, greaterThan(normal.first.hz));
+      // Üç ayrı darbe (aralarında sessizlik)
+      expect(critical.where((t) => t.hz > 0).length, 3);
+    });
   });
 }
 

@@ -350,6 +350,86 @@ void main() {
       expect(afterFree.spokenMessage, contains('masa'));
     });
 
+    test('normal anons sürerken (yalnızca kritik kanal boş) acil engel yine üretilir, yüksek öncelikli nesne üretilmez', () {
+      final now = DateTime(2026, 12, 22, 10, 0, 0);
+      final ultrasonic = SensorReading(
+        rawCm: 85,
+        filteredCm: 85,
+        source: SensorSource.usbSerial,
+        timestamp: now,
+      );
+      final chairCenter = DetectionResult.fromCenter(
+        label: 'sandalye',
+        confidence: 0.85,
+        cx: 0.50,
+        cy: 0.55,
+        w: 0.20,
+        h: 0.25,
+      );
+
+      // Normal anons sürüyor: genel kanal meşgul, acil kanal boş -> acil uyarı konuşulur
+      final critical = DecisionEngine().evaluate(
+        detections: <DetectionResult>[chairCenter],
+        sensorReading: ultrasonic,
+        now: now,
+        speechChannelBusy: true,
+        criticalSpeechChannelBusy: false,
+      );
+      expect(critical, isNotNull);
+      expect(critical!.urgency, AlertUrgency.critical);
+      expect(critical.shouldSpeak, isTrue);
+      expect(critical.spokenMessage, contains('Dikkat'));
+
+      // Acil kanal da meşgul (ör. başka bir acil uyarı okunuyor) -> konuşulmaz
+      final blocked = DecisionEngine().evaluate(
+        detections: <DetectionResult>[chairCenter],
+        sensorReading: ultrasonic,
+        now: now,
+        speechChannelBusy: true,
+        criticalSpeechChannelBusy: true,
+      );
+      expect(blocked, isNotNull);
+      expect(blocked!.shouldSpeak, isFalse);
+
+      // Yüksek (kritik olmayan) masa, acil kanal boş olsa da normal anonsu beklemelidir
+      final desk = DetectionResult.fromCenter(
+        label: 'Desk',
+        confidence: 0.55,
+        cx: 0.50,
+        cy: 0.55,
+        w: 0.30,
+        h: 0.30, // 140 cm (high)
+      );
+      final high = DecisionEngine().evaluate(
+        detections: <DetectionResult>[desk],
+        now: now,
+        speechChannelBusy: true,
+        criticalSpeechChannelBusy: false,
+      );
+      expect(high, isNotNull);
+      expect(high!.urgency, AlertUrgency.high);
+      expect(high.shouldSpeak, isFalse);
+    });
+
+    test('normal anons sürerken kamera görmediği acil şeffaf engel (ultrasonik) yine üretilir', () {
+      final now = DateTime(2026, 12, 22, 10, 0, 0);
+      final alert = DecisionEngine().evaluate(
+        detections: const <DetectionResult>[],
+        sensorReading: SensorReading(
+          rawCm: 70,
+          filteredCm: 70,
+          source: SensorSource.bluetoothSpp,
+          timestamp: now,
+        ),
+        now: now,
+        speechChannelBusy: true,
+        criticalSpeechChannelBusy: false,
+      );
+      expect(alert, isNotNull);
+      expect(alert!.isTransparentObstacleWarning, isTrue);
+      expect(alert.shouldSpeak, isTrue);
+    });
+
     test('sessiz cooldown içindeki MiDaS yakın engel uyarısı tanınan YOLO nesnesini asla bastırmaz', () {
       final engine = DecisionEngine();
       final t0 = DateTime(2026, 12, 7, 19, 0, 0);

@@ -59,11 +59,12 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
   final SpatialAudioService _spatialAudio = SpatialAudioService();
   final VoiceAssistantService _voiceAssistant = VoiceAssistantService();
+  final HapticService _haptics = HapticService();
   late final AudioCoordinator _audioCoordinator = AudioCoordinator.fromServices(
     voice: _voiceAssistant,
     spatial: _spatialAudio,
-  );
-  final HapticService _haptics = HapticService();
+    haptics: _haptics,
+  )..onListeningEnded = _onListeningSessionEnded;
   final HardwareKeyService _hardwareKeys = HardwareKeyService();
   final DeviceSensorsService _deviceSensors = DeviceSensorsService();
   final LocationNavigationService _locationService = LocationNavigationService();
@@ -255,6 +256,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
           ),
           now: now,
           speechChannelBusy: _audioCoordinator.isSpeechBusy,
+          criticalSpeechChannelBusy: _audioCoordinator.isCriticalSpeechBusy,
         );
         if (alert != null && alert.shouldSpeak) {
           if (mounted) {
@@ -276,6 +278,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       depthSummary: depth,
       now: now,
       speechChannelBusy: _audioCoordinator.isSpeechBusy,
+      criticalSpeechChannelBusy: _audioCoordinator.isCriticalSpeechBusy,
     );
 
     if (_mode == AppMode.detailedDescription) {
@@ -546,6 +549,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       sensorReading: reading,
       depthSummary: _depthSummary,
       speechChannelBusy: _audioCoordinator.isSpeechBusy,
+      criticalSpeechChannelBusy: _audioCoordinator.isCriticalSpeechBusy,
     );
     if (alert != null && alert.isTransparentObstacleWarning) {
       if (mounted) {
@@ -823,11 +827,27 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     }
   }
 
+  /// Açık Bas-Konuş oturumunun numarası (yoksa `null`).
+  int? _listeningSession;
+
   Future<void> _startPushToTalk() async {
     if (_isListening) {
-      await _voiceAssistant.stopListening();
-      _audioCoordinator.endListening();
-      if (mounted) setState(() => _isListening = false);
+      // İkinci basış = "bitti": söylenen varsa işlenir. Oturumun kapanışı ve
+      // mikrofon kilidinin açılması yalnızca STT bitiş olayından (veya emniyet
+      // zamanlayıcısından) gelir; burada kilide dokunulmaz.
+      final session = _listeningSession;
+      final hadSttSession = await _voiceAssistant.stopListening();
+      if (!hadSttSession) {
+        // STT henüz başlamadıysa (açılış sesi çalarken basıldı) oturumu doğrudan kapat.
+        if (session != null) {
+          await _audioCoordinator.endListening(
+            session,
+            ListeningEndReason.cancelled,
+          );
+        } else if (mounted) {
+          setState(() => _isListening = false);
+        }
+      }
       return;
     }
 
@@ -839,37 +859,70 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
     if (!widget.autoStartPlatformServices) return;
 
-    await _audioCoordinator.beginListening();
+    final session = await _audioCoordinator.beginListening();
+    _listeningSession = session;
     unawaited(_haptics.triggerListeningStart());
+    // Açılış sesi çalarken kullanıcı vazgeçtiyse STT'yi hiç başlatma.
+    if (!_audioCoordinator.isListeningSession(session)) return;
+
     final started = await _voiceAssistant.startListening(
       onPartialResult: (partial) {
         if (mounted) setState(() => _lastTranscript = partial);
       },
-      onFinalResult: (question) async {
-        _audioCoordinator.endListening();
-        unawaited(_haptics.triggerListeningStop());
-        if (mounted) {
-          setState(() {
-            _isListening = false;
-            _lastTranscript = question;
-            _statusBanner = 'Analiz ediliyor: "$question"';
-          });
-        }
-        await _handleSpokenQuestion(question);
-      },
+      onEnded: (reason, words) =>
+          unawaited(_onSttEnded(session, reason, words)),
     );
 
-    if (!started && mounted) {
-      _audioCoordinator.endListening();
-      setState(() {
-        _isListening = false;
-        _statusBanner = 'Mikrofon veya Türkçe konuşma tanıma başlatılamadı.';
-      });
-      await _audioCoordinator.speak(
-        'Mikrofon başlatılamadı. Lütfen mikrofon iznini kontrol edin.',
-        priority: AudioPriority.userInteraction,
+    if (!started) {
+      await _audioCoordinator.endListening(
+        session,
+        ListeningEndReason.startFailed,
       );
     }
+  }
+
+  /// STT oturumu bitti: kilidi koordinatör üzerinden (tek noktadan) aç,
+  /// anlamlı bir metin geldiyse komutu işle.
+  Future<void> _onSttEnded(
+    int session,
+    ListeningEndReason reason,
+    String words,
+  ) async {
+    final accepted = await _audioCoordinator.endListening(session, reason);
+    if (!accepted || reason != ListeningEndReason.result) return;
+    if (mounted) {
+      setState(() {
+        _lastTranscript = words;
+        _statusBanner = 'Analiz ediliyor: "$words"';
+      });
+    }
+    await _handleSpokenQuestion(words);
+  }
+
+  /// Koordinatör bir dinleme oturumunu kapattığında (her neden için bir kez) çağrılır.
+  void _onListeningSessionEnded(int session, ListeningEndReason reason) {
+    if (_listeningSession == session) _listeningSession = null;
+    unawaited(_haptics.triggerListeningStop());
+    if (reason == ListeningEndReason.timeout) {
+      // Emniyet zamanlayıcısı kapattı; STT motoru hâlâ açıksa onu da durdur.
+      unawaited(_voiceAssistant.cancelListening());
+    }
+    if (!mounted) return;
+    setState(() {
+      _isListening = false;
+      switch (reason) {
+        case ListeningEndReason.noSpeech:
+        case ListeningEndReason.timeout:
+        case ListeningEndReason.error:
+          _statusBanner = 'Seni duyamadım. Tekrar denemek için uzun bas.';
+        case ListeningEndReason.startFailed:
+          _statusBanner = 'Mikrofon veya Türkçe konuşma tanıma başlatılamadı.';
+        case ListeningEndReason.cancelled:
+          _statusBanner = 'Dinleme kapatıldı.';
+        case ListeningEndReason.result:
+          break;
+      }
+    });
   }
 
   Future<void> _handleSpokenQuestion(String question) async {
@@ -1147,6 +1200,8 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!widget.autoStartPlatformServices) return;
     if (state == AppLifecycleState.paused) {
+      // Arka plana geçerken açık dinleme oturumunu kapat; kilit asılı kalmasın.
+      unawaited(_voiceAssistant.cancelListening());
       _audioCoordinator.silenceAll();
       _visionPipeline.stopStream();
     } else if (state == AppLifecycleState.resumed) {
@@ -1163,6 +1218,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     }
     _deviceSensors.dispose();
     _visionPipeline.dispose();
+    _audioCoordinator.dispose();
     _spatialAudio.dispose();
     _voiceAssistant.dispose();
     _hardwareKeys.dispose();

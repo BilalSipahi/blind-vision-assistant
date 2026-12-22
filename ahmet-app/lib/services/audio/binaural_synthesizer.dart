@@ -3,6 +3,21 @@ import 'dart:typed_data';
 
 import '../../core/models/obstacle_alert.dart';
 
+/// Kısa, birbirinden kolay ayırt edilen arayüz sesleri (earcon).
+enum Earcon {
+  /// Mikrofon açıldı: yükselen iki nota (660 Hz → 990 Hz).
+  listenStart,
+
+  /// Mikrofon kapandı: alçalan iki nota (990 Hz → 660 Hz).
+  listenStop,
+
+  /// TTS çalışmıyor, normal bilgi: tek orta bip.
+  speechFallback,
+
+  /// TTS çalışmıyor, ACİL uyarı: üç hızlı tiz bip.
+  speechFallbackCritical,
+}
+
 /// Kablolu ve standart stereo kulaklıklar için gerçek zamanlı 3B Binaural
 /// (ITD + ILD + Frekans Modülasyonu) PCM/WAV sonar sentezleyicisi.
 ///
@@ -184,6 +199,69 @@ class BinauralSynthesizer {
       offset += 2;
       sampleData.setInt16(offset, s16, Endian.little);
       offset += 2;
+    }
+
+    out.add(sampleData.buffer.asUint8List());
+    return out.toBytes();
+  }
+
+  /// Earcon'un nota dizisi (`hz == 0` sessiz aralık demektir).
+  List<({double hz, int ms})> earconTones(Earcon earcon) {
+    switch (earcon) {
+      case Earcon.listenStart:
+        return const [(hz: 660.0, ms: 60), (hz: 990.0, ms: 70)];
+      case Earcon.listenStop:
+        return const [(hz: 990.0, ms: 60), (hz: 660.0, ms: 70)];
+      case Earcon.speechFallback:
+        return const [(hz: 880.0, ms: 150)];
+      case Earcon.speechFallbackCritical:
+        return const [
+          (hz: 1450.0, ms: 70),
+          (hz: 0.0, ms: 50),
+          (hz: 1450.0, ms: 70),
+          (hz: 0.0, ms: 50),
+          (hz: 1450.0, ms: 70),
+        ];
+    }
+  }
+
+  /// Earcon'un toplam çalma süresi.
+  Duration earconDuration(Earcon earcon) {
+    final totalMs =
+        earconTones(earcon).fold<int>(0, (sum, tone) => sum + tone.ms);
+    return Duration(milliseconds: totalMs);
+  }
+
+  /// Earcon için 16-bit stereo WAV üretir. Her nota kendi Hann zarfıyla
+  /// başlayıp bittiği için notalar arasında çıtırtı olmaz.
+  Uint8List synthesizeEarconWav(Earcon earcon, {double amplitude = 0.6}) {
+    final tones = earconTones(earcon);
+    final frameCounts = [
+      for (final tone in tones) ((sampleRate * tone.ms) / 1000.0).round(),
+    ];
+    final numFrames = frameCounts.fold<int>(0, (sum, n) => sum + n);
+    final dataByteLength = numFrames * 4;
+    final out = BytesBuilder(copy: false);
+    out.add(_buildWavHeader(dataByteLength));
+
+    final sampleData = ByteData(dataByteLength);
+    var offset = 0;
+    for (var i = 0; i < tones.length; i++) {
+      final hz = tones[i].hz;
+      final segFrames = frameCounts[i];
+      for (var n = 0; n < segFrames; n++) {
+        var value = 0.0;
+        if (hz > 0 && segFrames > 1) {
+          final env = 0.5 * (1.0 - math.cos((2.0 * math.pi * n) / (segFrames - 1)));
+          final t = n / sampleRate;
+          value = math.sin(2.0 * math.pi * hz * t) * env * amplitude;
+        }
+        final s16 = (value * 32767.0).round().clamp(-32767, 32767);
+        sampleData.setInt16(offset, s16, Endian.little);
+        offset += 2;
+        sampleData.setInt16(offset, s16, Endian.little);
+        offset += 2;
+      }
     }
 
     out.add(sampleData.buffer.asUint8List());

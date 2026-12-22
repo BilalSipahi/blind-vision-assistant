@@ -1,6 +1,15 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
 import '../../core/models/obstacle_alert.dart';
+import 'audio_types.dart';
+import 'binaural_synthesizer.dart' show Earcon;
+import 'haptic_service.dart';
 import 'spatial_audio_service.dart';
 import 'voice_assistant_service.dart';
+
+export 'audio_types.dart';
 
 /// Tek Ses Hakemi öncelik düzeyleri.
 /// Yüksek öncelik yalnızca belirlenen kurallar dahilinde düşük önceliği keser;
@@ -12,7 +21,8 @@ enum AudioPriority {
   /// Normal nesne, OCR metin veya TL para anonsu (devam eden konuşmayı asla kesmez).
   normalAnnouncement(1),
 
-  /// < 100 cm acil engel uyarısı (normal anonsu/sonarı keser; kendi kendini kekeletmez).
+  /// < 100 cm acil engel uyarısı: devam eden normal anonsu keser,
+  /// başka bir acil uyarıyı ve kullanıcı etkileşimini kesmez.
   criticalObstacle(2),
 
   /// Kullanıcının doğrudan komutu (çift dokunma mod değişimi, Bas-Konuş cevabı, Harita).
@@ -25,66 +35,108 @@ enum AudioPriority {
 /// Uygulamadaki TÜM ses çıkışlarını (Türkçe TTS, 3B Mekansal Sonar, Bas-Konuş)
 /// tek bir kanalda toplayan **Tek Ses Hakemi (Audio Mutex)**.
 ///
-/// Ses çatışmasını kökten çözen 4 kesin kural:
+/// Kurallar:
 /// 1. Konuşma (TTS) sürerken ve bittikten sonraki `postSpeechGrace` (350 ms) boyunca
 ///    3B sonar kesinlikle susturulur.
-/// 2. Aynı engel uyarısında hem konuşma hem sonar isteniyorsa **yalnızca konuşma** çalar;
-///    sonar ve ses asla üst üste binmez.
+/// 2. Aynı engel uyarısında hem konuşma hem sonar isteniyorsa **yalnızca konuşma** çalar.
 /// 3. Normal uyarılar (`normalAnnouncement`) devam eden hiçbir konuşmayı kesmez.
-/// 4. Kullanıcı etkileşimi (`userInteraction`) arka plandaki YOLO/OCR uyarıları
-///    tarafından asla bölünmez.
+/// 4. Acil uyarı (`criticalObstacle`) devam eden normal anonsu keser; başka bir acil
+///    uyarıyı kesmez. Art arda kesmeler `criticalInterruptCooldown` ile sınırlanır.
+/// 5. Kullanıcı etkileşimi (`userInteraction`) arka plan uyarıları tarafından bölünmez.
+/// 6. Mikrofon kilidi yalnızca [beginListening] ile kapanır ve yalnızca [endListening]
+///    ile (oturum başına bir kez) açılır; emniyet zamanlayıcısı kilidin asılı
+///    kalmasını engeller.
 class AudioCoordinator {
   AudioCoordinator({
-    required Future<void> Function(String text, {required bool force}) onSpeak,
+    required Future<SpeakOutcome> Function(String text, {required bool force})
+        onSpeak,
     required Future<void> Function() onStopSpeech,
     required bool Function() isSpeechActive,
     required Future<void> Function(ObstacleAlert alert) onPlaySonar,
     required Future<void> Function() onStopSonar,
-    required bool Function() isListeningActive,
+    Future<void> Function(Earcon earcon)? onPlayEarcon,
+    Future<void> Function(String text, AudioPriority priority)?
+        onSpeechUnavailable,
     this.postSpeechGrace = const Duration(milliseconds: 350),
     this.criticalInterruptCooldown = const Duration(milliseconds: 2000),
+    this.listeningSafetyTimeout = const Duration(seconds: 15),
+    this.noResultMessage = 'Seni duyamadım, tekrar sorar mısın?',
+    this.startFailedMessage =
+        'Mikrofon başlatılamadı. Lütfen mikrofon iznini kontrol edin.',
     DateTime Function()? clock,
   })  : _speakCallback = onSpeak,
         _stopSpeechCallback = onStopSpeech,
         _isSpeechActiveCallback = isSpeechActive,
         _playSonarCallback = onPlaySonar,
         _stopSonarCallback = onStopSonar,
-        _isListeningActiveCallback = isListeningActive,
+        _playEarconCallback = onPlayEarcon,
+        _speechUnavailableCallback = onSpeechUnavailable,
         _clock = clock ?? DateTime.now;
 
-  /// Gerçek [VoiceAssistantService] ve [SpatialAudioService] ile hızlı kurulum.
+  /// Gerçek [VoiceAssistantService], [SpatialAudioService] ve [HapticService] ile kurulum.
   factory AudioCoordinator.fromServices({
     required VoiceAssistantService voice,
     required SpatialAudioService spatial,
+    HapticService? haptics,
   }) {
-    late final AudioCoordinator coordinator;
-    coordinator = AudioCoordinator(
+    final coordinator = AudioCoordinator(
       onSpeak: (text, {required bool force}) => voice.speak(text, force: force),
       onStopSpeech: voice.stopSpeaking,
       isSpeechActive: () => voice.isSpeaking,
       onPlaySonar: spatial.playForAlert,
       onStopSonar: spatial.stop,
-      isListeningActive: () => voice.isListening,
+      onPlayEarcon: spatial.playEarcon,
+      onSpeechUnavailable: (text, priority) async {
+        final critical = priority == AudioPriority.criticalObstacle;
+        debugPrint('TTS yok, bip + titreşim yedeği çalınıyor: "$text"');
+        await Future.wait(<Future<void>>[
+          spatial.playEarcon(
+            critical ? Earcon.speechFallbackCritical : Earcon.speechFallback,
+          ),
+          if (haptics != null) haptics.triggerSpeechFallback(critical: critical),
+        ]);
+      },
     );
     voice.onSpeechFinished = coordinator.notifySpeechEnded;
     return coordinator;
   }
 
-  final Future<void> Function(String text, {required bool force}) _speakCallback;
+  final Future<SpeakOutcome> Function(String text, {required bool force})
+      _speakCallback;
   final Future<void> Function() _stopSpeechCallback;
   final bool Function() _isSpeechActiveCallback;
   final Future<void> Function(ObstacleAlert alert) _playSonarCallback;
   final Future<void> Function() _stopSonarCallback;
-  final bool Function() _isListeningActiveCallback;
+  final Future<void> Function(Earcon earcon)? _playEarconCallback;
+  final Future<void> Function(String text, AudioPriority priority)?
+      _speechUnavailableCallback;
   final Duration postSpeechGrace;
   final Duration criticalInterruptCooldown;
+  final Duration listeningSafetyTimeout;
+  final String noResultMessage;
+  final String startFailedMessage;
   final DateTime Function() _clock;
 
   AudioPriority _activeSpeechPriority = AudioPriority.sonar;
   DateTime? _lastSpeechEndedAt;
+  DateTime? _lastCriticalInterruptAt;
+
   bool _manualListeningLock = false;
+  int _listeningSession = 0;
+  Timer? _listeningSafetyTimer;
+
+  /// Her dinleme oturumu bittiğinde (hangi nedenle olursa olsun) **bir kez** çağrılır.
+  /// Arayüz durumu, titreşim ve gerekiyorsa STT motorunun durdurulması buradan yapılır.
+  void Function(int session, ListeningEndReason reason)? onListeningEnded;
 
   AudioPriority get activeSpeechPriority => _activeSpeechPriority;
+
+  /// Mikrofon kilidi şu anda kapalı mı (Bas-Konuş oturumu açık mı)?
+  bool get isListening => _manualListeningLock;
+
+  /// [session] hâlâ açık olan dinleme oturumu mu?
+  bool isListeningSession(int session) =>
+      _manualListeningLock && session == _listeningSession;
 
   /// TTS motoru konuşmayı bitirdiğinde çağrılır; 350 ms sessizlik tamponu başlatır.
   void notifySpeechEnded() {
@@ -92,40 +144,111 @@ class AudioCoordinator {
     _lastSpeechEndedAt = _clock();
   }
 
-  /// Bas-Konuş dinleme başlamadan hemen önce tüm sesleri (TTS + sonar) susturur.
-  Future<void> beginListening() async {
+  /// Bas-Konuş dinleme oturumunu açar: tüm sesleri (TTS + sonar) susturur,
+  /// mikrofon açılış earcon'unu **sonuna kadar** çalar ve oturum numarasını döner.
+  ///
+  /// Dönen numara [endListening]'e verilmelidir. Hiçbir bitiş olayı gelmezse
+  /// [listeningSafetyTimeout] sonunda oturum [ListeningEndReason.timeout] ile kapanır.
+  Future<int> beginListening() async {
+    if (_manualListeningLock) {
+      await endListening(_listeningSession, ListeningEndReason.cancelled);
+    }
+    final session = ++_listeningSession;
     _manualListeningLock = true;
     _activeSpeechPriority = AudioPriority.sonar;
+    _listeningSafetyTimer?.cancel();
+    _listeningSafetyTimer = Timer(listeningSafetyTimeout, () {
+      unawaited(endListening(session, ListeningEndReason.timeout));
+    });
     await _stopSonarCallback();
     await _stopSpeechCallback();
+    // Açılış sesi STT başlamadan tamamen biter; tanıyıcı kendi bip'imizi duymaz.
+    await _playEarcon(Earcon.listenStart);
+    return session;
   }
 
-  /// Bas-Konuş dinleme bittiğinde ses kanalını serbest bırakır.
-  void endListening() {
+  /// Dinleme oturumunu kapatır ve mikrofon kilidini açar. **Tek kapanış noktası.**
+  ///
+  /// Aynı oturum için yalnızca ilk çağrı etkilidir ve `true` döner; sonraki
+  /// çağrılar (ör. emniyet zamanlayıcısından sonra gelen geç STT olayı) `false` döner.
+  /// Kapanış earcon'u çalınır; sonuç alınamadıysa kullanıcıya sesli bildirilir.
+  Future<bool> endListening(int session, ListeningEndReason reason) async {
+    if (!isListeningSession(session)) return false;
     _manualListeningLock = false;
+    _listeningSafetyTimer?.cancel();
+    _listeningSafetyTimer = null;
+
+    onListeningEnded?.call(session, reason);
+
+    await _playEarcon(Earcon.listenStop);
+
+    final message = switch (reason) {
+      ListeningEndReason.noSpeech ||
+      ListeningEndReason.timeout ||
+      ListeningEndReason.error =>
+        noResultMessage,
+      ListeningEndReason.startFailed => startFailedMessage,
+      ListeningEndReason.result || ListeningEndReason.cancelled => null,
+    };
+    if (message != null) {
+      await speak(message, priority: AudioPriority.userInteraction);
+    }
+    return true;
   }
 
-  bool get _isListening => _manualListeningLock || _isListeningActiveCallback();
+  Future<void> _playEarcon(Earcon earcon) async {
+    final play = _playEarconCallback;
+    if (play == null) return;
+    try {
+      await play(earcon);
+    } catch (e) {
+      debugPrint('Earcon çalınamadı ($earcon): $e');
+    }
+  }
 
   bool get _isInPostSpeechGrace {
     if (_lastSpeechEndedAt == null) return false;
     return _clock().difference(_lastSpeechEndedAt!) < postSpeechGrace;
   }
 
+  /// Devam eden konuşmayı acil uyarı kesebilir mi?
+  /// Yalnızca normal anons (veya daha düşüğü) çalıyorsa ve son acil kesmeden
+  /// bu yana [criticalInterruptCooldown] geçtiyse.
+  bool get _canCriticalInterruptCurrentSpeech {
+    if (_activeSpeechPriority.weight >= AudioPriority.criticalObstacle.weight) {
+      return false;
+    }
+    final last = _lastCriticalInterruptAt;
+    return last == null ||
+        _clock().difference(last) >= criticalInterruptCooldown;
+  }
+
   /// Ses kanalı şu anda konuşma, dinleme veya konuşma-sonrası sessizlik
   /// tamponunda meşgulse `true` döner. [DecisionEngine] bu sayede konuşulmayan
   /// bir uyarının bekleme süresini (cooldown) boşa yakmaz.
   bool get isSpeechBusy =>
-      _isListening || _isSpeechActiveCallback() || _isInPostSpeechGrace;
+      _manualListeningLock || _isSpeechActiveCallback() || _isInPostSpeechGrace;
+
+  /// Acil uyarı için ses kanalı meşgul mü?
+  ///
+  /// Dinleme sürüyorsa, bir acil uyarı / kullanıcı etkileşimi konuşuluyorsa veya
+  /// acil kesme bekleme süresi dolmadıysa `true`. Normal anons sürerken `false`
+  /// döner, çünkü acil uyarı onu kesebilir.
+  bool get isCriticalSpeechBusy {
+    if (_manualListeningLock) return true;
+    if (!_isSpeechActiveCallback()) return false;
+    return !_canCriticalInterruptCurrentSpeech;
+  }
 
   /// Tekil Türkçe konuşma isteği (öncelik kurallarına göre çakışmasız yürütülür).
   ///
-  /// **Kesintisiz Cümle Kuralı:**
-  /// - Devam eden bir konuşmayı (normal veya acil fark etmeksizin) hiçbir arka plan
-  ///   uyarısı yarıda kesemez; her cümle %100 tamamlanır.
-  /// - Yalnızca kullanıcının doğrudan komutu ([AudioPriority.userInteraction]:
-  ///   çift/üçlü dokunma, Bas-Konuş, Harita, düşme bulucu) devam eden konuşmayı kesebilir.
-  /// - Konuşma kabul edilirse `true`, kanal meşgul olduğu için beklemeye alındıysa `false` döner.
+  /// - Kullanıcı etkileşimi ([AudioPriority.userInteraction]) her konuşmayı keser.
+  /// - Acil uyarı ([AudioPriority.criticalObstacle]) yalnızca normal anonsu keser;
+  ///   başka bir acil uyarıyı veya kullanıcı etkileşimini kesmez.
+  /// - Normal anons hiçbir konuşmayı kesmez ve 350 ms nefes boşluğunu bekler.
+  ///
+  /// Konuşma kabul edildiyse (veya TTS yokken bip + titreşimle iletildiyse) `true`,
+  /// kanal meşgul olduğu için beklemeye alındıysa `false` döner.
   Future<bool> speak(
     String text, {
     required AudioPriority priority,
@@ -134,19 +257,24 @@ class AudioCoordinator {
     if (trimmed.isEmpty) return false;
 
     // Mikrofon dinlerken sadece doğrudan kullanıcı geri bildirimi izinli
-    if (_isListening && priority != AudioPriority.userInteraction) {
+    if (_manualListeningLock && priority != AudioPriority.userInteraction) {
       return false;
     }
 
-    final currentlySpeaking = _isSpeechActiveCallback();
-    if (currentlySpeaking) {
-      // Yalnızca doğrudan kullanıcı etkileşimi devam eden cümleyi kesebilir!
-      // Arka plan engel uyarıları (acil bile olsa) cümleyi asla ortadan bölmez.
-      if (priority != AudioPriority.userInteraction) {
+    var interrupt = false;
+    if (_isSpeechActiveCallback()) {
+      if (priority == AudioPriority.userInteraction) {
+        interrupt = true;
+      } else if (priority == AudioPriority.criticalObstacle &&
+          _canCriticalInterruptCurrentSpeech) {
+        interrupt = true;
+        _lastCriticalInterruptAt = _clock();
+      } else {
         return false;
       }
-    } else if (_isInPostSpeechGrace && priority != AudioPriority.userInteraction) {
-      // İki cümle arasında kısa nefes boşluğu (350 ms) bırak
+    } else if (_isInPostSpeechGrace &&
+        priority.weight < AudioPriority.criticalObstacle.weight) {
+      // İki normal cümle arasında kısa nefes boşluğu (350 ms) bırak
       return false;
     }
 
@@ -154,11 +282,30 @@ class AudioCoordinator {
     await _stopSonarCallback();
     _activeSpeechPriority = priority;
 
-    await _speakCallback(
+    final outcome = await _speakCallback(
       trimmed,
-      force: priority == AudioPriority.userInteraction,
+      force: interrupt || priority == AudioPriority.userInteraction,
     );
-    return true;
+
+    switch (outcome) {
+      case SpeakOutcome.started:
+        return true;
+      case SpeakOutcome.skippedBusy:
+        _activeSpeechPriority = AudioPriority.sonar;
+        return false;
+      case SpeakOutcome.unavailable:
+        _activeSpeechPriority = AudioPriority.sonar;
+        final fallback = _speechUnavailableCallback;
+        if (fallback == null) return false;
+        try {
+          await fallback(trimmed, priority);
+        } catch (e) {
+          debugPrint('TTS yedeği çalınamadı: $e');
+          return false;
+        }
+        // Mesaj bip + titreşimle iletildi; aynı uyarı her karede tekrar denenmesin.
+        return true;
+    }
   }
 
   /// Karar Motoru'ndan gelen engel uyarısını **yalnızca tek ses** kuralıyla çalar:
@@ -166,15 +313,13 @@ class AudioCoordinator {
   ///   gerçekten konuşulduysa `true`, meşguliyetten elendiyse `false` döner.
   /// - Konuşma gerekmiyorsa ve ses kanalı tamamen boşsa YALNIZCA 3B sonar çalar.
   Future<bool> handleObstacleAlert(ObstacleAlert alert) async {
-    if (_isListening) return false;
+    if (_manualListeningLock) return false;
 
     if (alert.shouldSpeak && alert.spokenMessage != null) {
       final priority = alert.urgency == AlertUrgency.critical
           ? AudioPriority.criticalObstacle
           : AudioPriority.normalAnnouncement;
-      final spoke = await speak(alert.spokenMessage!, priority: priority);
-      // Aynı karede hem konuşma hem sonar çalınmaz -> sıfır ses çatışması!
-      return spoke;
+      return speak(alert.spokenMessage!, priority: priority);
     }
 
     if (alert.shouldPlaySonar) {
@@ -186,9 +331,7 @@ class AudioCoordinator {
   /// Ses kanalı tamamen boşsa (ne konuşma ne dinleme ne de konuşma-sonrası tampon)
   /// 3B mekansal sonar çalar.
   Future<bool> playSonarIfSilent(ObstacleAlert alert) async {
-    if (_isListening || _isSpeechActiveCallback() || _isInPostSpeechGrace) {
-      return false;
-    }
+    if (isSpeechBusy) return false;
     await _playSonarCallback(alert);
     return true;
   }
@@ -198,5 +341,11 @@ class AudioCoordinator {
     _activeSpeechPriority = AudioPriority.sonar;
     await _stopSonarCallback();
     await _stopSpeechCallback();
+  }
+
+  /// Bekleyen emniyet zamanlayıcısını temizler.
+  void dispose() {
+    _listeningSafetyTimer?.cancel();
+    _listeningSafetyTimer = null;
   }
 }

@@ -63,6 +63,27 @@ class HapticService {
     await HapticFeedback.selectionClick();
   }
 
+  /// TTS çalışmadığında sesli mesajın yerine geçen titreşim.
+  /// Normal bilgi: iki kısa darbe. Acil uyarı: üç uzun, güçlü darbe.
+  Future<void> triggerSpeechFallback({required bool critical}) async {
+    if (await _canVibrate()) {
+      try {
+        if (critical) {
+          await Vibration.vibrate(
+            pattern: <int>[0, 200, 80, 200, 80, 200],
+            intensities: <int>[0, 255, 0, 255, 0, 255],
+          );
+        } else {
+          await Vibration.vibrate(pattern: <int>[0, 80, 80, 80]);
+        }
+        return;
+      } catch (_) {}
+    }
+    await (critical
+        ? HapticFeedback.heavyImpact()
+        : HapticFeedback.mediumImpact());
+  }
+
   /// Bas-Konuş dinleme bittiğinde tek onay titreşimi.
   Future<void> triggerListeningStop() async {
     if (await _canVibrate()) {

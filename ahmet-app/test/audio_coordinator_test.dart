@@ -1,224 +1,477 @@
 import 'package:blindvision/core/models/obstacle_alert.dart';
 import 'package:blindvision/services/audio/audio_coordinator.dart';
+import 'package:blindvision/services/audio/binaural_synthesizer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// TTS, sonar ve earcon çağrılarını kaydeden sahte ses donanımı.
+class _FakeAudio {
+  _FakeAudio({this.ttsAvailable = true});
+
+  bool ttsAvailable;
+  bool speaking = false;
+  DateTime now = DateTime(2026, 12, 22, 10, 0, 0);
+
+  final List<String> spoken = <String>[];
+  final List<bool> forceFlags = <bool>[];
+  final List<String> events = <String>[];
+  final List<Earcon> earcons = <Earcon>[];
+  final List<({String text, AudioPriority priority})> fallbacks =
+      <({String text, AudioPriority priority})>[];
+  int sonarCount = 0;
+  int stopSonarCount = 0;
+  int stopSpeechCount = 0;
+
+  late final AudioCoordinator coordinator;
+
+  AudioCoordinator build({
+    Duration listeningSafetyTimeout = const Duration(seconds: 15),
+  }) {
+    coordinator = AudioCoordinator(
+      onSpeak: (text, {required bool force}) async {
+        if (!ttsAvailable) return SpeakOutcome.unavailable;
+        speaking = true;
+        spoken.add(text);
+        forceFlags.add(force);
+        events.add('speak:$text');
+        return SpeakOutcome.started;
+      },
+      onStopSpeech: () async {
+        speaking = false;
+        stopSpeechCount++;
+        events.add('stopSpeech');
+      },
+      isSpeechActive: () => speaking,
+      onPlaySonar: (_) async => sonarCount++,
+      onStopSonar: () async {
+        stopSonarCount++;
+        events.add('stopSonar');
+      },
+      onPlayEarcon: (earcon) async {
+        earcons.add(earcon);
+        events.add('earcon:${earcon.name}');
+      },
+      onSpeechUnavailable: (text, priority) async {
+        fallbacks.add((text: text, priority: priority));
+      },
+      listeningSafetyTimeout: listeningSafetyTimeout,
+      clock: () => now,
+    );
+    return coordinator;
+  }
+
+  /// TTS motorunun cümleyi bitirmesini ve [gap] kadar zaman geçmesini taklit eder.
+  void finishSpeech({Duration gap = const Duration(milliseconds: 400)}) {
+    speaking = false;
+    coordinator.notifySpeechEnded();
+    now = now.add(gap);
+  }
+}
+
+ObstacleAlert _alert({
+  required bool shouldSpeak,
+  required bool shouldPlaySonar,
+  AlertUrgency urgency = AlertUrgency.high,
+  String? message,
+}) {
+  return ObstacleAlert(
+    objectLabel: 'sandalye',
+    distanceCm: urgency == AlertUrgency.critical ? 70 : 150,
+    azimuth: 0.3,
+    directionText: 'Önünde',
+    urgency: urgency,
+    shouldSpeak: shouldSpeak,
+    shouldVibrate: urgency == AlertUrgency.critical,
+    shouldPlaySonar: shouldPlaySonar,
+    isUltrasonicFused: false,
+    isTransparentObstacleWarning: false,
+    spokenMessage: message,
+  );
+}
+
 void main() {
-  group('AudioCoordinator (Kesin Tek Ses Hakemi — Ses Çatışması Önleme)', () {
-    ObstacleAlert makeAlert({
-      required bool shouldSpeak,
-      required bool shouldPlaySonar,
-      AlertUrgency urgency = AlertUrgency.high,
-      String? message,
-    }) {
-      return ObstacleAlert(
-        objectLabel: 'sandalye',
-        distanceCm: urgency == AlertUrgency.critical ? 70 : 150,
-        azimuth: 0.3,
-        directionText: 'Önünde',
-        urgency: urgency,
-        shouldSpeak: shouldSpeak,
-        shouldVibrate: urgency == AlertUrgency.critical,
-        shouldPlaySonar: shouldPlaySonar,
-        isUltrasonicFused: false,
-        isTransparentObstacleWarning: false,
-        spokenMessage: message,
-      );
-    }
-
+  group('AudioCoordinator — tek ses kuralları', () {
     test('aynı engel uyarısında hem konuşma hem sonar isteniyorsa YALNIZCA konuşma çalar', () async {
-      var speaking = false;
-      final spoken = <String>[];
-      var sonarCount = 0;
-      var stopSonarCount = 0;
-
-      final coordinator = AudioCoordinator(
-        onSpeak: (text, {required bool force}) async {
-          speaking = true;
-          spoken.add(text);
-        },
-        onStopSpeech: () async => speaking = false,
-        isSpeechActive: () => speaking,
-        onPlaySonar: (_) async => sonarCount++,
-        onStopSonar: () async => stopSonarCount++,
-        isListeningActive: () => false,
-      );
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
 
       await coordinator.handleObstacleAlert(
-        makeAlert(
+        _alert(
           shouldSpeak: true,
           shouldPlaySonar: true,
           message: 'Önünde 1.5 metrede sandalye',
         ),
       );
 
-      expect(spoken, <String>['Önünde 1.5 metrede sandalye']);
-      expect(sonarCount, 0);
-      expect(stopSonarCount, 1);
+      expect(audio.spoken, <String>['Önünde 1.5 metrede sandalye']);
+      expect(audio.sonarCount, 0);
+      expect(audio.stopSonarCount, 1);
     });
 
     test('konuşma sürerken ve bittikten sonraki 350 ms tamponda 3B sonar tamamen susar', () async {
-      var now = DateTime(2026, 12, 7, 14, 30, 0);
-      var speaking = false;
-      var sonarCount = 0;
-
-      final coordinator = AudioCoordinator(
-        onSpeak: (_, {required bool force}) async => speaking = true,
-        onStopSpeech: () async => speaking = false,
-        isSpeechActive: () => speaking,
-        onPlaySonar: (_) async => sonarCount++,
-        onStopSonar: () async {},
-        isListeningActive: () => false,
-        clock: () => now,
-      );
-
-      final sonarOnlyAlert = makeAlert(
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+      final sonarOnly = _alert(
         shouldSpeak: false,
         shouldPlaySonar: true,
         urgency: AlertUrgency.medium,
       );
 
       await coordinator.speak('Mod değişti', priority: AudioPriority.userInteraction);
-      // Konuşma sürerken sonar çalmaz
-      expect(await coordinator.playSonarIfSilent(sonarOnlyAlert), isFalse);
-      expect(sonarCount, 0);
+      expect(await coordinator.playSonarIfSilent(sonarOnly), isFalse);
 
-      // Konuşma bitti ama 150 ms geçti (350 ms tampon içinde) -> hâlâ susar
-      speaking = false;
-      coordinator.notifySpeechEnded();
-      now = now.add(const Duration(milliseconds: 150));
-      expect(await coordinator.playSonarIfSilent(sonarOnlyAlert), isFalse);
-      expect(sonarCount, 0);
+      audio.finishSpeech(gap: const Duration(milliseconds: 150));
+      expect(await coordinator.playSonarIfSilent(sonarOnly), isFalse);
 
-      // 400 ms geçti (tampon bitti) -> artık tekil sonar çalabilir
-      now = now.add(const Duration(milliseconds: 250));
-      expect(await coordinator.playSonarIfSilent(sonarOnlyAlert), isTrue);
-      expect(sonarCount, 1);
+      audio.now = audio.now.add(const Duration(milliseconds: 250));
+      expect(await coordinator.playSonarIfSilent(sonarOnly), isTrue);
+      expect(audio.sonarCount, 1);
     });
 
-    test('normal anonslar devam eden konuşmayı kesmez, kullanıcı komutu arka planı keser ve bölünmez', () async {
-      var speaking = false;
-      final spoken = <String>[];
+    test('normal anons normal anonsu kesmez; kullanıcı komutu keser; acil uyarı kullanıcı komutunu kesmez', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
 
-      final coordinator = AudioCoordinator(
-        onSpeak: (text, {required bool force}) async {
-          speaking = true;
-          spoken.add(text);
-        },
-        onStopSpeech: () async => speaking = false,
-        isSpeechActive: () => speaking,
-        onPlaySonar: (_) async {},
-        onStopSonar: () async {},
-        isListeningActive: () => false,
-      );
-
-      // 1. Normal anons başladı
       expect(
         await coordinator.speak('Önünde masa', priority: AudioPriority.normalAnnouncement),
         isTrue,
       );
-      // 2. İkinci normal anons devam edeni bölemez
       expect(
         await coordinator.speak('Sağında sandalye', priority: AudioPriority.normalAnnouncement),
         isFalse,
       );
-      // 3. Kullanıcı çift dokundu -> öncelikli konuşur
       expect(
-        await coordinator.speak('Metin okuma modu devrede.', priority: AudioPriority.userInteraction),
+        await coordinator.speak('Market modu devrede.', priority: AudioPriority.userInteraction),
         isTrue,
       );
-      // 4. Kullanıcı komutu okunurken arka plandaki acil uyarı bile onu kesemez
       expect(
-        await coordinator.speak('Dikkat! Önünde 0.7 metrede sandalye', priority: AudioPriority.criticalObstacle),
+        await coordinator.speak('Dikkat, önünde sandalye, 0.7 metre.', priority: AudioPriority.criticalObstacle),
         isFalse,
       );
 
-      expect(spoken, <String>['Önünde masa', 'Metin okuma modu devrede.']);
+      expect(audio.spoken, <String>['Önünde masa', 'Market modu devrede.']);
+    });
+  });
+
+  group('AudioCoordinator — acil uyarı önceliği', () {
+    test('acil uyarı devam eden normal anonsu keser (force ile)', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+
+      await coordinator.speak('Sağında dolap, 1.8 metre.', priority: AudioPriority.normalAnnouncement);
+      audio.now = audio.now.add(const Duration(milliseconds: 300));
+
+      expect(coordinator.isCriticalSpeechBusy, isFalse);
+      expect(
+        await coordinator.speak('Dikkat, önünde merdiven!', priority: AudioPriority.criticalObstacle),
+        isTrue,
+      );
+      expect(audio.spoken, <String>['Sağında dolap, 1.8 metre.', 'Dikkat, önünde merdiven!']);
+      expect(audio.forceFlags, <bool>[false, true]);
+      expect(coordinator.activeSpeechPriority, AudioPriority.criticalObstacle);
     });
 
-    test('hiçbir engel uyarısı (acil dahil) devam eden cümleyi yarıda kesmez; cümle bitince ve tampon geçince konuşur', () async {
-      var now = DateTime(2026, 12, 7, 14, 30, 0);
-      var speaking = false;
-      final spoken = <String>[];
+    test('acil uyarı başka bir acil uyarıyı kesmez; cümle bitince sıradaki acil uyarı okunur', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
 
-      final coordinator = AudioCoordinator(
-        onSpeak: (text, {required bool force}) async {
-          speaking = true;
-          spoken.add(text);
-        },
-        onStopSpeech: () async => speaking = false,
-        isSpeechActive: () => speaking,
-        onPlaySonar: (_) async {},
-        onStopSonar: () async {},
-        isListeningActive: () => false,
-        clock: () => now,
-      );
-
-      // 1. İlk acil uyarı başladı ("Dikkat, önünde masa, 0.8 metre.")
       expect(
         await coordinator.speak('Dikkat, önünde masa, 0.8 metre.', priority: AudioPriority.criticalObstacle),
         isTrue,
       );
+      expect(coordinator.isCriticalSpeechBusy, isTrue);
 
-      // 2. 500 ms ve 2.5 sn sonra yeni acil uyarı gelse bile cümle bitmeden ASLA kesmez!
-      now = now.add(const Duration(milliseconds: 500));
+      audio.now = audio.now.add(const Duration(milliseconds: 500));
       expect(
         await coordinator.speak('Dikkat, solunda yakın nesne var.', priority: AudioPriority.criticalObstacle),
         isFalse,
       );
-      now = now.add(const Duration(milliseconds: 2000));
+      audio.now = audio.now.add(const Duration(milliseconds: 2500));
       expect(
         await coordinator.speak('Dikkat, önünde merdiven!', priority: AudioPriority.criticalObstacle),
         isFalse,
       );
 
-      // 3. Cümle %100 tamamlanıp 400 ms nefes boşluğu geçince sıradaki uyarı net okunur
-      speaking = false;
-      coordinator.notifySpeechEnded();
-      now = now.add(const Duration(milliseconds: 400));
+      audio.finishSpeech();
       expect(
         await coordinator.speak('Dikkat, önünde merdiven!', priority: AudioPriority.criticalObstacle),
         isTrue,
       );
-      expect(spoken, <String>[
+      expect(audio.spoken, <String>[
         'Dikkat, önünde masa, 0.8 metre.',
         'Dikkat, önünde merdiven!',
       ]);
     });
 
-    test('Bas-Konuş dinleme sırasında tüm arka plan sesleri ve sonar susar', () async {
-      var speaking = true;
-      var stopSpeechCount = 0;
-      var stopSonarCount = 0;
-      var sonarCount = 0;
+    test('acil uyarı 350 ms nefes boşluğunu beklemez, normal anons bekler', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
 
-      final coordinator = AudioCoordinator(
-        onSpeak: (_, {required bool force}) async => speaking = true,
-        onStopSpeech: () async {
-          speaking = false;
-          stopSpeechCount++;
-        },
-        isSpeechActive: () => speaking,
-        onPlaySonar: (_) async => sonarCount++,
-        onStopSonar: () async => stopSonarCount++,
-        isListeningActive: () => false,
+      await coordinator.speak('Önünde masa', priority: AudioPriority.normalAnnouncement);
+      audio.finishSpeech(gap: const Duration(milliseconds: 100));
+
+      expect(
+        await coordinator.speak('Sağında sandalye', priority: AudioPriority.normalAnnouncement),
+        isFalse,
+      );
+      expect(
+        await coordinator.speak('Dikkat, önünde çukur!', priority: AudioPriority.criticalObstacle),
+        isTrue,
+      );
+    });
+
+    test('art arda acil kesmeler criticalInterruptCooldown (2 sn) ile sınırlanır', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+
+      // t=0: normal anons, acil uyarı keser
+      await coordinator.speak('Sağında dolap.', priority: AudioPriority.normalAnnouncement);
+      expect(
+        await coordinator.speak('Dikkat, önünde engel.', priority: AudioPriority.criticalObstacle),
+        isTrue,
+      );
+      audio.finishSpeech(gap: const Duration(milliseconds: 400));
+
+      // t=0.4 sn: yeni normal anons başladı, 1 sn sonra gelen acil uyarı henüz kesemez
+      await coordinator.speak('Solunda kapı.', priority: AudioPriority.normalAnnouncement);
+      audio.now = audio.now.add(const Duration(milliseconds: 600));
+      expect(coordinator.isCriticalSpeechBusy, isTrue);
+      expect(
+        await coordinator.speak('Dikkat, önünde sandalye.', priority: AudioPriority.criticalObstacle),
+        isFalse,
       );
 
-      await coordinator.beginListening();
-      expect(stopSpeechCount, 1);
-      expect(stopSonarCount, 1);
+      // t=2.1 sn: bekleme süresi doldu, artık keser
+      audio.now = audio.now.add(const Duration(milliseconds: 1100));
+      expect(coordinator.isCriticalSpeechBusy, isFalse);
+      expect(
+        await coordinator.speak('Dikkat, önünde sandalye.', priority: AudioPriority.criticalObstacle),
+        isTrue,
+      );
+    });
+
+    test('acil engel uyarısı handleObstacleAlert üzerinden normal anonsu keser', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
 
       await coordinator.handleObstacleAlert(
-        makeAlert(
+        _alert(shouldSpeak: true, shouldPlaySonar: true, message: 'Önünde masa, 1.5 metre.'),
+      );
+      final spoke = await coordinator.handleObstacleAlert(
+        _alert(
           shouldSpeak: true,
           shouldPlaySonar: true,
           urgency: AlertUrgency.critical,
-          message: 'Dikkat! Önünde 0.7 metrede sandalye',
+          message: 'Dikkat, önünde sandalye, 0.7 metre.',
         ),
       );
-      expect(speaking, isFalse);
-      expect(sonarCount, 0);
 
-      coordinator.endListening();
+      expect(spoke, isTrue);
+      expect(audio.spoken.last, 'Dikkat, önünde sandalye, 0.7 metre.');
+      expect(audio.sonarCount, 0);
+    });
+  });
+
+  group('AudioCoordinator — mikrofon kilidi', () {
+    test('Bas-Konuş sırasında tüm arka plan sesleri ve sonar (acil dahil) susar', () async {
+      final audio = _FakeAudio()..speaking = true;
+      final coordinator = audio.build();
+
+      final session = await coordinator.beginListening();
+      expect(audio.stopSpeechCount, 1);
+      expect(audio.stopSonarCount, 1);
+      expect(coordinator.isListening, isTrue);
+      expect(coordinator.isCriticalSpeechBusy, isTrue);
+
+      final spoke = await coordinator.handleObstacleAlert(
+        _alert(
+          shouldSpeak: true,
+          shouldPlaySonar: true,
+          urgency: AlertUrgency.critical,
+          message: 'Dikkat, önünde sandalye, 0.7 metre.',
+        ),
+      );
+      expect(spoke, isFalse);
+      expect(audio.spoken, isEmpty);
+      expect(audio.sonarCount, 0);
+
+      await coordinator.endListening(session, ListeningEndReason.cancelled);
+    });
+
+    test('açılış earcon\'u sesler susturulduktan sonra çalar ve beginListening dönmeden biter', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+
+      await coordinator.beginListening();
+      audio.events.add('stt-start');
+
+      expect(audio.events, <String>[
+        'stopSonar',
+        'stopSpeech',
+        'earcon:listenStart',
+        'stt-start',
+      ]);
+    });
+
+    test('sessizlikten sonra kilit açılır, "Seni duyamadım" denir ve engel uyarısı yeniden konuşur', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+
+      final session = await coordinator.beginListening();
+      expect(
+        await coordinator.handleObstacleAlert(
+          _alert(shouldSpeak: true, shouldPlaySonar: false, message: 'Önünde masa, 1.4 metre.'),
+        ),
+        isFalse,
+      );
+
+      expect(await coordinator.endListening(session, ListeningEndReason.noSpeech), isTrue);
+      expect(coordinator.isListening, isFalse);
+      expect(audio.earcons, <Earcon>[Earcon.listenStart, Earcon.listenStop]);
+      expect(audio.spoken, <String>['Seni duyamadım, tekrar sorar mısın?']);
+
+      audio.finishSpeech();
+      expect(
+        await coordinator.handleObstacleAlert(
+          _alert(shouldSpeak: true, shouldPlaySonar: false, message: 'Önünde masa, 1.4 metre.'),
+        ),
+        isTrue,
+      );
+      expect(audio.spoken.last, 'Önünde masa, 1.4 metre.');
+    });
+
+    test('kapanış sesi "Seni duyamadım" cümlesinden önce çalar', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+
+      final session = await coordinator.beginListening();
+      audio.events.clear();
+      await coordinator.endListening(session, ListeningEndReason.error);
+
+      expect(audio.events, <String>[
+        'earcon:listenStop',
+        'stopSonar',
+        'speak:Seni duyamadım, tekrar sorar mısın?',
+      ]);
+    });
+
+    test('her oturum yalnızca bir kez kapanır; geç gelen veya eski oturum olayları yok sayılır', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+      final ended = <ListeningEndReason>[];
+      coordinator.onListeningEnded = (_, reason) => ended.add(reason);
+
+      final first = await coordinator.beginListening();
+      expect(await coordinator.endListening(first, ListeningEndReason.noSpeech), isTrue);
+      expect(await coordinator.endListening(first, ListeningEndReason.error), isFalse);
+      expect(await coordinator.endListening(first, ListeningEndReason.timeout), isFalse);
+
+      audio.finishSpeech();
+      final second = await coordinator.beginListening();
+      expect(second, isNot(first));
+      // Eski oturumdan gelen geç olay yeni oturumun kilidini açmaz
+      expect(await coordinator.endListening(first, ListeningEndReason.result), isFalse);
+      expect(coordinator.isListening, isTrue);
+      expect(await coordinator.endListening(second, ListeningEndReason.result), isTrue);
+
+      expect(ended, <ListeningEndReason>[
+        ListeningEndReason.noSpeech,
+        ListeningEndReason.result,
+      ]);
+      expect(audio.spoken, <String>['Seni duyamadım, tekrar sorar mısın?']);
+    });
+
+    test('hiçbir bitiş olayı gelmezse emniyet zamanlayıcısı kilidi açar ve "Seni duyamadım" der', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build(
+        listeningSafetyTimeout: const Duration(milliseconds: 40),
+      );
+      final ended = <ListeningEndReason>[];
+      coordinator.onListeningEnded = (_, reason) => ended.add(reason);
+
+      final session = await coordinator.beginListening();
+      expect(coordinator.isListening, isTrue);
+
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      expect(coordinator.isListening, isFalse);
+      expect(coordinator.isListeningSession(session), isFalse);
+      expect(ended, <ListeningEndReason>[ListeningEndReason.timeout]);
+      expect(audio.spoken, <String>['Seni duyamadım, tekrar sorar mısın?']);
+      // STT motoru zaman aşımından sonra geç kalırsa kilide tekrar dokunamaz
+      expect(await coordinator.endListening(session, ListeningEndReason.result), isFalse);
+      coordinator.dispose();
+    });
+
+    test('sonuç ve kullanıcı iptali sesli mesaj üretmez; başlatma hatası kendi mesajını söyler', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+
+      final a = await coordinator.beginListening();
+      await coordinator.endListening(a, ListeningEndReason.result);
+      final b = await coordinator.beginListening();
+      await coordinator.endListening(b, ListeningEndReason.cancelled);
+      expect(audio.spoken, isEmpty);
+
+      final c = await coordinator.beginListening();
+      await coordinator.endListening(c, ListeningEndReason.startFailed);
+      expect(audio.spoken, <String>[
+        'Mikrofon başlatılamadı. Lütfen mikrofon iznini kontrol edin.',
+      ]);
+      coordinator.dispose();
+    });
+
+    test('açık oturum varken yeniden dinleme başlatılırsa eskisi iptal edilerek kapanır', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+      final ended = <({int session, ListeningEndReason reason})>[];
+      coordinator.onListeningEnded =
+          (session, reason) => ended.add((session: session, reason: reason));
+
+      final first = await coordinator.beginListening();
+      final second = await coordinator.beginListening();
+
+      expect(ended, [(session: first, reason: ListeningEndReason.cancelled)]);
+      expect(coordinator.isListeningSession(second), isTrue);
+      await coordinator.endListening(second, ListeningEndReason.cancelled);
+    });
+  });
+
+  group('AudioCoordinator — TTS yedeği', () {
+    test('TTS yoksa mesaj bip + titreşim yedeğine düşer ve iletilmiş sayılır', () async {
+      final audio = _FakeAudio(ttsAvailable: false);
+      final coordinator = audio.build();
+
+      expect(
+        await coordinator.speak('Önünde masa.', priority: AudioPriority.normalAnnouncement),
+        isTrue,
+      );
+      expect(
+        await coordinator.speak('Dikkat, önünde merdiven!', priority: AudioPriority.criticalObstacle),
+        isTrue,
+      );
+
+      expect(audio.spoken, isEmpty);
+      expect(audio.fallbacks.map((f) => f.priority), <AudioPriority>[
+        AudioPriority.normalAnnouncement,
+        AudioPriority.criticalObstacle,
+      ]);
+      expect(coordinator.activeSpeechPriority, AudioPriority.sonar);
+      expect(coordinator.isSpeechBusy, isFalse);
+    });
+
+    test('yedek tanımlı değilse TTS yokluğu konuşulmadı olarak bildirilir', () async {
+      final coordinator = AudioCoordinator(
+        onSpeak: (_, {required bool force}) async => SpeakOutcome.unavailable,
+        onStopSpeech: () async {},
+        isSpeechActive: () => false,
+        onPlaySonar: (_) async {},
+        onStopSonar: () async {},
+      );
+
+      expect(
+        await coordinator.speak('Önünde masa.', priority: AudioPriority.normalAnnouncement),
+        isFalse,
+      );
     });
   });
 }

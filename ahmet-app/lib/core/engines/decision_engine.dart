@@ -433,14 +433,23 @@ class DecisionEngine {
   /// [speechChannelBusy] `true` ise (herhangi bir cümle konuşuluyorsa) HİÇBİR
   /// uyarının tekrar sayacı veya bekleme süresi yakılmaz; mevcut cümle %100
   /// bittiği ilk karede en güncel engel eksiksiz okunur.
+  ///
+  /// [criticalSpeechChannelBusy] yalnızca ACİL adaylar için geçerli meşguliyettir.
+  /// Normal bir anons sürerken `false` olabilir; o zaman acil uyarı yine üretilir
+  /// ve ses hakemi normal anonsu keserek onu okur. Verilmezse
+  /// [speechChannelBusy] ile aynı kabul edilir.
   ObstacleAlert? evaluate({
     required List<DetectionResult> detections,
     SensorReading? sensorReading,
     DepthZoneSummary? depthSummary,
     DateTime? now,
     bool speechChannelBusy = false,
+    bool? criticalSpeechChannelBusy,
   }) {
     final currentTime = now ?? DateTime.now();
+    final criticalBusy = criticalSpeechChannelBusy ?? speechChannelBusy;
+    bool busyFor(AlertUrgency urgency) =>
+        urgency == AlertUrgency.critical ? criticalBusy : speechChannelBusy;
     final hasFreshUltrasonic =
         sensorReading != null && sensorReading.isFresh(now: currentTime);
     final ultrasonicCm = hasFreshUltrasonic ? sensorReading.filteredCm : -1;
@@ -574,7 +583,7 @@ class DecisionEngine {
         depthSummary.stairConfidence >= stairConfidenceThreshold) {
       const stairKey = '__geo_stairs__';
       String? msg;
-      if (!speechChannelBusy &&
+      if (!busyFor(AlertUrgency.critical) &&
           _tracker.canAnnounce(
             objectKey: stairKey,
             direction: 'Önünde',
@@ -622,7 +631,7 @@ class DecisionEngine {
       final urgency = _urgencyForDistance(ultrasonicCm);
 
       String? message;
-      if (!speechChannelBusy &&
+      if (!busyFor(urgency) &&
           _tracker.canAnnounce(
             objectKey: transparentKey,
             direction: 'Önünde',
@@ -677,6 +686,7 @@ class DecisionEngine {
             yoloCandidates: candidates,
             now: currentTime,
             speechChannelBusy: speechChannelBusy,
+            criticalSpeechChannelBusy: criticalBusy,
           )
         : null;
 
@@ -716,12 +726,14 @@ class DecisionEngine {
     _ScoredCandidate? chosenForSpeech;
     String? spokenMessage;
 
-    if (!speechChannelBusy) {
+    if (!speechChannelBusy || !criticalBusy) {
       for (final candidate in candidates) {
         final urgency = candidate.urgency;
         if (urgency != AlertUrgency.critical && urgency != AlertUrgency.high) {
           continue;
         }
+        // Normal anons sürerken yalnızca acil adaylar konuşmaya aday olur.
+        if (busyFor(urgency)) continue;
 
         final direction = candidate.detection.shortDirection;
         final requiredCooldown =
@@ -1052,6 +1064,7 @@ class DecisionEngine {
     required List<_ScoredCandidate> yoloCandidates,
     required DateTime now,
     bool speechChannelBusy = false,
+    bool? criticalSpeechChannelBusy,
   }) {
     final zones = <({
       String direction,
@@ -1105,7 +1118,10 @@ class DecisionEngine {
     final depthKey = '__depth_${closest.direction}__';
     _tracker.markSeen(depthKey, now);
 
-    final canSpeak = !speechChannelBusy &&
+    final channelBusy = urgency == AlertUrgency.critical
+        ? (criticalSpeechChannelBusy ?? speechChannelBusy)
+        : speechChannelBusy;
+    final canSpeak = !channelBusy &&
         _tracker.canAnnounce(
           objectKey: depthKey,
           direction: closest.direction,
