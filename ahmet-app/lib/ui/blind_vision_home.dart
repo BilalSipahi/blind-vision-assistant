@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:camera/camera.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,7 +9,6 @@ import '../core/engines/decision_engine.dart';
 import '../core/engines/local_assistant_engine.dart';
 import '../core/engines/lost_item_catalog.dart';
 import '../core/engines/object_finder_engine.dart';
-import '../core/engines/voice_command_router.dart';
 import '../core/models/app_mode.dart';
 import '../core/models/depth_zone_summary.dart';
 import '../core/models/detection_result.dart';
@@ -28,19 +26,20 @@ import '../services/location/location_navigation_service.dart';
 import '../services/logging/app_logger.dart';
 import '../services/permissions/permission_service.dart';
 import '../services/sensor/sensor_connection_manager.dart';
-import '../services/sensor/sensor_connection_state.dart';
 import '../services/vision/ocr_vision_service.dart';
 import '../services/vision/vision_pipeline_service.dart';
 import '../services/vision/yolo_service.dart';
 import '../features/camera/camera_health_monitor.dart';
+import '../features/home/home_ui_state.dart';
 import '../features/modes/app_mode_provider.dart';
 import '../features/modes/mode_controller.dart';
 import '../features/modes/mode_registry.dart';
+import '../features/voice/voice_command_handler.dart';
 import 'sheets/hardware_sheet.dart';
 import 'sheets/map_sheet.dart';
-import 'widgets/azimuth_radar_bar.dart';
-import 'widgets/detection_overlay_painter.dart';
-import 'widgets/mode_tab_bar.dart';
+import 'widgets/bottom_panel.dart';
+import 'widgets/camera_viewport.dart';
+import 'widgets/top_hud.dart';
 
 /// Tek Tam Ekran "Sıfır Karmaşa" Görme Engelli Erişilebilir Ana Ekranı.
 ///
@@ -51,10 +50,7 @@ import 'widgets/mode_tab_bar.dart';
 /// - Ekrana UZUN BASMA veya SES KISMA / KULAKLIK TUŞU: Bas-Konuş Türkçe asistanı açar.
 /// - Üst çubuktan Harita (GPS + Google Maps yürüme rotası) ve Bağlantı (3B Ses/USB/BT) açılır.
 class BlindVisionHome extends ConsumerStatefulWidget {
-  const BlindVisionHome({
-    super.key,
-    this.autoStartPlatformServices = true,
-  });
+  const BlindVisionHome({super.key, this.autoStartPlatformServices = true});
 
   /// Widget testlerinde kamera/GPS donanımını başlatmadan arayüzü doğrulamak için.
   final bool autoStartPlatformServices;
@@ -65,39 +61,62 @@ class BlindVisionHome extends ConsumerStatefulWidget {
 
 class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     with WidgetsBindingObserver
-    implements ModeHost {
+    implements ModeHost, VoiceCommandActions {
   // Servisler uygulama genelindeki sağlayıcılardan gelir ve orada kapatılır
   // (bkz. `app/service_providers.dart`). Ekran yalnızca abone olur.
   late final DecisionEngine _decisionEngine = ref.read(decisionEngineProvider);
-  late final CurrencyVisionEngine _currencyVisionEngine =
-      ref.read(currencyVisionEngineProvider);
-  late final LocalAssistantEngine _assistantEngine =
-      ref.read(localAssistantEngineProvider);
-  late final ObjectFinderEngine _objectFinder = ref.read(objectFinderEngineProvider);
+  late final CurrencyVisionEngine _currencyVisionEngine = ref.read(
+    currencyVisionEngineProvider,
+  );
+  late final LocalAssistantEngine _assistantEngine = ref.read(
+    localAssistantEngineProvider,
+  );
+  late final ObjectFinderEngine _objectFinder = ref.read(
+    objectFinderEngineProvider,
+  );
 
-  late final SpatialAudioService _spatialAudio = ref.read(spatialAudioServiceProvider);
-  late final VoiceAssistantService _voiceAssistant =
-      ref.read(voiceAssistantServiceProvider);
+  late final SpatialAudioService _spatialAudio = ref.read(
+    spatialAudioServiceProvider,
+  );
+  late final VoiceAssistantService _voiceAssistant = ref.read(
+    voiceAssistantServiceProvider,
+  );
   late final HapticService _haptics = ref.read(hapticServiceProvider);
-  late final AudioCoordinator _audioCoordinator = ref.read(audioCoordinatorProvider);
-  late final VolumeKeyTriggerSource _volumeKeys =
-      ref.read(volumeKeyTriggerSourceProvider);
-  late final SimulatedTriggerSource _simulatedTriggers =
-      ref.read(simulatedTriggerSourceProvider);
-  late final HardwareTriggerHub _hardwareTriggers = ref.read(hardwareTriggerHubProvider);
-  late final DeviceSensorsService _deviceSensors = ref.read(deviceSensorsServiceProvider);
-  late final LocationNavigationService _locationService =
-      ref.read(locationNavigationServiceProvider);
-  late final SensorConnectionManager _sensorManager =
-      ref.read(sensorConnectionManagerProvider);
-  late final VisionPipelineService _visionPipeline =
-      ref.read(visionPipelineServiceProvider);
-  late final PermissionService _permissions = ref.read(permissionServiceProvider);
-  late final AudioInterruptionService _audioInterruptions =
-      ref.read(audioInterruptionServiceProvider);
+  late final AudioCoordinator _audioCoordinator = ref.read(
+    audioCoordinatorProvider,
+  );
+  late final VolumeKeyTriggerSource _volumeKeys = ref.read(
+    volumeKeyTriggerSourceProvider,
+  );
+  late final SimulatedTriggerSource _simulatedTriggers = ref.read(
+    simulatedTriggerSourceProvider,
+  );
+  late final HardwareTriggerHub _hardwareTriggers = ref.read(
+    hardwareTriggerHubProvider,
+  );
+  late final DeviceSensorsService _deviceSensors = ref.read(
+    deviceSensorsServiceProvider,
+  );
+  late final LocationNavigationService _locationService = ref.read(
+    locationNavigationServiceProvider,
+  );
+  late final SensorConnectionManager _sensorManager = ref.read(
+    sensorConnectionManagerProvider,
+  );
+  late final VisionPipelineService _visionPipeline = ref.read(
+    visionPipelineServiceProvider,
+  );
+  late final PermissionService _permissions = ref.read(
+    permissionServiceProvider,
+  );
+  late final AudioInterruptionService _audioInterruptions = ref.read(
+    audioInterruptionServiceProvider,
+  );
 
   /// Moda özgü kare işleme ve özetler (`features/modes/`).
-  late final ModeRegistry _modes = ModeRegistry(
+  late final ModeRegistry _modes;
+
+  ModeRegistry _createModes() => ModeRegistry(
     ModeServices(
       decisionEngine: _decisionEngine,
       currencyEngine: _currencyVisionEngine,
@@ -112,6 +131,21 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   );
   final CameraHealthMonitor _cameraHealth = CameraHealthMonitor();
 
+  /// Bas-Konuş cümlesini komuta çevirip uygular (`features/voice/`).
+  late final VoiceCommandHandler _voiceCommands;
+
+  VoiceCommandHandler _createVoiceCommands() => VoiceCommandHandler(
+    actions: this,
+    audio: _audioCoordinator,
+    haptics: _haptics,
+    spatialAudio: _spatialAudio,
+    sensorManager: _sensorManager,
+    locationService: _locationService,
+    permissions: _permissions,
+    visionPipeline: _visionPipeline,
+    assistant: _assistantEngine,
+  );
+
   static const String _tag = 'AnaEkran';
 
   /// Kamera izni yok veya kamera açılamadı; geri dönüşte yeniden denenir.
@@ -120,89 +154,106 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   /// Aktif mod tek kaynaktan okunur ([appModeProvider]).
   AppMode get _mode => ref.read(appModeProvider);
-  List<DetectionResult> _detections = const <DetectionResult>[];
-  DepthZoneSummary? _depthSummary;
-  ObstacleAlert? _activeAlert;
   DateTime? _awaitingTorchConsentUntil;
-  bool _isTorchOn = false;
-  bool _isDropBeaconActive = false;
-  bool _isMuted = false;
 
   // 1 / 2 / 3 dokunma ayrıştırıcısı (çift dokunma = mod, üçlü dokunma = fener onayı)
   int _pendingTapCount = 0;
   Timer? _tapDecisionTimer;
 
-  String _statusBanner = 'BlindVision başlatılıyor...';
-  String _lastTranscript = '';
-  bool _isListening = false;
-  bool _volumeTriggerEnabled = true;
-  double _fps = 0.0;
-  String? _cameraError;
+  // --- Ekran durumu: [homeUiProvider] içinde tutulur ------------------------
+  //
+  // Ana ekran bu durumun tek yazarıdır; [_uiState] yazılan son değerin
+  // kopyasıdır, böylece okumak için `ref` gerekmez (ekran kapandıktan sonra da).
+  late final HomeUiNotifier _uiNotifier;
+  late HomeUiState _uiState;
 
-  final List<StreamSubscription<dynamic>> _subs = <StreamSubscription<dynamic>>[];
+  void _patchUi(HomeUiState Function(HomeUiState state) change) {
+    if (!mounted) return;
+    _uiState = change(_uiState);
+    _uiNotifier.replace(_uiState);
+  }
+
+  List<DetectionResult> get _detections => _uiState.detections;
+  set _detections(List<DetectionResult> value) =>
+      _patchUi((s) => s.copyWith(detections: value));
+  DepthZoneSummary? get _depthSummary => _uiState.depthSummary;
+  set _depthSummary(DepthZoneSummary? value) =>
+      _patchUi((s) => s.copyWith(depthSummary: value));
+  set _activeAlert(ObstacleAlert? value) =>
+      _patchUi((s) => s.copyWith(activeAlert: value));
+  bool get _isTorchOn => _uiState.isTorchOn;
+  set _isTorchOn(bool value) => _patchUi((s) => s.copyWith(isTorchOn: value));
+  bool get _isDropBeaconActive => _uiState.isDropBeaconActive;
+  set _isDropBeaconActive(bool value) =>
+      _patchUi((s) => s.copyWith(isDropBeaconActive: value));
+  bool get _isMuted => _uiState.isMuted;
+  set _isMuted(bool value) => _patchUi((s) => s.copyWith(isMuted: value));
+  String get _statusBanner => _uiState.statusBanner;
+  set _statusBanner(String value) =>
+      _patchUi((s) => s.copyWith(statusBanner: value));
+  set _lastTranscript(String value) =>
+      _patchUi((s) => s.copyWith(lastTranscript: value));
+  bool get _isListening => _uiState.isListening;
+  set _isListening(bool value) =>
+      _patchUi((s) => s.copyWith(isListening: value));
+  bool get _volumeTriggerEnabled => _uiState.volumeTriggerEnabled;
+  set _volumeTriggerEnabled(bool value) =>
+      _patchUi((s) => s.copyWith(volumeTriggerEnabled: value));
+  set _fps(double value) => _patchUi((s) => s.copyWith(fps: value));
+  set _cameraError(String? value) =>
+      _patchUi((s) => s.copyWith(cameraError: value));
+
+  final List<StreamSubscription<dynamic>> _subs =
+      <StreamSubscription<dynamic>>[];
 
   @override
   void initState() {
     super.initState();
+    _uiNotifier = ref.read(homeUiProvider.notifier);
+    _uiState = ref.read(homeUiProvider);
+    // Tüm servisler burada okunur: ekran kapandıktan sonra `ref` kullanılamaz.
+    _modes = _createModes();
+    _voiceCommands = _createVoiceCommands();
     WidgetsBinding.instance.addObserver(this);
     _audioCoordinator.onListeningEnded = _onListeningSessionEnded;
     _wireStreams();
     // Ses tuşu, BLE iskeleti ve simülasyon her zaman dinlenir (testte de).
     unawaited(_hardwareTriggers.start());
+    // Testteki hazır yazısı [HomeUiNotifier.build] içinde belirlenir.
     if (widget.autoStartPlatformServices) {
       _bootstrapAllSystems();
-    } else {
-      _statusBanner =
-          'Serbest Yürüyüş hazır. Mod için sağa veya sola kaydır, soru için uzun bas.';
     }
   }
 
   void _wireStreams() {
-    _subs.add(
-      _visionPipeline.analysisStream.listen(_onFrameAnalysis),
-    );
-    _subs.add(
-      _visionPipeline.currencyStream.listen(_onCurrencyDetections),
-    );
-    _subs.add(
-      _visionPipeline.ocrStream.listen(_onOcrResult),
-    );
+    _subs.add(_visionPipeline.analysisStream.listen(_onFrameAnalysis));
+    _subs.add(_visionPipeline.currencyStream.listen(_onCurrencyDetections));
+    _subs.add(_visionPipeline.ocrStream.listen(_onOcrResult));
     _subs.add(
       _visionPipeline.fpsStream.listen((fps) {
-        if (mounted) setState(() => _fps = fps);
+        if (mounted) _fps = fps;
       }),
     );
     _subs.add(
       _visionPipeline.aiReadyStream.listen((ready) {
         if (!mounted) return;
-        setState(() {
-          _statusBanner = ready
-              ? 'Yapay zeka aktif — merdiven, engel ve derinlik taranıyor.'
-              : 'Yapay zeka modeli yüklenemedi.';
-        });
+        _statusBanner = ready
+            ? 'Yapay zeka aktif — merdiven, engel ve derinlik taranıyor.'
+            : 'Yapay zeka modeli yüklenemedi.';
       }),
     );
-    _subs.add(
-      _sensorManager.readingStream.listen(_onSensorReading),
-    );
+    _subs.add(_sensorManager.readingStream.listen(_onSensorReading));
     _subs.add(
       _sensorManager.spokenStatusStream.listen((msg) {
         if (!mounted || msg.isEmpty) return;
-        setState(() => _statusBanner = msg);
+        _statusBanner = msg;
         unawaited(
-          _audioCoordinator.speak(
-            msg,
-            priority: AudioPriority.userInteraction,
-          ),
+          _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction),
         );
       }),
     );
-    _subs.add(
-      _hardwareTriggers.triggers.listen(_onHardwareTrigger),
-    );
-    _subs.add(
-      _deviceSensors.events.listen(_onDeviceSensorEvent),
-    );
+    _subs.add(_hardwareTriggers.triggers.listen(_onHardwareTrigger));
+    _subs.add(_deviceSensors.events.listen(_onDeviceSensorEvent));
   }
 
   Future<void> _bootstrapAllSystems() async {
@@ -218,38 +269,37 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     // Sıfır ayarlı tak-çalıştır ESP32 otomatik bağlantısı (donanım yoksa sessizce kamera modunda kalır)
     unawaited(_sensorManager.autoConnectIfAvailable(silentIfNone: true));
 
-    final locationDenied =
-        permissionIssues.any((i) => i.permission == AppPermission.location);
+    final locationDenied = permissionIssues.any(
+      (i) => i.permission == AppPermission.location,
+    );
     if (!locationDenied) {
       // GPS konum izni ile adres bilgisini arka planda hemen aç
       unawaited(_locationService.startTracking());
     }
 
-    final cameraDenied =
-        permissionIssues.any((i) => i.permission == AppPermission.camera);
+    final cameraDenied = permissionIssues.any(
+      (i) => i.permission == AppPermission.camera,
+    );
     String? cameraFailure;
     if (!cameraDenied) {
       try {
         await _visionPipeline.initialize();
       } catch (e, st) {
         log.error(_tag, 'Kamera başlatılamadı', e, st);
-        cameraFailure =
-            'Kamera açılamadı. Başka bir uygulama kamerayı kullanıyor olabilir; onu kapatıp BlindVision\'a geri dön.';
+        cameraFailure = 'Kamera açılamadı. Başka bir uygulama kamerayı kullanıyor olabilir; onu kapatıp BlindVision\'a geri dön.';
       }
     }
     _cameraUnavailable = cameraDenied || cameraFailure != null;
 
     if (mounted) {
-      setState(() {
-        _cameraError = _cameraUnavailable
-            ? (cameraFailure ?? 'Kamera izni verilmedi.')
-            : null;
-        _statusBanner = _cameraUnavailable
-            ? (cameraFailure ?? 'Kamera izni gerekli.')
-            : (_visionPipeline.isYoloReady
+      _cameraError = _cameraUnavailable
+          ? (cameraFailure ?? 'Kamera izni verilmedi.')
+          : null;
+      _statusBanner = _cameraUnavailable
+          ? (cameraFailure ?? 'Kamera izni gerekli.')
+          : (_visionPipeline.isYoloReady
                 ? 'Yapay zeka aktif — çevre taranıyor.'
                 : 'Kamera hazır. Yapay zeka motoru başlatılıyor...');
-      });
     }
 
     final permissionText = PermissionService.spokenSummary(permissionIssues);
@@ -299,15 +349,15 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       await _voiceAssistant.cancelListening();
       await _audioCoordinator.suspendOutput();
       if (mounted) {
-        setState(() => _statusBanner = change.reason == AudioSuspendReason.phoneCall
+        _statusBanner = change.reason == AudioSuspendReason.phoneCall
             ? 'Telefon görüşmesi sürüyor — sesli rehberlik duraklatıldı.'
-            : 'Ses başka bir uygulama tarafından kesildi — rehberlik duraklatıldı.');
+            : 'Ses başka bir uygulama tarafından kesildi — rehberlik duraklatıldı.';
       }
       return;
     }
     _audioCoordinator.resumeOutput();
     const msg = 'Sesli rehberlik devam ediyor.';
-    if (mounted) setState(() => _statusBanner = msg);
+    if (mounted) _statusBanner = msg;
     await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
   }
 
@@ -319,17 +369,18 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     try {
       _audioInterruptions.resumePolling();
       final issues = await _permissions.checkAll();
-      final cameraDenied =
-          issues.any((i) => i.permission == AppPermission.camera);
+      final cameraDenied = issues.any(
+        (i) => i.permission == AppPermission.camera,
+      );
 
       if (cameraDenied) {
         _cameraUnavailable = true;
-        final issue = issues.firstWhere((i) => i.permission == AppPermission.camera);
+        final issue = issues.firstWhere(
+          (i) => i.permission == AppPermission.camera,
+        );
         if (mounted) {
-          setState(() {
-            _cameraError = 'Kamera izni verilmedi.';
-            _statusBanner = issue.spokenProblem;
-          });
+          _cameraError = 'Kamera izni verilmedi.';
+          _statusBanner = issue.spokenProblem;
         }
         await _audioCoordinator.speak(
           issue.spokenMessage,
@@ -342,15 +393,13 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       final ok = await _visionPipeline.resumeCamera();
       _cameraUnavailable = !ok;
       if (!mounted) return;
-      setState(() {
-        _isTorchOn = _visionPipeline.isTorchOn;
-        _cameraError = ok ? null : 'Kamera yeniden açılamadı.';
-        if (!ok) {
-          _statusBanner = 'Kamera yeniden açılamadı.';
-        } else if (wasUnavailable) {
-          _statusBanner = 'Kamera açıldı.';
-        }
-      });
+      _isTorchOn = _visionPipeline.isTorchOn;
+      _cameraError = ok ? null : 'Kamera yeniden açılamadı.';
+      if (!ok) {
+        _statusBanner = 'Kamera yeniden açılamadı.';
+      } else if (wasUnavailable) {
+        _statusBanner = 'Kamera açıldı.';
+      }
       if (!ok) {
         unawaited(_haptics.triggerError());
         await _audioCoordinator.speak(
@@ -384,25 +433,27 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   @override
   void showStatus(String text) {
-    if (mounted) setState(() => _statusBanner = text);
+    if (mounted) _statusBanner = text;
   }
 
   @override
-  void showDetections(List<DetectionResult> detections, {DepthZoneSummary? depth}) {
+  void showDetections(
+    List<DetectionResult> detections, {
+    DepthZoneSummary? depth,
+  }) {
     if (!mounted) return;
-    setState(() {
-      _detections = detections;
-      if (depth != null) _depthSummary = depth;
-    });
+    _detections = detections;
+    if (depth != null) _depthSummary = depth;
   }
 
   @override
   void showAlert(ObstacleAlert? alert) {
-    if (mounted) setState(() => _activeAlert = alert);
+    if (mounted) _activeAlert = alert;
   }
 
   @override
-  Future<void> dispatchAlert(ObstacleAlert alert) => _dispatchAlertFeedback(alert);
+  Future<void> dispatchAlert(ObstacleAlert alert) =>
+      _dispatchAlertFeedback(alert);
 
   // --- Kare akışları: aktif modun denetleyicisine dağıtılır ------------------
 
@@ -467,11 +518,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     if (event.type == DeviceSensorEventType.dropDetected) {
       if (_isDropBeaconActive) return;
       if (mounted) {
-        setState(() {
-          _isDropBeaconActive = true;
-          _statusBanner =
-              'TELEFON DÜŞTÜ! Bulmak için sesi takip et (Durdurmak için dokun)';
-        });
+        _isDropBeaconActive = true;
+        _statusBanner =
+            'TELEFON DÜŞTÜ! Bulmak için sesi takip et (Durdurmak için dokun)';
       }
       unawaited(_haptics.triggerCriticalObstacle());
       await _audioCoordinator.speak(
@@ -494,10 +543,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     await _spatialAudio.stopDropBeacon();
     await _deviceSensors.acknowledgePickup();
     if (mounted) {
-      setState(() {
-        _isDropBeaconActive = false;
-        _statusBanner = 'Telefon alındı, bulucu ses durduruldu.';
-      });
+      _isDropBeaconActive = false;
+      _statusBanner = 'Telefon alındı, bulucu ses durduruldu.';
     }
     if (announce) {
       await _audioCoordinator.speak(
@@ -546,7 +593,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       return;
     }
 
-    final hasPendingConsent = _awaitingTorchConsentUntil != null &&
+    final hasPendingConsent =
+        _awaitingTorchConsentUntil != null &&
         now.isBefore(_awaitingTorchConsentUntil!);
 
     if (hasPendingConsent) {
@@ -559,7 +607,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _awaitingTorchConsentUntil = now.add(const Duration(seconds: 15));
     const askMsg =
         'Feneri açayım mı? Onaylamak için tekrar üç kez dokun veya feneri aç de.';
-    if (mounted) setState(() => _statusBanner = askMsg);
+    if (mounted) _statusBanner = askMsg;
     if (widget.autoStartPlatformServices) {
       unawaited(_haptics.triggerModeSwitch());
       await _audioCoordinator.speak(
@@ -573,20 +621,16 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     if (widget.autoStartPlatformServices) {
       final ok = await _visionPipeline.setTorchEnabled(enable);
       if (mounted) {
-        setState(() {
-          _isTorchOn = ok ? enable : _isTorchOn;
-          _statusBanner = ok ? spoken : 'Bu cihazda kamera feneri açılamadı.';
-        });
+        _isTorchOn = ok ? enable : _isTorchOn;
+        _statusBanner = ok ? spoken : 'Bu cihazda kamera feneri açılamadı.';
       }
       await _audioCoordinator.speak(
         ok ? spoken : 'Bu cihazda kamera feneri açılamadı.',
         priority: AudioPriority.userInteraction,
       );
     } else if (mounted) {
-      setState(() {
-        _isTorchOn = enable;
-        _statusBanner = spoken;
-      });
+      _isTorchOn = enable;
+      _statusBanner = spoken;
     }
   }
 
@@ -603,12 +647,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     );
     if (alert != null && alert.isTransparentObstacleWarning) {
       if (mounted) {
-        setState(() {
-          _activeAlert = alert;
-          if (alert.spokenMessage != null) {
-            _statusBanner = alert.spokenMessage!;
-          }
-        });
+        _activeAlert = alert;
+        if (alert.spokenMessage != null) {
+          _statusBanner = alert.spokenMessage!;
+        }
       }
       _dispatchAlertFeedback(alert);
     }
@@ -633,7 +675,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   }
 
   /// Moda geçer; her geçişte o moda özgü titreşim + kısa ses + sesli onay verir.
-  Future<void> _switchToMode(AppMode targetMode, {String? spokenOverride}) async {
+  Future<void> _switchToMode(
+    AppMode targetMode, {
+    String? spokenOverride,
+  }) async {
     final previous = _mode;
     if (targetMode != previous) _modes.of(previous).onExit();
     _visionPipeline.setMode(targetMode);
@@ -642,11 +687,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
     final announcement = spokenOverride ?? targetMode.spokenAnnouncement;
     ref.read(appModeProvider.notifier).select(targetMode);
-    setState(() {
-      _detections = const <DetectionResult>[];
-      _activeAlert = null;
-      _statusBanner = announcement;
-    });
+    _detections = const <DetectionResult>[];
+    _activeAlert = null;
+    _statusBanner = announcement;
 
     if (widget.autoStartPlatformServices) {
       unawaited(_haptics.triggerModeEntered(targetMode));
@@ -660,20 +703,26 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   /// "Çantamı bul" / "Anahtarımı bul": desteklenen eşyada Kayıp Eşya moduna
   /// geçip aramayı başlatır; desteklenmeyende bunu açıkça söyler.
-  Future<void> _startLostItemSearch(String item, {required bool supported}) async {
+  Future<void> _startLostItemSearch(
+    String item, {
+    required bool supported,
+  }) async {
     if (!supported) {
       final msg = LostItemCatalog.unsupportedMessage(item);
-      if (mounted) setState(() => _statusBanner = msg);
+      if (mounted) _statusBanner = msg;
       if (widget.autoStartPlatformServices) {
         unawaited(_haptics.triggerError());
         await _audioCoordinator.playCue(Earcon.error);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
+        await _audioCoordinator.speak(
+          msg,
+          priority: AudioPriority.userInteraction,
+        );
       }
       return;
     }
     final capitalized = _modes.lostItem.beginSearch(item);
     if (_mode == AppMode.lostItem) {
-      if (mounted) setState(() => _statusBanner = capitalized);
+      if (mounted) _statusBanner = capitalized;
       if (widget.autoStartPlatformServices) {
         await _audioCoordinator.speak(
           capitalized,
@@ -700,9 +749,12 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
         unawaited(_locationService.startTracking());
       }
     }
-    if (mounted) setState(() => _statusBanner = msg);
+    if (mounted) _statusBanner = msg;
     if (widget.autoStartPlatformServices) {
-      await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
+      await _audioCoordinator.speak(
+        msg,
+        priority: AudioPriority.userInteraction,
+      );
     }
   }
 
@@ -713,12 +765,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       return;
     }
     final nextMuted = forceMute ?? !_isMuted;
-    setState(() {
-      _isMuted = nextMuted;
-      _statusBanner = nextMuted
-          ? 'Sessiz moda alındı. Devam için aşağı kaydır veya devam et de.'
-          : 'Sesli rehberlik devam ediyor.';
-    });
+    _isMuted = nextMuted;
+    _statusBanner = nextMuted
+        ? 'Sessiz moda alındı. Devam için aşağı kaydır veya devam et de.'
+        : 'Sesli rehberlik devam ediyor.';
     if (nextMuted) {
       await _audioCoordinator.silenceAll();
     }
@@ -751,7 +801,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   /// bekleme süresi olmadan okur. Serbest Yürüyüşte bu, detaylı çevre tarifidir.
   Future<void> _speakActiveModeSummary() async {
     final summary = _modes.of(_mode).buildSummary();
-    if (mounted) setState(() => _statusBanner = summary);
+    if (mounted) _statusBanner = summary;
     if (widget.autoStartPlatformServices) {
       unawaited(_haptics.triggerModeSwitch());
       await _audioCoordinator.speak(
@@ -765,7 +815,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   Future<void> _runGuidedAudioTest() async {
     await _audioCoordinator.silenceAll();
     if (!widget.autoStartPlatformServices) {
-      if (mounted) setState(() => _statusBanner = '3B ses testi tamamlandı.');
+      if (mounted) _statusBanner = '3B ses testi tamamlandı.';
       return;
     }
 
@@ -775,7 +825,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       (label: 'Sağ', azimuth: 0.95),
     ];
 
-    if (mounted) setState(() => _statusBanner = '3B kulaklık yön testi yapılıyor...');
+    if (mounted) _statusBanner = '3B kulaklık yön testi yapılıyor...';
     for (final step in steps) {
       await _audioCoordinator.speak(
         step.label,
@@ -786,8 +836,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       await Future<void>.delayed(const Duration(milliseconds: 550));
     }
     const done = 'Üç boyutlu ses testi tamamlandı.';
-    if (mounted) setState(() => _statusBanner = done);
-    await _audioCoordinator.speak(done, priority: AudioPriority.userInteraction);
+    if (mounted) _statusBanner = done;
+    await _audioCoordinator.speak(
+      done,
+      priority: AudioPriority.userInteraction,
+    );
   }
 
   /// Yatay kaydırma -> Modlar arası ileri/geri geçiş.
@@ -826,17 +879,15 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
             ListeningEndReason.cancelled,
           );
         } else if (mounted) {
-          setState(() => _isListening = false);
+          _isListening = false;
         }
       }
       return;
     }
 
-    setState(() {
-      _isListening = true;
-      _lastTranscript = '';
-      _statusBanner = 'Dinliyorum... Sorunu söyle.';
-    });
+    _isListening = true;
+    _lastTranscript = '';
+    _statusBanner = 'Dinliyorum... Sorunu söyle.';
 
     if (!widget.autoStartPlatformServices) return;
 
@@ -844,10 +895,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       // Görüşme sürerken mikrofon açılmaz; titreşimle bildir.
       unawaited(_haptics.triggerError());
       if (mounted) {
-        setState(() {
-          _isListening = false;
-          _statusBanner = 'Görüşme sürerken sesli komut kullanılamaz.';
-        });
+        _isListening = false;
+        _statusBanner = 'Görüşme sürerken sesli komut kullanılamaz.';
       }
       return;
     }
@@ -860,7 +909,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
     final started = await _voiceAssistant.startListening(
       onPartialResult: (partial) {
-        if (mounted) setState(() => _lastTranscript = partial);
+        if (mounted) _lastTranscript = partial;
       },
       onEnded: (reason, words) =>
           unawaited(_onSttEnded(session, reason, words)),
@@ -884,12 +933,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     final accepted = await _audioCoordinator.endListening(session, reason);
     if (!accepted || reason != ListeningEndReason.result) return;
     if (mounted) {
-      setState(() {
-        _lastTranscript = words;
-        _statusBanner = 'Analiz ediliyor: "$words"';
-      });
+      _lastTranscript = words;
+      _statusBanner = 'Analiz ediliyor: "$words"';
     }
-    await _handleSpokenQuestion(words);
+    await _voiceCommands.handle(words);
   }
 
   /// Koordinatör bir dinleme oturumunu kapattığında (her neden için bir kez) çağrılır.
@@ -901,239 +948,59 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       unawaited(_voiceAssistant.cancelListening());
     }
     if (!mounted) return;
-    setState(() {
-      _isListening = false;
-      switch (reason) {
-        case ListeningEndReason.noSpeech:
-        case ListeningEndReason.timeout:
-        case ListeningEndReason.error:
-          _statusBanner = 'Seni duyamadım. Tekrar denemek için uzun bas.';
-        case ListeningEndReason.startFailed:
-          _statusBanner = 'Mikrofon veya Türkçe konuşma tanıma başlatılamadı.';
-        case ListeningEndReason.cancelled:
-          _statusBanner = 'Dinleme kapatıldı.';
-        case ListeningEndReason.result:
-          break;
-      }
-    });
-  }
-
-  Future<void> _handleSpokenQuestion(String question) async {
-    if (question.trim().isEmpty) {
-      await _audioCoordinator.speak(
-        'Seni duyamadım, tekrar sorar mısın?',
-        priority: AudioPriority.userInteraction,
-      );
-      return;
-    }
-
-    final waitingTorchConsent = _awaitingTorchConsentUntil != null &&
-        DateTime.now().isBefore(_awaitingTorchConsentUntil!);
-
-    final cmd = VoiceCommandRouter.parse(
-      question,
-      awaitingTorchConsent: waitingTorchConsent,
-    );
-
-    switch (cmd.type) {
-      case VoiceCommandType.torchOn:
-        _awaitingTorchConsentUntil = null;
-        await _setTorch(true, spoken: 'Fener açıldı.');
-        return;
-
-      case VoiceCommandType.torchOff:
-        _awaitingTorchConsentUntil = null;
-        await _setTorch(false, spoken: 'Fener kapatıldı.');
-        return;
-
-      case VoiceCommandType.torchDecline:
-        _awaitingTorchConsentUntil = null;
-        const msg = 'Tamam, fener kapalı kalacak.';
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.readHelp:
-        if (mounted) setState(() => _statusBanner = VoiceCommandRouter.helpAnnouncement);
-        await _audioCoordinator.speak(
-          VoiceCommandRouter.helpAnnouncement,
-          priority: AudioPriority.userInteraction,
-        );
-        return;
-
-      case VoiceCommandType.pauseAssistant:
-        await _toggleMute(forceMute: true);
-        return;
-
-      case VoiceCommandType.resumeAssistant:
-        await _toggleMute(forceMute: false);
-        return;
-
-      case VoiceCommandType.runAudioTest:
-        await _runGuidedAudioTest();
-        return;
-
-      case VoiceCommandType.toggleSonarOff:
-        _spatialAudio.setSonarEnabled(false);
-        const offMsg = 'Üç boyutlu sonar kapatıldı, yalnızca sesli uyarılar aktif.';
-        if (mounted) setState(() => _statusBanner = offMsg);
-        await _audioCoordinator.speak(offMsg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.toggleSonarOn:
-        _spatialAudio.setSonarEnabled(true);
-        const onMsg = 'Üç boyutlu sonar açıldı.';
-        if (mounted) setState(() => _statusBanner = onMsg);
-        await _audioCoordinator.speak(onMsg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.connectSensorAuto:
-        final msg = await _sensorManager.autoConnectIfAvailable(silentIfNone: false);
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.connectUsb:
-        await _sensorManager.setUsbEnabled(true);
-        const msg = 'USB kablolu sensör bağlantısı açıldı.';
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.disconnectUsb:
-        await _sensorManager.setUsbEnabled(false);
-        const msg = 'USB sensör bağlantısı kapatıldı.';
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.connectBluetooth:
-        await _sensorManager.setBluetoothEnabled(true);
-        const msg = 'Bluetooth sensör bağlantısı aranıyor.';
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.disconnectBluetooth:
-        await _sensorManager.setBluetoothEnabled(false);
-        const msg = 'Bluetooth sensör bağlantısı kapatıldı.';
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.disconnectSensors:
-        await _sensorManager.setUsbEnabled(false);
-        await _sensorManager.setBluetoothEnabled(false);
-        _sensorManager.setSimulationEnabled(false);
-        const msg = 'Tüm harici sensör bağlantıları kapatıldı. Yalnızca kamera aktif.';
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
-        return;
-
-      case VoiceCommandType.reportConnectionStatus:
-        final statusText = _sensorManager.buildSpokenStatusSummary(
-          isHeadphoneConnected: _spatialAudio.isHeadphoneConnected,
-        );
-        if (mounted) setState(() => _statusBanner = statusText);
-        await _audioCoordinator.speak(
-          statusText,
-          priority: AudioPriority.userInteraction,
-        );
-        return;
-
-      case VoiceCommandType.navigateToDestination:
-        final dest = cmd.destination ?? question;
-        final msg = '$dest için Google Haritalar yürüme rotası başlatılıyor.';
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(
-          msg,
-          priority: AudioPriority.userInteraction,
-        );
-        await _locationService.openGoogleMapsWalkingTo(dest);
-        return;
-
-      case VoiceCommandType.openCurrentLocationMaps:
-        const msg = 'Google Haritalar konumunla açılıyor.';
-        if (mounted) setState(() => _statusBanner = msg);
-        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
-        await _locationService.openCurrentLocationInGoogleMaps();
-        return;
-
-      case VoiceCommandType.readLocation:
-        await _speakCurrentLocation();
-        return;
-
-      case VoiceCommandType.switchMode:
-        if (cmd.targetMode != null) {
-          await _switchToMode(cmd.targetMode!);
-        }
-        return;
-
-      case VoiceCommandType.describeScene:
-        final detailed = _modes.freeWalk.buildSummary();
-        if (mounted) setState(() => _statusBanner = detailed);
-        await _audioCoordinator.speak(
-          detailed,
-          priority: AudioPriority.userInteraction,
-        );
-        return;
-
-      case VoiceCommandType.findLostItem:
-        if (cmd.lostItem != null) {
-          await _startLostItemSearch(
-            cmd.lostItem!,
-            supported: cmd.lostItemSupported,
-          );
-        }
-        return;
-
-      case VoiceCommandType.openAppSettings:
-        await _audioCoordinator.speak(
-          'Uygulama ayarlarını açıyorum. İzinler bölümünden gerekli izinleri aç, sonra BlindVision\'a geri dön.',
-          priority: AudioPriority.userInteraction,
-        );
-        final opened = await _permissions.openSettings();
-        if (!opened) {
-          unawaited(_haptics.triggerError());
-          await _audioCoordinator.speak(
-            'Ayarlar açılamadı. Telefon ayarlarından uygulamalar, BlindVision, izinler yolunu izle.',
-            priority: AudioPriority.userInteraction,
-          );
-        }
-        return;
-
-      case VoiceCommandType.openDeveloperPanel:
-        _openHardwareSheet();
-        return;
-
-      case VoiceCommandType.openMapPanel:
-        _openMapSheet();
-        return;
-
-      case VoiceCommandType.askSceneAssistant:
+    _isListening = false;
+    switch (reason) {
+      case ListeningEndReason.noSpeech:
+      case ListeningEndReason.timeout:
+      case ListeningEndReason.error:
+        _statusBanner = 'Seni duyamadım. Tekrar denemek için uzun bas.';
+      case ListeningEndReason.startFailed:
+        _statusBanner = 'Mikrofon veya Türkçe konuşma tanıma başlatılamadı.';
+      case ListeningEndReason.cancelled:
+        _statusBanner = 'Dinleme kapatıldı.';
+      case ListeningEndReason.result:
         break;
     }
-
-    // Çevrimdışı sahne / OCR / SKT / TL Para / Nesne sorusu (PC'siz, 100% yerel)
-    await _visionPipeline.captureFreshSnapshotForQuestion();
-
-    final snapshot = SceneSnapshot(
-      detections: _visionPipeline.latestDetections,
-      ocrRawText: _visionPipeline.latestOcrRawText,
-      sensorReading: _sensorManager.latestReading,
-      depthSummary: _visionPipeline.latestDepthSummary,
-      currentAddress: _locationService.snapshot.address,
-    );
-
-    final answer = _assistantEngine.answerQuestion(question, snapshot);
-    if (mounted) {
-      setState(() => _statusBanner = answer);
-    }
-    await _audioCoordinator.speak(
-      answer,
-      priority: AudioPriority.userInteraction,
-    );
   }
+
+  // --- VoiceCommandActions: sesli komutların ekrandaki karşılıkları ---------
+
+  @override
+  bool get awaitingTorchConsent =>
+      _awaitingTorchConsentUntil != null &&
+      DateTime.now().isBefore(_awaitingTorchConsentUntil!);
+
+  @override
+  void clearTorchConsent() => _awaitingTorchConsentUntil = null;
+
+  @override
+  Future<void> setTorch(bool enable, {required String spoken}) =>
+      _setTorch(enable, spoken: spoken);
+
+  @override
+  Future<void> setMuted(bool muted) => _toggleMute(forceMute: muted);
+
+  @override
+  Future<void> runAudioTest() => _runGuidedAudioTest();
+
+  @override
+  Future<void> speakCurrentLocation() => _speakCurrentLocation();
+
+  @override
+  Future<void> switchToMode(AppMode mode) => _switchToMode(mode);
+
+  @override
+  Future<void> startLostItemSearch(String item, {required bool supported}) =>
+      _startLostItemSearch(item, supported: supported);
+
+  @override
+  String describeScene() => _modes.freeWalk.buildSummary();
+
+  @override
+  void openDeveloperPanel() => _openHardwareSheet();
+
+  @override
+  void openMapPanel() => _openMapSheet();
 
   void _openMapSheet() {
     showModalBottomSheet<void>(
@@ -1165,57 +1032,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
         volumeTriggerEnabled: _volumeTriggerEnabled,
         onBeforeTestCue: _audioCoordinator.silenceAll,
         onVolumeTriggerChanged: (enabled) {
-          setState(() => _volumeTriggerEnabled = enabled);
+          _volumeTriggerEnabled = enabled;
           _volumeKeys.keyService.setVolumeKeyTriggerEnabled(enabled);
         },
-      ),
-    );
-  }
-
-  /// Kamera önizlemesini ve YOLO sınırlayıcı kutularını **birebir aynı yerel
-  /// piksel oranında** (sıfır yamulma, sıfır kayma) tam ekrana oturtur.
-  Widget _buildAlignedCameraAndOverlay(CameraController controller) {
-    final rawPreview = controller.value.previewSize;
-    // Android dikey modda sensör boyutu yatay (genişlik > yükseklik) gelir;
-    // dikey önizleme için en/boy yer değiştirerek birebir doğal oran korunur.
-    final double previewW;
-    final double previewH;
-    if (rawPreview != null && rawPreview.width > 0 && rawPreview.height > 0) {
-      final isPortrait =
-          MediaQuery.of(context).orientation == Orientation.portrait;
-      previewW = isPortrait ? rawPreview.height : rawPreview.width;
-      previewH = isPortrait ? rawPreview.width : rawPreview.height;
-    } else {
-      previewW = 720;
-      previewH = 1280;
-    }
-
-    return ClipRect(
-      child: FittedBox(
-        fit: BoxFit.cover,
-        alignment: Alignment.center,
-        child: SizedBox(
-          width: previewW,
-          height: previewH,
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              CameraPreview(controller),
-              if (_mode.usesObstacleDetection || _mode == AppMode.money)
-                CustomPaint(
-                  painter: DetectionOverlayPainter(
-                    detections: _detections,
-                    unknownObstacles: _mode == AppMode.money
-                        ? const <DetectionResult>[]
-                        : (_depthSummary?.unknownObstacles ??
-                            const <DetectionResult>[]),
-                    activeAlert:
-                        _mode == AppMode.money ? null : _activeAlert,
-                  ),
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -1253,469 +1072,47 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   @override
   Widget build(BuildContext context) {
-    // Mod değişince ekran yeniden çizilir; yardımcılar `_mode` ile aynı değeri okur.
-    ref.watch(appModeProvider);
-    final cameraController = _visionPipeline.cameraController;
-    final accent = _mode.accentColor;
-    final isCritical =
-        _activeAlert?.urgency == AlertUrgency.critical || _isDropBeaconActive;
-
+    // Mod veya ekran durumu değişince yeniden çizilir.
+    final mode = ref.watch(appModeProvider);
+    final ui = ref.watch(homeUiProvider);
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Column(
           children: <Widget>[
-            // 1. BİLAL FLUTTER ÜST HUD: Aktif mod ikonu + başlık + sensör durumu + Tekrarla / Sustur
-            _buildTopHud(accent),
+            // 1. ÜST ÇUBUK: Aktif mod ikonu + başlık + sensör durumu + Tekrarla / Sustur
+            TopHud(
+              mode: mode,
+              ui: ui,
+              sensorManager: _sensorManager,
+              onReplay: () => unawaited(_repeatLastAnnouncement()),
+              onToggleMute: () => unawaited(_toggleMute()),
+            ),
 
-            // 2. ORTA CANLI KAMERA ALANI + KUTU OVERLAY + BİLAL COMPOSE TELEMETRİ HUD + TAM GÖZSÜZ HAREKETLER
+            // 2. ORTA CANLI KAMERA ALANI + KUTU ÇİZİMİ + TELEMETRİ + GÖZSÜZ HAREKETLER
             Expanded(
-              child: _buildCameraViewport(
-                cameraController: cameraController,
-                accent: accent,
-                isCritical: isCritical,
+              child: CameraViewport(
+                mode: mode,
+                ui: ui,
+                cameraController: _visionPipeline.cameraController,
+                spatialAudio: _spatialAudio,
+                onTap: _handleScreenTap,
+                onLongPress: () => unawaited(_startPushToTalk()),
+                onHorizontalSwipe: _handleHorizontalSwipe,
+                onVerticalSwipe: _handleVerticalSwipe,
               ),
             ),
 
-            // 3. BİLAL HİBRİT ALT PANEL: Canlı Durum Kartı + 'Şimdi Oku' & 'Sesli Asistan' + 4 Büyük Mod Sekmesi
-            _buildBottomPanel(accent: accent, isCritical: isCritical),
+            // 3. ALT PANEL: Canlı Durum Kartı + 'Şimdi Oku' & 'Sesli Asistan' + 4 Mod Sekmesi
+            BottomPanel(
+              mode: mode,
+              ui: ui,
+              onReadNow: () => unawaited(_speakActiveModeSummary()),
+              onVoiceAssistant: () => unawaited(_startPushToTalk()),
+              onModeSelected: (m) => unawaited(_switchToMode(m)),
+            ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildTopHud(Color accent) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0E1116),
-        border: Border(
-          bottom: BorderSide(color: Color(0xFF232A36), width: 1.2),
-        ),
-      ),
-      child: StreamBuilder<SensorConnectionState>(
-        stream: _sensorManager.stateStream,
-        initialData: _sensorManager.state,
-        builder: (context, sensorSnap) {
-          final reading = sensorSnap.data?.latestReading;
-          final bool sensorConnected = reading != null && reading.isValid;
-          final String sensorText = sensorConnected
-              ? 'Ultrasonik: ${reading.filteredCm} cm'
-              : (sensorSnap.data?.shortSummary ?? 'Kamera Modu');
-
-          return Row(
-            children: <Widget>[
-              Expanded(
-                child: Semantics(
-                  liveRegion: true,
-                  label: 'Aktif mod: ${_mode.title}. $sensorText',
-                  child: Row(
-                    children: <Widget>[
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: accent, width: 1.5),
-                        ),
-                        child: Icon(_mode.icon, color: accent, size: 22),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              _mode.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: accent,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Row(
-                              children: <Widget>[
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: sensorConnected
-                                        ? const Color(0xFF00E676)
-                                        : Colors.amberAccent,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    _isMuted ? 'SESSİZ • $sensorText' : sensorText,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (_isTorchOn)
-                const Padding(
-                  padding: EdgeInsets.only(right: 4),
-                  child: Icon(
-                    Icons.flashlight_on_rounded,
-                    color: Color(0xFFFFD600),
-                    size: 20,
-                  ),
-                ),
-              IconButton(
-                key: const Key('btn_replay_announcement'),
-                tooltip: 'Son anonsu tekrarla',
-                onPressed: _repeatLastAnnouncement,
-                icon: const Icon(Icons.replay_rounded, color: Colors.white),
-              ),
-              IconButton(
-                key: const Key('btn_toggle_mute'),
-                tooltip: _isMuted ? 'Sesi aç' : 'Sesi kapat',
-                onPressed: () => unawaited(_toggleMute()),
-                icon: Icon(
-                  _isMuted
-                      ? Icons.volume_off_rounded
-                      : Icons.volume_up_rounded,
-                  color: _isMuted ? Colors.redAccent : accent,
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildCameraViewport({
-    required CameraController? cameraController,
-    required Color accent,
-    required bool isCritical,
-  }) {
-    return Semantics(
-      label:
-          'BlindVision kamera alanı. Aktif mod: ${_mode.title}. '
-          'Sesli komut için uzun bas, mod için çift dokun veya yana kaydır, '
-          'fener için üç kez dokun, konum için yukarı, susturmak için aşağı kaydır.',
-      child: GestureDetector(
-        key: const Key('eyes_free_surface'),
-        behavior: HitTestBehavior.opaque,
-        onTap: _handleScreenTap,
-        onLongPress: _startPushToTalk,
-        onHorizontalDragEnd: _handleHorizontalSwipe,
-        onVerticalDragEnd: _handleVerticalSwipe,
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            if (cameraController != null && cameraController.value.isInitialized)
-              _buildAlignedCameraAndOverlay(cameraController)
-            else
-              Container(
-                color: Colors.black,
-                alignment: Alignment.center,
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    Icon(
-                      _isListening ? Icons.mic_rounded : _mode.icon,
-                      color: _isListening ? const Color(0xFFFF1744) : accent,
-                      size: 68,
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      _cameraError ?? 'BlindVision Hazır • ${_mode.title}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-            // Bilal Compose Sol Üst Telemetri Kartı (FPS • Tespit Sayısı • 3B Kulaklık) + Yön Radarı
-            Positioned(
-              top: 10,
-              left: 10,
-              right: 10,
-              child: IgnorePointer(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    StreamBuilder<AudioOutputMode>(
-                      stream: _spatialAudio.outputModeStream,
-                      initialData: _spatialAudio.outputMode,
-                      builder: (context, audioSnap) {
-                        final headphones =
-                            audioSnap.data == AudioOutputMode.headphones3D;
-                        return Container(
-                          key: const Key('telemetry_hud_card'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 7,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.74),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: accent.withValues(alpha: 0.7),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                headphones
-                                    ? Icons.headphones_rounded
-                                    : Icons.volume_up_rounded,
-                                color: headphones
-                                    ? const Color(0xFF00E676)
-                                    : accent,
-                                size: 16,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                '${_fps.toStringAsFixed(0)} FPS • Tespit: ${_detections.length} • ${headphones ? '3B Kulaklık' : 'Hoparlör'}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                    if (_activeAlert != null && _mode.usesObstacleDetection)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: AzimuthRadarBar(alert: _activeAlert!),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-
-            if (isCritical)
-              IgnorePointer(
-                child: Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: const Color(0xFFFF1744),
-                      width: 6,
-                    ),
-                  ),
-                ),
-              ),
-
-            if (_isListening)
-              IgnorePointer(
-                child: Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: const Color(0xFFFFD600),
-                      width: 6,
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 22,
-                      vertical: 14,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.88),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: const Color(0xFFFFD600),
-                        width: 2,
-                      ),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          Icons.mic_rounded,
-                          color: Color(0xFFFF1744),
-                          size: 32,
-                        ),
-                        SizedBox(width: 10),
-                        Text(
-                          'DİNLENİYOR...',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBottomPanel({
-    required Color accent,
-    required bool isCritical,
-  }) {
-    final borderAccent = isCritical ? const Color(0xFFFF1744) : accent;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0E1116),
-        border: Border(
-          top: BorderSide(color: Color(0xFF232A36), width: 1.5),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          // Canlı Durum / Uyarı Kartı (Bilal Flutter stili)
-          Semantics(
-            liveRegion: true,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              decoration: BoxDecoration(
-                color: const Color(0xFF171C24),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: borderAccent.withValues(alpha: 0.75),
-                  width: 1.6,
-                ),
-              ),
-              child: Text(
-                _isListening && _lastTranscript.isNotEmpty
-                    ? 'Komut: "$_lastTranscript"'
-                    : _statusBanner,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  height: 1.28,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-
-          // Bilal Compose Hızlı Erişim Butonları: 'Şimdi Oku' + 'Sesli Asistan'
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: SizedBox(
-                  height: 52,
-                  child: Semantics(
-                    button: true,
-                    label:
-                        'Şimdi Oku. Bekleme süresi olmadan önünüzdeki sahneyi veya parayı hemen özetler.',
-                    child: ElevatedButton.icon(
-                      key: const Key('btn_read_now'),
-                      onPressed: () => unawaited(_speakActiveModeSummary()),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFFFD600),
-                        foregroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: const BorderSide(color: Colors.white, width: 1.5),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                      ),
-                      icon: const Icon(Icons.record_voice_over_rounded, size: 20),
-                      label: const Text(
-                        'Şimdi Oku',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: SizedBox(
-                  height: 52,
-                  child: Semantics(
-                    button: true,
-                    label:
-                        'Sesli Asistan. Rota, konum, fener, sensör veya çevre sorusu sormak için dokunun.',
-                    child: ElevatedButton.icon(
-                      key: const Key('btn_voice_assistant'),
-                      onPressed: () => unawaited(_startPushToTalk()),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _isListening
-                            ? const Color(0xFFFF1744)
-                            : const Color(0xFF1A202B),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(
-                            color: _isListening ? Colors.white : accent,
-                            width: 1.6,
-                          ),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                      ),
-                      icon: Icon(
-                        _isListening ? Icons.stop_rounded : Icons.mic_rounded,
-                        size: 20,
-                        color: _isListening ? Colors.white : accent,
-                      ),
-                      label: Text(
-                        _isListening ? 'Dinleniyor' : 'Sesli Asistan',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          // Alt 4 Mod Sekmesi (Yürüyüş | Eşya | Para | Market)
-          ModeTabBar(
-            activeMode: _mode,
-            onSelected: (mode) => unawaited(_switchToMode(mode)),
-          ),
-        ],
       ),
     );
   }

@@ -1,0 +1,211 @@
+import 'package:blindvision/app/service_providers.dart';
+import 'package:blindvision/core/engines/decision_engine.dart';
+import 'package:blindvision/core/engines/local_assistant_engine.dart';
+import 'package:blindvision/core/engines/voice_command_router.dart';
+import 'package:blindvision/core/models/app_mode.dart';
+import 'package:blindvision/core/models/obstacle_alert.dart';
+import 'package:blindvision/features/home/home_ui_state.dart';
+import 'package:blindvision/features/voice/voice_command_handler.dart';
+import 'package:blindvision/services/audio/audio_coordinator.dart';
+import 'package:blindvision/services/audio/haptic_service.dart';
+import 'package:blindvision/services/audio/spatial_audio_service.dart';
+import 'package:blindvision/services/location/location_navigation_service.dart';
+import 'package:blindvision/services/permissions/permission_service.dart';
+import 'package:blindvision/services/sensor/sensor_connection_manager.dart';
+import 'package:blindvision/services/vision/vision_pipeline_service.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _FakeActions implements VoiceCommandActions {
+  @override
+  bool awaitingTorchConsent = false;
+  final List<String> calls = <String>[];
+  final List<String> statuses = <String>[];
+
+  @override
+  void clearTorchConsent() => calls.add('clearTorchConsent');
+  @override
+  void showStatus(String text) => statuses.add(text);
+  @override
+  Future<void> setTorch(bool enable, {required String spoken}) async =>
+      calls.add('setTorch:$enable:$spoken');
+  @override
+  Future<void> setMuted(bool muted) async => calls.add('setMuted:$muted');
+  @override
+  Future<void> runAudioTest() async => calls.add('runAudioTest');
+  @override
+  Future<void> speakCurrentLocation() async =>
+      calls.add('speakCurrentLocation');
+  @override
+  Future<void> switchToMode(AppMode mode) async =>
+      calls.add('switchToMode:${mode.name}');
+  @override
+  Future<void> startLostItemSearch(
+    String item, {
+    required bool supported,
+  }) async => calls.add('lostItem:$item:$supported');
+  @override
+  String describeScene() => 'Önün açık.';
+  @override
+  void openDeveloperPanel() => calls.add('openDeveloperPanel');
+  @override
+  void openMapPanel() => calls.add('openMapPanel');
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  // Ses oynatıcı eklentisi test ortamında yok; kanalları sessizce yanıtla.
+  setUpAll(() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    for (final name in <String>[
+      'xyz.luan/audioplayers',
+      'xyz.luan/audioplayers.global',
+    ]) {
+      messenger.setMockMethodCallHandler(
+        MethodChannel(name),
+        (_) async => null,
+      );
+    }
+  });
+
+  group('HomeUiState', () {
+    test('copyWith verilmeyen alanları korur, açık null ile temizler', () {
+      const alert = ObstacleAlert(
+        objectLabel: 'sandalye',
+        distanceCm: 80,
+        azimuth: 0,
+        directionText: 'Tam önünde',
+        urgency: AlertUrgency.critical,
+        shouldSpeak: true,
+        shouldVibrate: true,
+        shouldPlaySonar: false,
+        isUltrasonicFused: false,
+        isTransparentObstacleWarning: false,
+      );
+      final s = const HomeUiState().copyWith(
+        activeAlert: alert,
+        cameraError: 'yok',
+      );
+      expect(s.isCritical, isTrue);
+      expect(s.copyWith(fps: 12).activeAlert, same(alert));
+      expect(s.copyWith(fps: 12).cameraError, 'yok');
+      final cleared = s.copyWith(activeAlert: null, cameraError: null);
+      expect(cleared.activeAlert, isNull);
+      expect(cleared.cameraError, isNull);
+      expect(cleared.isCritical, isFalse);
+      expect(const HomeUiState(isDropBeaconActive: true).isCritical, isTrue);
+    });
+
+    test('dinlerken durum kartı söylenen komutu gösterir', () {
+      const s = HomeUiState(statusBanner: 'Hazır', lastTranscript: 'para modu');
+      expect(s.bannerText, 'Hazır');
+      expect(s.copyWith(isListening: true).bannerText, 'Komut: "para modu"');
+      expect(
+        s.copyWith(isListening: true, lastTranscript: '').bannerText,
+        'Hazır',
+      );
+    });
+
+    test('platform servisleri kapalıyken hazır yazısıyla başlar', () {
+      final container = ProviderContainer(
+        overrides: [platformServicesEnabledProvider.overrideWithValue(false)],
+      );
+      addTearDown(container.dispose);
+      expect(
+        container.read(homeUiProvider).statusBanner,
+        HomeUiState.readyBanner,
+      );
+
+      final live = ProviderContainer();
+      addTearDown(live.dispose);
+      expect(
+        live.read(homeUiProvider).statusBanner,
+        'BlindVision başlatılıyor...',
+      );
+    });
+  });
+
+  group('VoiceCommandHandler', () {
+    late _FakeActions actions;
+    late List<String> spoken;
+    late VoiceCommandHandler handler;
+
+    setUp(() {
+      actions = _FakeActions();
+      spoken = <String>[];
+      final audio = AudioCoordinator(
+        onSpeak: (text, {required bool force}) async {
+          spoken.add(text);
+          return SpeakOutcome.started;
+        },
+        onStopSpeech: () async {},
+        isSpeechActive: () => false,
+        onPlaySonar: (_) async {},
+        onStopSonar: () async {},
+      );
+      final decision = DecisionEngine();
+      handler = VoiceCommandHandler(
+        actions: actions,
+        audio: audio,
+        haptics: HapticService(),
+        spatialAudio: SpatialAudioService(),
+        sensorManager: SensorConnectionManager(enablePlatformChannels: false),
+        locationService: LocationNavigationService(),
+        permissions: PermissionService(),
+        visionPipeline: VisionPipelineService(),
+        assistant: LocalAssistantEngine(decisionEngine: decision),
+      );
+    });
+
+    test('boş cümlede tekrar sorar', () async {
+      await handler.handle('   ');
+      expect(spoken, <String>['Seni duyamadım, tekrar sorar mısın?']);
+      expect(actions.calls, isEmpty);
+    });
+
+    test('fener komutları onay penceresini kapatır', () async {
+      await handler.handle('Feneri kapat');
+      expect(actions.calls, <String>[
+        'clearTorchConsent',
+        'setTorch:false:Fener kapatıldı.',
+      ]);
+
+      actions.calls.clear();
+      actions.awaitingTorchConsent = true;
+      await handler.handle('Hayır');
+      expect(actions.calls, <String>['clearTorchConsent']);
+      expect(actions.statuses.last, 'Tamam, fener kapalı kalacak.');
+      expect(spoken.last, 'Tamam, fener kapalı kalacak.');
+    });
+
+    test('yardım metnini ekrana yazar ve söyler', () async {
+      await handler.handle('Yardım');
+      expect(actions.statuses.single, VoiceCommandRouter.helpAnnouncement);
+      expect(spoken.single, VoiceCommandRouter.helpAnnouncement);
+    });
+
+    test('mod, sustur ve kayıp eşya komutları ekran eylemine gider', () async {
+      await handler.handle('Para tanıma modu');
+      await handler.handle('Sus');
+      await handler.handle('Devam et');
+      await handler.handle('Çantamı bul');
+      await handler.handle('Ses testi yap');
+      expect(actions.calls, <String>[
+        'switchToMode:money',
+        'setMuted:true',
+        'setMuted:false',
+        'lostItem:çanta:true',
+        'runAudioTest',
+      ]);
+    });
+
+    test('detaylı anlat Serbest Yürüyüş tarifini okur', () async {
+      await handler.handle('Detaylı anlat');
+      expect(actions.statuses.single, 'Önün açık.');
+      expect(spoken.single, 'Önün açık.');
+    });
+  });
+}

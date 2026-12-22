@@ -1,0 +1,242 @@
+import 'dart:async';
+
+import '../../core/engines/local_assistant_engine.dart';
+import '../../core/engines/voice_command_router.dart';
+import '../../core/models/app_mode.dart';
+import '../../services/audio/audio_coordinator.dart';
+import '../../services/audio/haptic_service.dart';
+import '../../services/audio/spatial_audio_service.dart';
+import '../../services/location/location_navigation_service.dart';
+import '../../services/permissions/permission_service.dart';
+import '../../services/sensor/sensor_connection_manager.dart';
+import '../../services/vision/vision_pipeline_service.dart';
+
+/// Sesli komutların ekranda veya başka bir özellikte karşılığı olan eylemleri.
+///
+/// Ana ekran uygular; testlerde sahte bir uygulama kullanılır.
+abstract interface class VoiceCommandActions {
+  /// Karanlık ortam veya üçlü dokunma sonrası fener onayı bekleniyor mu?
+  bool get awaitingTorchConsent;
+  void clearTorchConsent();
+
+  void showStatus(String text);
+  Future<void> setTorch(bool enable, {required String spoken});
+  Future<void> setMuted(bool muted);
+  Future<void> runAudioTest();
+  Future<void> speakCurrentLocation();
+  Future<void> switchToMode(AppMode mode);
+  Future<void> startLostItemSearch(String item, {required bool supported});
+
+  /// Serbest Yürüyüş'ün detaylı çevre tarifi.
+  String describeScene();
+
+  void openDeveloperPanel();
+  void openMapPanel();
+}
+
+/// Bas-Konuş ile söylenen cümleyi [VoiceCommandRouter] ile çözer ve uygular.
+///
+/// Komut değilse soru sayılır: o anki kare yakalanır ve çevrimdışı sahne
+/// asistanı ([LocalAssistantEngine]) yanıtlar.
+class VoiceCommandHandler {
+  VoiceCommandHandler({
+    required this.actions,
+    required this.audio,
+    required this.haptics,
+    required this.spatialAudio,
+    required this.sensorManager,
+    required this.locationService,
+    required this.permissions,
+    required this.visionPipeline,
+    required this.assistant,
+  });
+
+  final VoiceCommandActions actions;
+  final AudioCoordinator audio;
+  final HapticService haptics;
+  final SpatialAudioService spatialAudio;
+  final SensorConnectionManager sensorManager;
+  final LocationNavigationService locationService;
+  final PermissionService permissions;
+  final VisionPipelineService visionPipeline;
+  final LocalAssistantEngine assistant;
+
+  /// Ekrana yazar ve kullanıcıya söyler.
+  Future<void> _announce(String text) async {
+    actions.showStatus(text);
+    await audio.speak(text, priority: AudioPriority.userInteraction);
+  }
+
+  Future<void> handle(String question) async {
+    if (question.trim().isEmpty) {
+      await audio.speak(
+        'Seni duyamadım, tekrar sorar mısın?',
+        priority: AudioPriority.userInteraction,
+      );
+      return;
+    }
+
+    final cmd = VoiceCommandRouter.parse(
+      question,
+      awaitingTorchConsent: actions.awaitingTorchConsent,
+    );
+
+    switch (cmd.type) {
+      case VoiceCommandType.torchOn:
+        actions.clearTorchConsent();
+        await actions.setTorch(true, spoken: 'Fener açıldı.');
+        return;
+
+      case VoiceCommandType.torchOff:
+        actions.clearTorchConsent();
+        await actions.setTorch(false, spoken: 'Fener kapatıldı.');
+        return;
+
+      case VoiceCommandType.torchDecline:
+        actions.clearTorchConsent();
+        await _announce('Tamam, fener kapalı kalacak.');
+        return;
+
+      case VoiceCommandType.readHelp:
+        await _announce(VoiceCommandRouter.helpAnnouncement);
+        return;
+
+      case VoiceCommandType.pauseAssistant:
+        await actions.setMuted(true);
+        return;
+
+      case VoiceCommandType.resumeAssistant:
+        await actions.setMuted(false);
+        return;
+
+      case VoiceCommandType.runAudioTest:
+        await actions.runAudioTest();
+        return;
+
+      case VoiceCommandType.toggleSonarOff:
+        spatialAudio.setSonarEnabled(false);
+        await _announce(
+          'Üç boyutlu sonar kapatıldı, yalnızca sesli uyarılar aktif.',
+        );
+        return;
+
+      case VoiceCommandType.toggleSonarOn:
+        spatialAudio.setSonarEnabled(true);
+        await _announce('Üç boyutlu sonar açıldı.');
+        return;
+
+      case VoiceCommandType.connectSensorAuto:
+        await _announce(
+          await sensorManager.autoConnectIfAvailable(silentIfNone: false),
+        );
+        return;
+
+      case VoiceCommandType.connectUsb:
+        await sensorManager.setUsbEnabled(true);
+        await _announce('USB kablolu sensör bağlantısı açıldı.');
+        return;
+
+      case VoiceCommandType.disconnectUsb:
+        await sensorManager.setUsbEnabled(false);
+        await _announce('USB sensör bağlantısı kapatıldı.');
+        return;
+
+      case VoiceCommandType.connectBluetooth:
+        await sensorManager.setBluetoothEnabled(true);
+        await _announce('Bluetooth sensör bağlantısı aranıyor.');
+        return;
+
+      case VoiceCommandType.disconnectBluetooth:
+        await sensorManager.setBluetoothEnabled(false);
+        await _announce('Bluetooth sensör bağlantısı kapatıldı.');
+        return;
+
+      case VoiceCommandType.disconnectSensors:
+        await sensorManager.setUsbEnabled(false);
+        await sensorManager.setBluetoothEnabled(false);
+        sensorManager.setSimulationEnabled(false);
+        await _announce(
+          'Tüm harici sensör bağlantıları kapatıldı. Yalnızca kamera aktif.',
+        );
+        return;
+
+      case VoiceCommandType.reportConnectionStatus:
+        await _announce(
+          sensorManager.buildSpokenStatusSummary(
+            isHeadphoneConnected: spatialAudio.isHeadphoneConnected,
+          ),
+        );
+        return;
+
+      case VoiceCommandType.navigateToDestination:
+        final dest = cmd.destination ?? question;
+        await _announce(
+          '$dest için Google Haritalar yürüme rotası başlatılıyor.',
+        );
+        await locationService.openGoogleMapsWalkingTo(dest);
+        return;
+
+      case VoiceCommandType.openCurrentLocationMaps:
+        await _announce('Google Haritalar konumunla açılıyor.');
+        await locationService.openCurrentLocationInGoogleMaps();
+        return;
+
+      case VoiceCommandType.readLocation:
+        await actions.speakCurrentLocation();
+        return;
+
+      case VoiceCommandType.switchMode:
+        if (cmd.targetMode != null) await actions.switchToMode(cmd.targetMode!);
+        return;
+
+      case VoiceCommandType.describeScene:
+        await _announce(actions.describeScene());
+        return;
+
+      case VoiceCommandType.findLostItem:
+        if (cmd.lostItem != null) {
+          await actions.startLostItemSearch(
+            cmd.lostItem!,
+            supported: cmd.lostItemSupported,
+          );
+        }
+        return;
+
+      case VoiceCommandType.openAppSettings:
+        await audio.speak(
+          'Uygulama ayarlarını açıyorum. İzinler bölümünden gerekli izinleri aç, sonra BlindVision\'a geri dön.',
+          priority: AudioPriority.userInteraction,
+        );
+        if (!await permissions.openSettings()) {
+          unawaited(haptics.triggerError());
+          await audio.speak(
+            'Ayarlar açılamadı. Telefon ayarlarından uygulamalar, BlindVision, izinler yolunu izle.',
+            priority: AudioPriority.userInteraction,
+          );
+        }
+        return;
+
+      case VoiceCommandType.openDeveloperPanel:
+        actions.openDeveloperPanel();
+        return;
+
+      case VoiceCommandType.openMapPanel:
+        actions.openMapPanel();
+        return;
+
+      case VoiceCommandType.askSceneAssistant:
+        break;
+    }
+
+    // Çevrimdışı sahne / OCR / SKT / TL Para / Nesne sorusu (PC'siz, %100 yerel)
+    await visionPipeline.captureFreshSnapshotForQuestion();
+    final snapshot = SceneSnapshot(
+      detections: visionPipeline.latestDetections,
+      ocrRawText: visionPipeline.latestOcrRawText,
+      sensorReading: sensorManager.latestReading,
+      depthSummary: visionPipeline.latestDepthSummary,
+      currentAddress: locationService.snapshot.address,
+    );
+    await _announce(assistant.answerQuestion(question, snapshot));
+  }
+}

@@ -8,10 +8,10 @@ import 'money/money_mode.dart';
 /// Her [AppMode] için tek bir denetleyici.
 class ModeRegistry {
   ModeRegistry(ModeServices services, ModeHost host)
-      : freeWalk = FreeWalkMode(services, host),
-        lostItem = LostItemMode(services, host),
-        money = MoneyMode(services, host),
-        market = MarketMode(services, host);
+    : freeWalk = FreeWalkMode(services, host),
+      lostItem = LostItemMode(services, host),
+      money = MoneyMode(services, host),
+      market = MarketMode(services, host);
 
   final FreeWalkMode freeWalk;
   final LostItemMode lostItem;

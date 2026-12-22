@@ -48,7 +48,10 @@ class CameraHealthMonitor {
           now.difference(_lastBlockedAlertAt) >= blockedLensCooldown &&
           !speechBusy) {
         _lastBlockedAlertAt = now;
-        return const CameraHealthPrompt(CameraHealthIssue.lensBlocked, blockedLensMessage);
+        return const CameraHealthPrompt(
+          CameraHealthIssue.lensBlocked,
+          blockedLensMessage,
+        );
       }
       return null;
     }
@@ -60,7 +63,10 @@ class CameraHealthMonitor {
           now.difference(_lastDarkPromptAt) >= darkPromptCooldown &&
           !speechBusy) {
         _lastDarkPromptAt = now;
-        return const CameraHealthPrompt(CameraHealthIssue.darkEnvironment, darkMessage);
+        return const CameraHealthPrompt(
+          CameraHealthIssue.darkEnvironment,
+          darkMessage,
+        );
       }
     } else {
       _darkSince = null;

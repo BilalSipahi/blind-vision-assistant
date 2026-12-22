@@ -13,4 +13,6 @@ class AppModeNotifier extends Notifier<AppMode> {
   void select(AppMode mode) => state = mode;
 }
 
-final appModeProvider = NotifierProvider<AppModeNotifier, AppMode>(AppModeNotifier.new);
+final appModeProvider = NotifierProvider<AppModeNotifier, AppMode>(
+  AppModeNotifier.new,
+);

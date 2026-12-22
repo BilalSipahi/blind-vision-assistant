@@ -25,7 +25,10 @@ abstract interface class ModeHost {
   void showStatus(String text);
 
   /// Kutu çizimi ve derinlik özeti (derinlik verilmezse eskisi korunur).
-  void showDetections(List<DetectionResult> detections, {DepthZoneSummary? depth});
+  void showDetections(
+    List<DetectionResult> detections, {
+    DepthZoneSummary? depth,
+  });
 
   /// Radar çubuğu ve kırmızı çerçeve için etkin uyarı (`null` = temizle).
   void showAlert(ObstacleAlert? alert);

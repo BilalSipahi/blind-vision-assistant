@@ -64,7 +64,10 @@ class MoneyMode extends ModeController {
     if (currency == null) return;
     host.showStatus('Para: $currency');
     unawaited(
-      services.audio.speak(currency, priority: AudioPriority.normalAnnouncement),
+      services.audio.speak(
+        currency,
+        priority: AudioPriority.normalAnnouncement,
+      ),
     );
   }
 
