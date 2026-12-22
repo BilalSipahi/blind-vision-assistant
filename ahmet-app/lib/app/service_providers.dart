@@ -6,6 +6,8 @@ import '../core/engines/currency_parser.dart';
 import '../core/engines/decision_engine.dart';
 import '../core/engines/local_assistant_engine.dart';
 import '../core/engines/object_finder_engine.dart';
+import '../features/lost_item/data/openai_compatible_vlm_detector.dart';
+import '../features/lost_item/data/vlm_config.dart';
 import '../services/audio/audio_coordinator.dart';
 import '../services/audio/audio_interruption_service.dart';
 import '../services/audio/haptic_service.dart';
@@ -42,6 +44,21 @@ final localAssistantEngineProvider = Provider<LocalAssistantEngine>(
 final objectFinderEngineProvider = Provider<ObjectFinderEngine>(
   (ref) => ObjectFinderEngine(decisionEngine: ref.watch(decisionEngineProvider)),
 );
+
+// --- Kayıp Eşya: yerel ağdaki VLM katmanı ---------------------------------
+
+final vlmConfigStoreProvider = Provider<VlmConfigStore>((ref) => VlmConfigStore());
+
+/// `--dart-define` ayarlarıyla kurulur, ardından `vlm_config.json` okunur.
+/// Ayar yoksa katman "ayarlanmadı" durumunda kalır; uygulama yerel modelle sürer.
+final vlmDetectorProvider = Provider<OpenAiCompatibleVlmDetector>((ref) {
+  final detector = OpenAiCompatibleVlmDetector(config: VlmConfig.fromEnvironment());
+  if (ref.watch(platformServicesEnabledProvider)) {
+    unawaited(ref.read(vlmConfigStoreProvider).load().then((c) => detector.config = c));
+  }
+  ref.onDispose(() => unawaited(detector.dispose()));
+  return detector;
+});
 
 // --- Ses ve titreşim ---------------------------------------------------------
 

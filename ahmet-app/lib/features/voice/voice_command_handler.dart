@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../core/engines/local_assistant_engine.dart';
 import '../../core/engines/voice_command_router.dart';
 import '../../core/models/app_mode.dart';
+import '../lost_item/domain/item_detector.dart';
 import '../../services/audio/audio_coordinator.dart';
 import '../../services/audio/haptic_service.dart';
 import '../../services/audio/spatial_audio_service.dart';
@@ -25,7 +26,13 @@ abstract interface class VoiceCommandActions {
   Future<void> runAudioTest();
   Future<void> speakCurrentLocation();
   Future<void> switchToMode(AppMode mode);
-  Future<void> startLostItemSearch(String item, {required bool supported});
+  Future<void> startLostItemSearch(ItemQuery query);
+
+  /// "Aramaya devam et": son aramayı yeniden başlatır.
+  Future<void> resumeLostItemSearch();
+
+  /// "Tekrar et": arama sürüyorsa güncel durumu, yoksa son cümleyi söyler.
+  Future<void> repeatLastAnnouncement();
 
   /// Süren kayıp eşya aramasını durdurur ve sonucu söyler.
   Future<void> stopLostItemSearch();
@@ -203,12 +210,16 @@ class VoiceCommandHandler {
         return;
 
       case VoiceCommandType.findLostItem:
-        if (cmd.lostItem != null) {
-          await actions.startLostItemSearch(
-            cmd.lostItem!,
-            supported: cmd.lostItemSupported,
-          );
-        }
+        final query = cmd.itemQuery;
+        if (query != null) await actions.startLostItemSearch(query);
+        return;
+
+      case VoiceCommandType.resumeLostItemSearch:
+        await actions.resumeLostItemSearch();
+        return;
+
+      case VoiceCommandType.repeatLast:
+        await actions.repeatLastAnnouncement();
         return;
 
       case VoiceCommandType.listSearchableItems:

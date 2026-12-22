@@ -492,8 +492,9 @@ class _FakeDetector implements ItemDetector {
   final Completer<void>? gate;
   int calls = 0;
 
+  /// Gerçek cihaz içi katman gibi: yalnızca modelin sınıflarını tanır.
   @override
-  bool canHandle(ItemQuery query) => true;
+  bool canHandle(ItemQuery query) => layer == DetectorLayer.localVlm || query.inModelVocabulary;
 
   @override
   Future<ItemDetectionResult> detect(ItemQuery query, VisionFrame frame) async {

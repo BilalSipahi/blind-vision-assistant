@@ -10,10 +10,25 @@ değildir; kareler yalnızca ayarlanan sunucuya (varsayılan: yerel ağ) gider.
 | Cihaz içi + renk süzgeci (HSV) | `on_device_color_filter` | "mavi bardak", "siyah kumanda" |
 | Yerel ağdaki VLM (OpenAI uyumlu) | `local_vlm` | Eşya listede yok, renk dışı nitelik var, ya da yerel model 3 sn boyunca emin olamıyor |
 
-Durum: VLM istemcisi, renk süzgeci ve katman yöneticisi yazıldı ve birim
-testleri var. Cihaz içi COCO modeli Colab'da dönüştürülüp
-`assets/models/yolo11n_coco_640_fp16.tflite` olarak eklenince bağlanacak.
-**Telefonda ve gerçek sunucuyla henüz denenmedi.**
+Durum: VLM istemcisi, renk süzgeci, katman yöneticisi, yönlendirme
+(`LostItemGuidance`) ve Riverpod özet durumu (`lostItemControllerProvider`)
+yazıldı ve uygulamaya bağlandı; birim testleri var. Cihaz içi katman şu an
+yüklü BV40 modelinin çanta/şişe/bardak/kutu sınıflarıyla çalışıyor; COCO
+modeli (`assets/models/yolo11n_coco_640_fp16.tflite`) eklenince 80 sınıfa
+genişleyecek. **Telefonda ve gerçek sunucuyla henüz denenmedi.**
+
+## Akış
+
+1. Ses komutu → `ItemQueryParser` → `ItemQuery` (hedef, renk, nitelik, sınıflar).
+2. `LostItemMode` her karede `HybridItemDetector`'a sorar; VLM arka planda çalışır.
+3. `LostItemGuidance` oylama (son 5 karenin 3'ü; VLM'de 4 sn içinde iki tutarlı
+   tespit), yön/mesafe cümleleri, "kayboldu", "elini uzat" ve zaman aşımı kararlarını verir.
+4. Sürekli geri bildirim (3B bip `playDirectionalCueIfSilent`, titreşim) doğrudan
+   servisten çalar; tek seferlik cümleler ve özet durum
+   `lostItemControllerProvider`'a gider, ana ekran `ref.listen` ile konuşur,
+   "bulundu"da güçlü titreşim, VLM'e geçişte hafif titreşim verir.
+5. Mesafe: `CompositeDistanceSource` → VL53L1X (UUID'ler gelince) → ultrasonik
+   (yalnızca hedef ortadayken) → kutu alanından kaba tahmin.
 
 ## VLM sunucusu ayarı
 

@@ -3,7 +3,6 @@ import '../../features/lost_item/domain/item_query_parser.dart';
 import '../../services/location/location_navigation_service.dart';
 import '../models/app_mode.dart';
 import '../text/turkish_text.dart';
-import 'lost_item_catalog.dart';
 
 /// %100 Gözsüz (Eyes-Free) kullanım için tüm uygulama işlevlerini görsel menüye
 /// gerek kalmadan yöneten merkezi Türkçe sesli komut türleri.
@@ -27,6 +26,8 @@ enum VoiceCommandType {
   describeScene,
   findLostItem,
   stopLostItemSearch,
+  resumeLostItemSearch,
+  repeatLast,
   listSearchableItems,
   whichMode,
   torchOn,
@@ -46,7 +47,6 @@ class ParsedVoiceCommand {
     this.destination,
     this.targetMode,
     this.lostItem,
-    this.lostItemSupported = false,
     this.itemQuery,
     this.originalText = '',
   });
@@ -57,9 +57,6 @@ class ParsedVoiceCommand {
 
   /// [VoiceCommandType.findLostItem] için aranan eşya (ör. `'çanta'`, `'anahtar'`).
   final String? lostItem;
-
-  /// Aranan eşya model tarafından tanınıyor mu?
-  final bool lostItemSupported;
 
   /// [VoiceCommandType.findLostItem] için tam sorgu (renk, nitelik, sınıflar).
   final ItemQuery? itemQuery;
@@ -78,7 +75,7 @@ class VoiceCommandRouter {
       'Neredeyim veya Beni en yakın eczaneye götür. '
       'Sensöre bağlan, bağlantı durumu veya ses testi yap. '
       'Yürüyüş modu, kayıp eşya modu, para modu, market modu veya hangi moddayım. '
-      'Çantamı bul, mavi kupa nerede, ne arayabiliyorum, aramayı durdur, '
+      'Çantamı bul, mavi kupa nerede, ne arayabiliyorum, tekrar et, aramayı durdur, aramaya devam et, '
       'etrafımda neler var, feneri aç veya sus. '
       'Sağa veya sola kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
       'yukarı kaydırarak konumunu dinle, aşağı kaydırarak sustur.';
@@ -133,6 +130,20 @@ class VoiceCommandRouter {
     if (RegExp(r'aramayi (durdur|bitir|iptal|kapat|birak|kes)').hasMatch(q)) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.stopLostItemSearch,
+        originalText: trimmed,
+      );
+    }
+
+    // 1b1. "Aramaya devam et" (bulunduktan / durdurulduktan sonra), "Tekrar et"
+    if (RegExp(r'aramaya devam|aramayi surdur|aramayi yeniden baslat').hasMatch(q)) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.resumeLostItemSearch,
+        originalText: trimmed,
+      );
+    }
+    if (RegExp(r'^(tekrar et|tekrarla|tekrar soyle|bir daha soyle|bir daha|ne dedin|tekrar)( |$)').hasMatch(q)) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.repeatLast,
         originalText: trimmed,
       );
     }
@@ -314,7 +325,6 @@ class VoiceCommandRouter {
       return ParsedVoiceCommand(
         type: VoiceCommandType.findLostItem,
         lostItem: request.query.target,
-        lostItemSupported: LostItemCatalog.isSupported(request.query.target),
         itemQuery: request.query,
         originalText: trimmed,
       );

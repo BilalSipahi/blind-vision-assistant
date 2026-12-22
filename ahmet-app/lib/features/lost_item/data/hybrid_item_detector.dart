@@ -91,7 +91,7 @@ class HybridItemDetector implements ItemDetector {
 
   /// Sorgu için hangi katmanların kullanılacağı.
   LayerPlan plan(ItemQuery query) {
-    final localOk = query.inModelVocabulary && _ready(onDevice);
+    final localOk = _ready(onDevice) && onDevice!.canHandle(query);
     final vlmOk = _ready(vlm);
     if (localOk && !query.hasNonColorAttributes) {
       return LayerPlan(
@@ -229,7 +229,7 @@ class HybridItemDetector implements ItemDetector {
     if (nowReady) {
       onNotice?.call(HybridNotice.vlmRestored);
     } else {
-      final localOk = query.inModelVocabulary && _ready(onDevice);
+      final localOk = _ready(onDevice) && onDevice!.canHandle(query);
       onNotice?.call(localOk ? HybridNotice.vlmLostUsingLocal : HybridNotice.vlmLostCannotSearch);
       _escalated = false;
     }

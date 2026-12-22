@@ -1,37 +1,64 @@
 import 'dart:async';
+import 'dart:typed_data';
 
-import '../../../core/engines/lost_item_catalog.dart';
 import '../../../core/models/app_mode.dart';
 import '../../../core/models/obstacle_alert.dart';
-import '../../../services/audio/audio_coordinator.dart';
 import '../../../services/audio/binaural_synthesizer.dart' show Earcon;
-import '../../../core/engines/decision_engine.dart';
+import '../../../services/vision/frame_source.dart';
 import '../../../services/vision/yolo_service.dart';
+import '../../lost_item/application/lost_item_controller.dart';
+import '../../lost_item/data/analysis_item_detector.dart';
+import '../../lost_item/data/hybrid_item_detector.dart';
+import '../../lost_item/domain/distance_source.dart';
+import '../../lost_item/domain/item_detector.dart';
+import '../../lost_item/domain/item_lexicon.dart';
+import '../../lost_item/domain/lost_item_guidance.dart';
 import '../mode_controller.dart';
-import 'lost_item_search.dart';
 
-/// Kayıp Eşya: çanta, şişe, bardak ve kutu aranabilir.
+/// Kayıp Eşya modu: görüntü hattını, katmanlı algılamayı
+/// ([HybridItemDetector]) ve yönlendirmeyi ([LostItemGuidance]) birleştirir.
 ///
-/// Güvenlik için yalnızca ACİL engeller konuşulur. Arama sürerken
-/// ([LostItemSearch]) eşya görününce yönü söylenir, görünürken yaklaştıkça
-/// hızlanan titreşim çalar, konuşmalar arasında 3B ses ipucu yönü gösterir.
-/// Eşya ortada ve çok yakınsa "elini uzat" denip arama biter; 30 saniye
-/// görülmezse vazgeçilir.
+/// - Sürekli geri bildirim (3B bip, titreşim) doğrudan servislerden çalar.
+/// - Söylenecek cümleler ve özet durum [ModeHost.reportLostItem] /
+///   [ModeHost.announceLostItem] ile Riverpod denetleyicisine gider; ses
+///   orada `ref.listen` ile çalınır.
+/// - Güvenlik: acil engel varsa yalnızca önemli cümleler söylenir, bip ve
+///   titreşim susar.
 class LostItemMode extends ModeController {
   LostItemMode(
     super.services,
     super.host, {
     this.tickInterval = const Duration(milliseconds: 100),
-  });
+  }) {
+    localDetector = AnalysisItemDetector(displayLabel: services.decisionEngine.getDisplayLabel);
+    detector = HybridItemDetector(onDevice: localDetector, vlm: services.vlmDetector, onNotice: _onNotice);
+    distance = CompositeDistanceSource(<DistanceSource>[
+      ?services.tofSensor,
+      UltrasonicDistanceSource(services.latestSensorReading),
+      const BoxAreaDistanceEstimator(),
+    ]);
+  }
 
   /// Kare gelmese de titreşim, "kayboldu" ve zaman aşımı kararları için.
   final Duration tickInterval;
 
-  LostItemSearch? _search;
+  late final AnalysisItemDetector localDetector;
+  late final HybridItemDetector detector;
+  late final DistanceSource distance;
+
+  LostItemGuidance? _search;
+  ItemQuery? _lastQuery;
   Timer? _ticker;
+  Future<void> _chain = Future<void>.value();
+  String? _notice;
+
+  static final VisionFrame _noFrame = VisionFrame.jpeg(bytes: Uint8List(0));
 
   /// Süren arama (yoksa `null`).
-  LostItemSearch? get search => _search;
+  LostItemGuidance? get search => _search;
+
+  /// Son aranan eşya ("aramaya devam" için).
+  ItemQuery? get lastQuery => _lastQuery;
 
   @override
   AppMode get mode => AppMode.lostItem;
@@ -39,70 +66,118 @@ class LostItemMode extends ModeController {
   @override
   Earcon get earcon => Earcon.modeLostItem;
 
-  String? get activeTarget => services.objectFinder.activeTarget;
+  String? get activeTarget => _search?.targetName;
 
-  /// Desteklenen eşya için aramayı başlatır ve söylenecek cümleyi döner.
-  String beginSearch(String item, {DateTime? now}) {
-    _endSearch();
-    services.objectFinder.setTarget(
-      item,
-      matchLabels: LostItemCatalog.supportedItems[item],
-    );
-    _search = LostItemSearch(item: item, startedAt: now ?? DateTime.now());
-    _ticker = Timer.periodic(tickInterval, (_) => tick(DateTime.now()));
-    return '${LostItemSearch.capitalize(item)} arıyorum. '
-        'Telefonu göğsünün önünde dik tut, yavaşça sağa sola çevir.';
+  /// Sorgu şu an hangi katmanla aranabilir?
+  LayerPlan planFor(ItemQuery query) => detector.plan(query);
+
+  /// Aranamıyorsa söylenecek cümle (aranabiliyorsa `null`).
+  String? unavailableMessage(ItemQuery query) {
+    final plan = planFor(query);
+    if (plan.primary != null) return null;
+    if (query.inModelVocabulary && !localDetector.cocoModelLoaded) {
+      return '${LostItemGuidance.capitalize(query.spokenName)} için gereken model henüz yüklenmedi. '
+          'Yerel sunucu bağlanınca akıllı taramayla arayabilirim.';
+    }
+    return (plan.notice ?? HybridNotice.offlineUnsupported).message;
   }
 
-  /// "Aramayı durdur": süren aramayı sessizce bitirir. Arama varsa `true`.
+  /// Aramayı başlatır ve söylenecek ilk cümleyi döner.
+  String beginSearch(ItemQuery query, {DateTime? now}) {
+    _endSearch(report: false);
+    final start = now ?? DateTime.now();
+    detector.reset();
+    _notice = null;
+    _lastQuery = query;
+    final s = LostItemGuidance(query: query, startedAt: start, distance: distance);
+    _search = s;
+    _ticker = Timer.periodic(tickInterval, (_) => tick(DateTime.now()));
+    _report();
+    return s.startMessage;
+  }
+
+  /// "Aramayı durdur": süren aramayı bitirir. Arama varsa `true`.
   bool cancelSearch() {
     final had = _search != null;
-    _endSearch();
+    _search?.cancel();
+    _report();
+    _endSearch(report: false);
+    host.clearLostItem();
     return had;
   }
 
+  /// "Tekrar et": aramanın güncel durumu (arama yoksa `null`).
+  String? repeat(DateTime now) => _search?.repeat(now).text;
+
   /// Zamanlayıcıdan (veya testten) çağrılır.
   void tick(DateTime now) {
-    final search = _search;
-    if (search == null) return;
-    _handle(search.tick(now));
+    final s = _search;
+    if (s == null) return;
+    _handle(s.tick(now));
+    _report();
   }
 
-  void _endSearch() {
+  void _endSearch({bool report = true}) {
     _ticker?.cancel();
     _ticker = null;
-    _search?.cancel();
+    if (report) _report();
     _search = null;
-    services.objectFinder.clearTarget();
   }
 
-  void _handle(List<LostItemSearchEvent> events, {bool critical = false}) {
+  void _report() {
+    final s = _search;
+    if (s == null) return;
+    host.reportLostItem(LostItemSnapshot(
+      target: s.targetName,
+      status: s.status,
+      instruction: s.lastInstruction,
+      distanceMeters: s.distanceMeters,
+      layer: s.layer ?? detector.activeLayer,
+      error: s.qualityIssue?.message ?? _notice,
+    ));
+  }
+
+  void _onNotice(HybridNotice notice) {
+    if (_search == null) return;
+    _notice = switch (notice) {
+      HybridNotice.vlmRestored || HybridNotice.switchedToVlm => null,
+      _ => notice.message,
+    };
+    host.showStatus(notice.message);
+    // VLM koptuysa ve eşya yalnızca VLM ile aranabiliyorsa arama bağlantıyı
+    // bekler; zaman aşımı yine çalışır.
+    host.announceLostItem(notice.message, important: notice != HybridNotice.switchedToVlm);
+  }
+
+  void _handle(List<GuidanceEvent> events, {bool critical = false}) {
     for (final event in events) {
       switch (event) {
-        case SearchSpeak(:final text, :final important):
+        case GuidanceSpeak(:final text, :final important):
           if (critical && !important) continue;
           host.showStatus(text);
-          if (feedbackSuppressed) continue;
-          unawaited(
-            services.audio.speak(
-              text,
-              priority: important
-                  ? AudioPriority.userInteraction
-                  : AudioPriority.normalAnnouncement,
-            ),
-          );
-        case SearchPulse():
-          // Acil uyarının titreşimiyle karışmasın.
+          host.announceLostItem(text, important: important);
+        case GuidancePulse():
           if (critical || feedbackSuppressed) continue;
           unawaited(services.haptics.triggerSearchPulse());
-        case SearchEnded():
+        case GuidanceCue(:final azimuthDeg, :final distanceM, :final urgency):
+          if (critical || feedbackSuppressed) continue;
+          unawaited(services.audio.playDirectionalCueIfSilent(
+            azimuthDeg: azimuthDeg,
+            distanceM: distanceM,
+            urgency: urgency,
+          ));
+        case GuidanceEnded():
           _endSearch();
       }
     }
   }
 
   @override
-  void onExit() => _endSearch();
+  void onExit() {
+    _search?.cancel();
+    _endSearch(report: false);
+    host.clearLostItem();
+  }
 
   @override
   void onFrameAnalysis(FrameAnalysisResult analysis, DateTime now) {
@@ -115,13 +190,7 @@ class LostItemMode extends ModeController {
       speechChannelBusy: audio.isSpeechBusy,
       criticalSpeechChannelBusy: audio.isCriticalSpeechBusy,
     );
-    final criticalAlert =
-        alert != null && alert.urgency == AlertUrgency.critical ? alert : null;
-    final feedback = services.objectFinder.evaluate(
-      detections: analysis.detections,
-      sensorReading: services.latestSensorReading(),
-      now: now,
-    );
+    final criticalAlert = alert != null && alert.urgency == AlertUrgency.critical ? alert : null;
 
     host.showDetections(analysis.detections, depth: analysis.depthSummary);
     host.showAlert(criticalAlert);
@@ -129,19 +198,19 @@ class LostItemMode extends ModeController {
       host.showStatus(criticalAlert!.spokenMessage!);
     }
 
-    final search = _search;
-    var searchSpoke = false;
-    if (search != null) {
-      final distance = feedback?.distanceCm;
-      final events = search.onFrame(
-        feedback?.match,
-        now,
-        distanceText: distance == null
-            ? null
-            : DecisionEngine.formatTurkishDistance(distance),
-      );
-      searchSpoke = events.any((e) => e is SearchSpeak);
-      _handle(events, critical: criticalAlert != null);
+    final s = _search;
+    if (s != null) {
+      localDetector.latest = analysis;
+      final frame = services.latestFrame() ?? _noFrame;
+      final critical = criticalAlert != null;
+      // Kareler sırayla işlenir; VLM arka planda çalıştığı için zincir beklemez.
+      _chain = _chain.then((_) async {
+        if (!identical(_search, s) || s.isEnded) return;
+        final result = await detector.detect(s.query, frame);
+        if (!identical(_search, s)) return;
+        _handle(s.onResult(result, now), critical: critical);
+        _report();
+      }).catchError((Object _) {});
     }
 
     if (criticalAlert != null) {
@@ -152,41 +221,29 @@ class LostItemMode extends ModeController {
     if (alert != null && alert.shouldSpeak) {
       services.decisionEngine.rollbackSpoken(alert);
     }
-
-    if (feedbackSuppressed || feedback == null || !feedback.found) return;
-    // Yön cümlelerini arama oturumu söyler; aradaki karelerde 3B ses ipucu.
-    if (!searchSpoke && feedback.distanceCm != null) {
-      // Konuşmalar arasında eşyanın yönünü 3B ses ipucuyla takip ettir.
-      unawaited(
-        audio.playDirectionalCueIfSilent(
-          azimuthDeg: feedback.azimuth * 90.0,
-          distanceM: feedback.distanceCm! / 100.0,
-          urgency: feedback.sonarUrgency,
-        ),
-      );
-    }
   }
 
-  /// Aranan eşya veya kadrajdaki tanınabilir eşyalar.
+  /// Testler için: kuyruktaki kareler işlenene kadar bekle.
+  Future<void> get settled => _chain;
+
+  /// Aranan eşya veya kadrajdaki aranabilir eşyalar.
   @override
   String buildSummary() {
+    final s = _search;
+    if (s != null) {
+      return s.isVisible
+          ? '${LostItemGuidance.capitalize(s.targetName)} kadrajda: ${s.lastInstruction ?? 'tam önünde'}.'
+          : 'Aradığın eşya: ${s.targetName}. Henüz görünmüyor, telefonu yavaşça çevir.';
+    }
     final visible = <String>{};
     for (final det in services.scene.latestDetections) {
-      final label = services.decisionEngine.getDisplayLabel(det.label);
-      if (label == null) continue;
-      for (final entry in LostItemCatalog.supportedItems.entries) {
-        if (entry.value.contains(label)) visible.add(entry.key);
-      }
-    }
-    final target = activeTarget;
-    if (target != null) {
-      return visible.contains(target)
-          ? '$target kadrajda. Yönü birazdan söyleyeceğim.'
-          : 'Aradığın eşya: $target. Henüz görünmüyor, telefonu yavaşça çevir.';
+      final shown = services.decisionEngine.getDisplayLabel(det.label) ?? det.label;
+      final entry = ItemLexicon.matchRaw(shown)?.entry;
+      if (entry != null && entry.searchable) visible.add(entry.display);
     }
     if (visible.isEmpty) {
-      return 'Kadrajda aranabilir eşya yok. ${LostItemCatalog.supportedListText} arayabilirim; ne aradığını söylemek için uzun bas.';
+      return 'Kadrajda aranabilir eşya görmüyorum. Ne aradığını söylemek için uzun bas.';
     }
-    return 'Kadrajda görünen eşyalar: ${visible.join(', ')}.';
+    return 'Kadrajda görünen eşyalar: ${visible.take(5).join(', ')}.';
   }
 }

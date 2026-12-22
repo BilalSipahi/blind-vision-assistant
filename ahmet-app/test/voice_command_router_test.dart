@@ -129,11 +129,11 @@ void main() {
       final bag = VoiceCommandRouter.parse('Çantamı bul');
       expect(bag.type, VoiceCommandType.findLostItem);
       expect(bag.lostItem, 'çanta');
-      expect(bag.lostItemSupported, isTrue);
+      expect(bag.itemQuery?.inModelVocabulary, isTrue);
 
       final cup = VoiceCommandRouter.parse('Bardağımı bulur musun?');
       expect(cup.lostItem, 'bardak');
-      expect(cup.lostItemSupported, isTrue);
+      expect(cup.itemQuery?.cocoClasses, [41]);
 
       for (final spoken in <String>[
         'Anahtarımı bul',
@@ -143,8 +143,16 @@ void main() {
       ]) {
         final cmd = VoiceCommandRouter.parse(spoken);
         expect(cmd.type, VoiceCommandType.findLostItem, reason: spoken);
-        expect(cmd.lostItemSupported, isFalse, reason: spoken);
+        expect(cmd.itemQuery, isNotNull, reason: spoken);
       }
+      // Telefon COCO'da var; anahtar, cüzdan, gözlük VLM'e gider.
+      expect(VoiceCommandRouter.parse('Telefonumu bul').itemQuery!.inModelVocabulary, isTrue);
+      expect(VoiceCommandRouter.parse('Anahtarımı bul').itemQuery!.inModelVocabulary, isFalse);
+
+      expect(VoiceCommandRouter.parse('Tekrar et').type, VoiceCommandType.repeatLast);
+      expect(VoiceCommandRouter.parse('Bir daha söyle').type, VoiceCommandType.repeatLast);
+      expect(VoiceCommandRouter.parse('Aramaya devam et').type, VoiceCommandType.resumeLostItemSearch);
+      expect(VoiceCommandRouter.parse('Devam et').type, VoiceCommandType.resumeAssistant);
 
       // Aramayı durdurma; "konuşmayı durdur" gibi başka komutlara karışmaz.
       for (final spoken in <String>[
@@ -231,7 +239,7 @@ void main() {
         'anahtarım nerede': ('anahtar', false),
         'gözlüğüm nerde': ('gözlük', false),
         'cüzdanımı kaybettim': ('cüzdan', false),
-        'telefonumu bulur musun': ('telefon', false),
+        'telefonumu bulur musun': ('telefon', true),
         'çantam nerede': ('çanta', true),
         'şişem kayboldu': ('şişe', true),
         'bardak': ('bardak', true),
@@ -241,7 +249,7 @@ void main() {
         final cmd = VoiceCommandRouter.parse(spoken);
         expect(cmd.type, VoiceCommandType.findLostItem, reason: spoken);
         expect(cmd.lostItem, expected.$1, reason: spoken);
-        expect(cmd.lostItemSupported, expected.$2, reason: spoken);
+        expect(cmd.itemQuery!.inModelVocabulary, expected.$2, reason: spoken);
       });
     });
 

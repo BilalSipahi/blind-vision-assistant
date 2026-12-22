@@ -72,6 +72,13 @@ class HapticService {
   Future<void> triggerModeEntered(AppMode mode) =>
       _vibratePattern(patternForMode(mode), HapticFeedback.mediumImpact);
 
+  /// Kayıp eşya bulundu: iki kısa + bir uzun güçlü darbe (mod ve hata
+  /// titreşimlerinden ayırt edilir: hata kısa-kısa-uzun ama zayıf ve kısa).
+  static const List<int> foundPattern = <int>[0, 120, 80, 120, 80, 600];
+
+  Future<void> triggerFound() =>
+      _vibratePattern(foundPattern, HapticFeedback.heavyImpact);
+
   /// Anlaşılmayan komut, desteklenmeyen eşya veya başarısız işlem titreşimi.
   Future<void> triggerError() =>
       _vibratePattern(errorPattern, HapticFeedback.heavyImpact);

@@ -3,6 +3,7 @@ import 'package:blindvision/core/engines/decision_engine.dart';
 import 'package:blindvision/core/engines/local_assistant_engine.dart';
 import 'package:blindvision/core/engines/voice_command_router.dart';
 import 'package:blindvision/core/models/app_mode.dart';
+import 'package:blindvision/features/lost_item/domain/item_detector.dart';
 import 'package:blindvision/core/models/obstacle_alert.dart';
 import 'package:blindvision/features/home/home_ui_state.dart';
 import 'package:blindvision/features/voice/voice_command_handler.dart';
@@ -41,10 +42,12 @@ class _FakeActions implements VoiceCommandActions {
   Future<void> switchToMode(AppMode mode) async =>
       calls.add('switchToMode:${mode.name}');
   @override
-  Future<void> startLostItemSearch(
-    String item, {
-    required bool supported,
-  }) async => calls.add('lostItem:$item:$supported');
+  Future<void> startLostItemSearch(ItemQuery query) async =>
+      calls.add('lostItem:${query.spokenName}');
+  @override
+  Future<void> resumeLostItemSearch() async => calls.add('resumeSearch');
+  @override
+  Future<void> repeatLastAnnouncement() async => calls.add('repeat');
   @override
   Future<void> stopLostItemSearch() async => calls.add('stopSearch');
   @override
@@ -199,13 +202,19 @@ void main() {
       await handler.handle('Devam et');
       await handler.handle('Çantamı bul');
       await handler.handle('Aramayı durdur');
+      await handler.handle('Mavi kupa nerede?');
+      await handler.handle('Aramaya devam et');
+      await handler.handle('Tekrar et');
       await handler.handle('Ses testi yap');
       expect(actions.calls, <String>[
         'switchToMode:money',
         'setMuted:true',
         'setMuted:false',
-        'lostItem:çanta:true',
+        'lostItem:çanta',
         'stopSearch',
+        'lostItem:mavi bardak',
+        'resumeSearch',
+        'repeat',
         'runAudioTest',
       ]);
     });

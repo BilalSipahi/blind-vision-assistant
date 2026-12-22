@@ -89,10 +89,6 @@ void main() {
       for (final item in ['anahtar', 'gözlük', 'sandalye', 'tespihim']) {
         expect(LostItemCatalog.isSupported(item), isFalse, reason: item);
       }
-      expect(
-        LostItemCatalog.unsupportedMessage('anahtar'),
-        'Henüz anahtar tanıyamıyorum. Şimdilik çanta, şişe, bardak ve kutu bulabilirim.',
-      );
     });
 
     test('"çanta" araması sırt çantası ve el çantası tespitlerini de bulur', () {

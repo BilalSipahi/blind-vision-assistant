@@ -14,6 +14,9 @@ import '../core/models/depth_zone_summary.dart';
 import '../core/models/detection_result.dart';
 import '../core/models/obstacle_alert.dart';
 import '../core/models/sensor_reading.dart';
+import '../features/lost_item/application/lost_item_controller.dart';
+import '../features/lost_item/domain/item_detector.dart';
+import '../features/lost_item/domain/lost_item_guidance.dart';
 import '../services/audio/audio_coordinator.dart';
 import '../services/audio/audio_interruption_service.dart';
 import '../services/audio/binaural_synthesizer.dart' show Earcon;
@@ -135,6 +138,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       scene: _visionPipeline,
       latestSensorReading: () => _sensorManager.latestReading,
       currentAddress: () => _locationService.snapshot.address,
+      latestFrame: () => _visionPipeline.latestFrame,
+      vlmDetector: ref.read(vlmDetectorProvider),
     ),
     this,
   );
@@ -523,6 +528,45 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   Future<void> dispatchAlert(ObstacleAlert alert) =>
       _dispatchAlertFeedback(alert);
 
+  @override
+  void reportLostItem(LostItemSnapshot snapshot) {
+    if (mounted) ref.read(lostItemControllerProvider.notifier).report(snapshot);
+  }
+
+  @override
+  void announceLostItem(String text, {bool important = false}) {
+    if (mounted) ref.read(lostItemControllerProvider.notifier).announce(text, important: important);
+  }
+
+  @override
+  void clearLostItem() {
+    if (mounted) ref.read(lostItemControllerProvider.notifier).clear();
+  }
+
+  /// Kayıp eşya durumunun tek seferlik yan etkileri (`ref.listen`):
+  /// duyurular konuşulur, "bulundu" belirgin titreşim, VLM'e geçiş hafif
+  /// titreşim. Sürekli bip/titreşim burada değil, arama servisindedir.
+  void _onLostItemState(LostItemUiState? prev, LostItemUiState next) {
+    if (!widget.autoStartPlatformServices) return;
+    final suppressed = _isMuted || _isDropBeaconActive;
+    final a = next.announcement;
+    if (a != null && a.id != prev?.announcement?.id && !suppressed) {
+      unawaited(_audioCoordinator.speak(
+        a.text,
+        priority: a.important ? AudioPriority.userInteraction : AudioPriority.normalAnnouncement,
+      ));
+    }
+    if (next.bulunduDurumu == SearchStatus.found && prev?.bulunduDurumu != SearchStatus.found) {
+      unawaited(_haptics.triggerFound());
+    }
+    if (next.aktifAlgilamaKatmani == DetectorLayer.localVlm &&
+        prev?.aktifAlgilamaKatmani != DetectorLayer.localVlm &&
+        next.isSearching &&
+        !suppressed) {
+      unawaited(_haptics.triggerModeSwitch());
+    }
+  }
+
   // --- Kare akışları: aktif modun denetleyicisine dağıtılır ------------------
 
   void _onFrameAnalysis(FrameAnalysisResult analysis) {
@@ -769,14 +813,13 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
   }
 
-  /// "Çantamı bul" / "Anahtarımı bul": desteklenen eşyada Kayıp Eşya moduna
-  /// geçip aramayı başlatır; desteklenmeyende bunu açıkça söyler.
-  Future<void> _startLostItemSearch(
-    String item, {
-    required bool supported,
-  }) async {
-    if (!supported) {
-      final msg = LostItemCatalog.unsupportedMessage(item);
+  /// "Çantamı bul" / "Mavi kupa nerede?": aranabiliyorsa Kayıp Eşya moduna
+  /// geçip aramayı başlatır; aranamıyorsa (model yok, çevrimdışı) bunu
+  /// açıkça söyler.
+  Future<void> _startLostItemSearch(ItemQuery query) async {
+    final unavailable = _modes.lostItem.unavailableMessage(query);
+    if (unavailable != null) {
+      final msg = unavailable;
       if (mounted) _statusBanner = msg;
       if (widget.autoStartPlatformServices) {
         unawaited(_haptics.triggerError());
@@ -788,7 +831,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       }
       return;
     }
-    final capitalized = _modes.lostItem.beginSearch(item);
+    final capitalized = _modes.lostItem.beginSearch(query);
     if (_mode == AppMode.lostItem) {
       if (mounted) _statusBanner = capitalized;
       if (widget.autoStartPlatformServices) {
@@ -874,9 +917,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   /// Tek dokunuşla son anonsu veya aktif modun özetini tekrarlar (Bilal Flutter üst HUD butonu).
   Future<void> _repeatLastAnnouncement() async {
-    final text = _statusBanner.trim().isNotEmpty
-        ? _statusBanner
-        : _mode.spokenAnnouncement;
+    // Arama sürüyorsa son cümle değil, aramanın güncel durumu söylenir.
+    final searchStatus = _mode == AppMode.lostItem ? _modes.lostItem.repeat(DateTime.now()) : null;
+    if (searchStatus != null && mounted) _statusBanner = searchStatus;
+    final text = searchStatus ??
+        (_statusBanner.trim().isNotEmpty ? _statusBanner : _mode.spokenAnnouncement);
     if (widget.autoStartPlatformServices) {
       unawaited(_haptics.triggerModeSwitch());
       await _audioCoordinator.speak(
@@ -1109,8 +1154,21 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   Future<void> switchToMode(AppMode mode) => _switchToMode(mode);
 
   @override
-  Future<void> startLostItemSearch(String item, {required bool supported}) =>
-      _startLostItemSearch(item, supported: supported);
+  Future<void> startLostItemSearch(ItemQuery query) => _startLostItemSearch(query);
+
+  @override
+  Future<void> resumeLostItemSearch() async {
+    final query = _modes.lostItem.lastQuery;
+    if (query != null) return _startLostItemSearch(query);
+    const msg = 'Devam edecek bir arama yok. Ne aradığını söyle.';
+    if (mounted) _statusBanner = msg;
+    if (widget.autoStartPlatformServices) {
+      await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
+    }
+  }
+
+  @override
+  Future<void> repeatLastAnnouncement() => _repeatLastAnnouncement();
 
   @override
   String describeScene() => _modes.freeWalk.buildSummary();
@@ -1190,6 +1248,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     // Mod veya ekran durumu değişince yeniden çizilir.
     final mode = ref.watch(appModeProvider);
     final ui = ref.watch(homeUiProvider);
+    ref.listen<LostItemUiState>(lostItemControllerProvider, _onLostItemState);
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(

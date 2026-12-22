@@ -24,7 +24,4 @@ class LostItemCatalog {
       'Şu an $supportedListText arayabilirim. Ev eşyalarının çoğunu tanıyan model ve '
       'listede olmayan eşyalar için yerel akıllı tarama hazırlanıyor.';
 
-  /// Desteklenmeyen eşya istendiğinde söylenecek cümle.
-  static String unsupportedMessage(String item) =>
-      'Henüz $item tanıyamıyorum. Şimdilik $supportedListText bulabilirim.';
 }

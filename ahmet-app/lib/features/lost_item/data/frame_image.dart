@@ -15,12 +15,12 @@ class FrameImageConverter {
 
   /// Uzun kenarı en fazla [maxSide] olan RGB görüntü; desteklenmeyen biçimde `null`.
   static img.Image? toRgb(VisionFrame frame, {int maxSide = 512}) {
-    final img.Image? upright;
     if (frame.isJpeg) {
-      final decoded = img.decodeJpg(frame.jpegBytes!);
+      final bytes = frame.jpegBytes!;
+      if (bytes.isEmpty) return null;
+      final decoded = img.decodeJpg(bytes);
       if (decoded == null) return null;
-      upright = _rotate(_fit(decoded, maxSide), frame.rotation);
-      return upright;
+      return _rotate(_fit(decoded, maxSide), frame.rotation);
     }
     final planes = frame.yuvPlanes;
     if (planes == null || planes.isEmpty || frame.width <= 0 || frame.height <= 0) return null;

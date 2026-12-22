@@ -118,25 +118,39 @@ Ayarlar → Erişilebilirlik → TalkBack'i aç.
 
 ## 8. Kayıp eşya araması
 
-Masaya bir bardak (veya şişe, çanta, kutu) koy, 1–2 metreden dene.
+Masaya bir bardak (veya şişe, çanta, kutu) koy, 1–2 metreden dene. COCO
+modeli yüklenince kumanda, telefon, kitap da; VLM sunucusu bağlıyken anahtar,
+gözlük, şarj aleti, ilaç kutusu, kulaklık da aynı maddelerle denenir.
 
 - [ ] Uzun bas, "bardağımı bul" de: "Bardak arıyorum. Telefonu göğsünün önünde dik
       tut, yavaşça sağa sola çevir." deniyor; başka moddaysan Kayıp Eşya açılıyor.
-- [ ] Telefonu yavaşça çevir: bardak görününce "Bardak görüldü. Solda, biraz
-      aşağıda, … metre." deniyor; kısa titreşimler başlıyor.
-- [ ] Bardağa yaklaştıkça titreşimler sıklaşıyor (uzakta ~saniyede 1, çok yakında
-      saniyede 5–6).
-- [ ] Bardak ortada ve çok yakınken "Bardak tam önünde, çok yakın. Elini uzat."
-      deniyor ve arama bitiyor (titreşim duruyor).
-- [ ] Bardağı kameradan çıkar: "Bardak kayboldu. Telefonu yavaşça geri çevir."
+- [ ] Telefonu yavaşça çevir: bardak birkaç karede görülünce "Bardak görüldü.
+      Biraz sola, yaklaşık 1 metre." deniyor; kısa titreşim ve kulaklıkta yönü
+      gösteren bip başlıyor.
+- [ ] Konuşma seyrek: yön değişince en erken ~2 sn, değişmezse ~5–6 sn'de bir.
+      Arada yalnızca bip ve titreşim var.
+- [ ] Bardağa yaklaştıkça bip ve titreşim sıklaşıyor (2 m'de ~saniyede 1, kol
+      boyunda saniyede 6–7). Kulaklıkta bip bardağın olduğu taraftan geliyor.
+- [ ] Bardak ortada ve çok yakınken beklemeden "Bardak tam önünde, bir kol boyu
+      mesafede. Elini uzat." deniyor, belirgin uzun titreşim geliyor, arama bitiyor.
+- [ ] Bulduktan sonra başka eşyaya kendiliğinden geçmiyor; "aramaya devam et"
+      deyince aynı eşyayı yeniden arıyor.
+- [ ] Bardağı sağdan kameradan çıkar: "Az önce sağdaydı, telefonu biraz sağa çevir."
+- [ ] Arama sürerken "tekrar et" de (ya da üstteki Tekrarla düğmesi): güncel yön
+      ve mesafe hemen söyleniyor.
 - [ ] Bardak yokken ara, 30 sn bekle: "Bardak görünmedi. Başka bir yerde deneyelim."
+      (Modelde olmayan eşyalarda 45 sn.)
 - [ ] Arama sürerken "aramayı durdur" de: "Arama durduruldu." Arama yokken: "Şu an
       aranan bir eşya yok."
-- [ ] "Anahtarımı bul": henüz tanıyamadığını ve neleri bulabildiğini söylüyor.
+- [ ] VLM sunucusu yokken "anahtarımı bul": "Bu eşya çevrimdışı listede yok. Yerel
+      sunucu veya akıllı tarama bağlantısı sağlandığında arayabilirim."
+- [ ] "Mavi kupa nerede?": masada beyaz ve mavi bardak varken mavisine yönlendiriyor.
+- [ ] Sunucu bağlıyken bilgisayarın Wi-Fi'ını kes: uygulama donmuyor, bağlantının
+      koptuğunu bir kez söylüyor; modeldeki eşyada yerel modelle sürüyor.
+- [ ] Karanlık odada VLM araması: "var" demek yerine "Ortam çok karanlık…" uyarısı.
 - [ ] Arama sırasında önüne yakın bir engel çıkınca acil uyarı önce söyleniyor,
-      arama titreşimi o anda susuyor.
-- [ ] Her eşya için 10 denemede kaçında bulduğunu not al: çanta __ şişe __
-      bardak __ kutu __ (hedef: 10'da 8).
+      arama bip ve titreşimi o anda susuyor.
+- [ ] 10 denemelik karma setin sonucunu test kayıt modülüyle tut (hedef: 10'da 8).
 
 ## Otomatik testlerin kapsadıkları
 

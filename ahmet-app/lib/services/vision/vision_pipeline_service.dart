@@ -165,8 +165,13 @@ class VisionPipelineService implements SceneData {
     await _activeSource.stop();
   }
 
+  /// Kameradan son gelen kare (Kayıp Eşya VLM katmanı için).
+  VisionFrame? get latestFrame => _latestFrame;
+  VisionFrame? _latestFrame;
+
   void _handleFrame(VisionFrame frame) {
     final now = DateTime.now();
+    _latestFrame = frame;
 
     if (_activeMode.usesObstacleDetection) {
       _yoloService

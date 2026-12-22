@@ -10,8 +10,12 @@ import '../../core/models/sensor_reading.dart';
 import '../../services/audio/audio_coordinator.dart';
 import '../../services/audio/binaural_synthesizer.dart' show Earcon;
 import '../../services/audio/haptic_service.dart';
+import '../../services/vision/frame_source.dart';
 import '../../services/vision/ocr_vision_service.dart';
 import '../../services/vision/yolo_service.dart';
+import '../lost_item/application/lost_item_controller.dart';
+import '../lost_item/domain/distance_source.dart';
+import '../lost_item/domain/item_detector.dart';
 
 /// Mod denetleyicilerinin ekrana ve ortak geri bildirime eriştiği arayüz.
 ///
@@ -35,7 +39,18 @@ abstract interface class ModeHost {
 
   /// Titreşim + konuşma/sonar; konuşamazsa uyarının bekleme süresini geri alır.
   Future<void> dispatchAlert(ObstacleAlert alert);
+
+  /// Kayıp eşya aramasının seyreltilmiş özet durumu (Riverpod denetleyicisine).
+  void reportLostItem(LostItemSnapshot snapshot);
+
+  /// Kayıp eşya aramasının söyleyeceği tek seferlik cümle.
+  void announceLostItem(String text, {bool important = false});
+
+  /// Arama bitti / iptal: özet durum temizlenir.
+  void clearLostItem();
 }
+
+VisionFrame? _noFrame() => null;
 
 /// Mod denetleyicilerinin paylaştığı motorlar ve servisler.
 class ModeServices {
@@ -48,6 +63,9 @@ class ModeServices {
     required this.scene,
     required this.latestSensorReading,
     required this.currentAddress,
+    this.latestFrame = _noFrame,
+    this.vlmDetector,
+    this.tofSensor,
   });
 
   final DecisionEngine decisionEngine;
@@ -58,6 +76,15 @@ class ModeServices {
   final SceneData scene;
   final SensorReading? Function() latestSensorReading;
   final String? Function() currentAddress;
+
+  /// Kameradan son gelen kare (VLM ve renk süzgeci için).
+  final VisionFrame? Function() latestFrame;
+
+  /// Yerel ağdaki VLM katmanı (yoksa yalnızca cihaz içi model).
+  final ItemDetector? vlmDetector;
+
+  /// VL53L1X lazer mesafe sensörü (UUID'ler kesinleşince).
+  final DistanceSource? tofSensor;
 }
 
 /// Tek bir modun kare işleme ve özet davranışı.

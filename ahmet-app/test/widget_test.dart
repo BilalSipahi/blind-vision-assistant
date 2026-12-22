@@ -103,7 +103,7 @@ void main() {
       await tester.tapAt(const Offset(200, 300));
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Kayıp Eşya'), findsOneWidget);
-      expect(find.textContaining('aranabilir eşya yok'), findsOneWidget);
+      expect(find.textContaining('aranabilir eşya görmüyorum'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('mode_tab_freeWalk')));
       await tester.pumpAndSettle();
