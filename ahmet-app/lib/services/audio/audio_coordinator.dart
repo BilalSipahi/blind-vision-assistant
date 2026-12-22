@@ -20,8 +20,8 @@ enum AudioPriority {
   /// Normal nesne, OCR metin veya TL para anonsu (devam eden konuşmayı asla kesmez).
   normalAnnouncement(1),
 
-  /// < 100 cm acil engel uyarısı: devam eden normal anonsu keser,
-  /// başka bir acil uyarıyı ve kullanıcı etkileşimini kesmez.
+  /// < 100 cm acil engel uyarısı: devam eden normal anonsu ve kullanıcı
+  /// etkileşimi cevabını keser; başka bir acil uyarıyı kesmez.
   criticalObstacle(2),
 
   /// Kullanıcının doğrudan komutu (çift dokunma mod değişimi, Bas-Konuş cevabı, Harita).
@@ -39,9 +39,11 @@ enum AudioPriority {
 ///    3B sonar kesinlikle susturulur.
 /// 2. Aynı engel uyarısında hem konuşma hem sonar isteniyorsa **yalnızca konuşma** çalar.
 /// 3. Normal uyarılar (`normalAnnouncement`) devam eden hiçbir konuşmayı kesmez.
-/// 4. Acil uyarı (`criticalObstacle`) devam eden normal anonsu keser; başka bir acil
-///    uyarıyı kesmez. Art arda kesmeler `criticalInterruptCooldown` ile sınırlanır.
-/// 5. Kullanıcı etkileşimi (`userInteraction`) arka plan uyarıları tarafından bölünmez.
+/// 4. Acil uyarı (`criticalObstacle`) devam eden normal anonsu ve kullanıcı
+///    etkileşimi cevabını keser; başka bir acil uyarıyı kesmez. Art arda kesmeler
+///    `criticalInterruptCooldown` ile sınırlanır. Mikrofon dinlerken acil uyarı
+///    konuşulmaz (titreşim ve sonar sürer).
+/// 5. Kullanıcı etkileşimi (`userInteraction`) normal anonslar tarafından bölünmez.
 /// 6. Mikrofon kilidi yalnızca [beginListening] ile kapanır ve yalnızca [endListening]
 ///    ile (oturum başına bir kez) açılır; emniyet zamanlayıcısı kilidin asılı
 ///    kalmasını engeller.
@@ -251,12 +253,11 @@ class AudioCoordinator {
   }
 
   /// Devam eden konuşmayı acil uyarı kesebilir mi?
-  /// Yalnızca normal anons (veya daha düşüğü) çalıyorsa ve son acil kesmeden
-  /// bu yana [criticalInterruptCooldown] geçtiyse.
+  /// Çalan konuşma başka bir acil uyarı değilse (normal anons veya kullanıcı
+  /// etkileşimi cevabı) ve son acil kesmeden bu yana
+  /// [criticalInterruptCooldown] geçtiyse.
   bool get _canCriticalInterruptCurrentSpeech {
-    if (_activeSpeechPriority.weight >= AudioPriority.criticalObstacle.weight) {
-      return false;
-    }
+    if (_activeSpeechPriority == AudioPriority.criticalObstacle) return false;
     final last = _lastCriticalInterruptAt;
     return last == null ||
         _clock().difference(last) >= criticalInterruptCooldown;
@@ -273,9 +274,9 @@ class AudioCoordinator {
 
   /// Acil uyarı için ses kanalı meşgul mü?
   ///
-  /// Dinleme sürüyorsa, bir acil uyarı / kullanıcı etkileşimi konuşuluyorsa veya
-  /// acil kesme bekleme süresi dolmadıysa `true`. Normal anons sürerken `false`
-  /// döner, çünkü acil uyarı onu kesebilir.
+  /// Dinleme sürüyorsa, başka bir acil uyarı konuşuluyorsa veya acil kesme
+  /// bekleme süresi dolmadıysa `true`. Normal anons veya kullanıcı etkileşimi
+  /// cevabı sürerken `false` döner, çünkü acil uyarı onları kesebilir.
   bool get isCriticalSpeechBusy {
     if (_outputSuspended || _manualListeningLock) return true;
     if (!_isSpeechActiveCallback()) return false;
@@ -285,8 +286,8 @@ class AudioCoordinator {
   /// Tekil Türkçe konuşma isteği (öncelik kurallarına göre çakışmasız yürütülür).
   ///
   /// - Kullanıcı etkileşimi ([AudioPriority.userInteraction]) her konuşmayı keser.
-  /// - Acil uyarı ([AudioPriority.criticalObstacle]) yalnızca normal anonsu keser;
-  ///   başka bir acil uyarıyı veya kullanıcı etkileşimini kesmez.
+  /// - Acil uyarı ([AudioPriority.criticalObstacle]) normal anonsu ve kullanıcı
+  ///   etkileşimi cevabını keser; başka bir acil uyarıyı kesmez.
   /// - Normal anons hiçbir konuşmayı kesmez ve 350 ms nefes boşluğunu bekler.
   ///
   /// Konuşma kabul edildiyse (veya TTS yokken bip + titreşimle iletildiyse) `true`,

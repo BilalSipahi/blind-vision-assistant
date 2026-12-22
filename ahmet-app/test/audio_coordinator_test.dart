@@ -127,7 +127,7 @@ void main() {
       expect(audio.sonarCount, 1);
     });
 
-    test('normal anons normal anonsu kesmez; kullanıcı komutu keser; acil uyarı kullanıcı komutunu kesmez', () async {
+    test('normal anons normal anonsu kesmez; kullanıcı komutu keser; acil uyarı kullanıcı komutunu keser', () async {
       final audio = _FakeAudio();
       final coordinator = audio.build();
 
@@ -145,10 +145,35 @@ void main() {
       );
       expect(
         await coordinator.speak('Dikkat, önünde sandalye, 0.7 metre.', priority: AudioPriority.criticalObstacle),
-        isFalse,
+        isTrue,
       );
 
-      expect(audio.spoken, <String>['Önünde masa', 'Market modu devrede.']);
+      expect(audio.spoken, <String>[
+        'Önünde masa',
+        'Market modu devrede.',
+        'Dikkat, önünde sandalye, 0.7 metre.',
+      ]);
+      expect(audio.forceFlags.last, isTrue);
+      expect(coordinator.activeSpeechPriority, AudioPriority.criticalObstacle);
+    });
+
+    test('kullanıcı cevabını kesen acil uyarı bekleme süresine uyar; acil uyarıyı acil uyarı kesmez', () async {
+      final audio = _FakeAudio();
+      final coordinator = audio.build();
+
+      await coordinator.speak('Para modu devrede.', priority: AudioPriority.userInteraction);
+      expect(coordinator.isCriticalSpeechBusy, isFalse);
+      expect(
+        await coordinator.speak('Dikkat, önünde direk!', priority: AudioPriority.criticalObstacle),
+        isTrue,
+      );
+      // Çalan acil uyarıyı ikinci bir acil uyarı kesmez.
+      expect(coordinator.isCriticalSpeechBusy, isTrue);
+      expect(
+        await coordinator.speak('Dikkat, solda basamak!', priority: AudioPriority.criticalObstacle),
+        isFalse,
+      );
+      expect(audio.spoken.last, 'Dikkat, önünde direk!');
     });
   });
 
