@@ -26,6 +26,11 @@ Kurallar ve sınırlamalar:
   açılışta istenir; verilmezse sesli olarak açıklanır.
 - Ekran kilitliyken **ses tuşu Bas-Konuş çalışmaz** (tuş olayları kilit
   ekranındaki etkinliğe gelmez). Sesli komut için ekranı açmak gerekir.
+- Ekranı açık tutma: servis **çalışmıyorsa** (izin yok, sistem reddetti veya
+  kullanıcı bildirimden durdurdu) uygulama açıkken ekran kararmaz; aksi halde
+  ekran kararınca Android kamerayı kapatır ve kullanıcı fark etmez. Servis
+  çalışıyorsa ekran normal süresinde kararır: kamera sürer, cepteyken yanlış
+  dokunma ve pil tüketimi azalır.
 - Pil: arka planda kamera ve yapay zeka çalışmaya devam eder. Uzun yürüyüşlerde
   pil tüketimi gerçek cihazda ölçülmeli.
 - Durum: **Android cihazda henüz denenmedi.** `flutter build apk --debug` ile
@@ -55,6 +60,8 @@ Kurallar ve sınırlamalar:
   ```
 
 - Bildirim izni iOS'ta istenmez (ön plan servisi yok).
+- Uygulama açıkken ekran kararmaz (`isIdleTimerDisabled`), çünkü iOS'ta ekran
+  kilitlenince kamera durur. Cepte yanlış dokunma riski cihazda denenmeli.
 
 ## Mac'te ilk denemede kontrol edilecekler
 

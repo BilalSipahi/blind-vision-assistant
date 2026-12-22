@@ -36,7 +36,15 @@ class GuidanceForegroundService : Service() {
 
         @Volatile
         var isRunning: Boolean = false
-            private set
+            private set(value) {
+                if (field == value) return
+                field = value
+                onRunningChanged?.invoke(value)
+            }
+
+        /** Servis ön plana geçti / kapandı (ekranı açık tutma kararı için). */
+        @Volatile
+        var onRunningChanged: ((Boolean) -> Unit)? = null
 
         /** Kullanıcı bildirimdeki "Durdur" düğmesine bastığında çağrılır. */
         @Volatile

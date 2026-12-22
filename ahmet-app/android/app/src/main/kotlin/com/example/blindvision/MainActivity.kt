@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -63,6 +64,13 @@ class MainActivity : FlutterActivity() {
         GuidanceForegroundService.onStoppedByUser = {
             mainHandler.post { foregroundChannel.invokeMethod("onStoppedByUser", null) }
         }
+        // Ön plan servisi yokken ekran kararırsa Android kamerayı kapatır ve görme
+        // engelli kullanıcı bunu fark etmez: o durumda ekran açık tutulur. Servis
+        // çalışıyorsa ekran kapanabilir (cepte yanlış dokunma ve pil için daha iyi).
+        GuidanceForegroundService.onRunningChanged = { running ->
+            mainHandler.post { applyKeepScreenOn(!running) }
+        }
+        applyKeepScreenOn(!GuidanceForegroundService.isRunning)
         foregroundChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "start" -> result.success(
@@ -476,6 +484,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun applyKeepScreenOn(keepOn: Boolean) {
+        if (keepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        Log.i("OnPlanServisi", if (keepOn) "Ekran açık tutuluyor" else "Ekran kapanabilir (servis çalışıyor)")
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (volumeTriggerEnabled) {
             if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
@@ -539,6 +556,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         GuidanceForegroundService.onStoppedByUser = null
+        GuidanceForegroundService.onRunningChanged = null
         // Etkinlik kapanıyorsa (geri tuşu) kamerayı tutan servis de kapansın.
         if (isFinishing) GuidanceForegroundService.stop(applicationContext)
         bluetoothSppBridge?.stop()

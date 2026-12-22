@@ -14,12 +14,20 @@ Cihaz: ______  Android sürümü: ______  Tarih: ______  Deneyen: ______
 
 | Sıra | Mod | Titreşim | Sesli onay başı |
 |---|---|---|---|
-| 0 | Serbest Yürüyüş | 1 kısa darbe | "Serbest yürüyüş modu…" |
-| 1 | Kayıp Eşya | 2 kısa darbe | "Kayıp eşya modu…" |
-| 2 | Para ve Ödeme | 3 kısa darbe | "Para ve ödeme modu…" |
-| 3 | Market | 4 kısa darbe | "Market modu…" |
+| 0 | Serbest Yürüyüş | 1 darbe | "Serbest yürüyüş modu…" |
+| 1 | Kayıp Eşya | 2 darbe | "Kayıp eşya modu…" |
+| 2 | Para ve Ödeme | 3 darbe | "Para ve ödeme modu…" |
+| 3 | Market | 4 darbe | "Market modu…" |
 
-Hata titreşimi (iki kısa + bir uzun) mod titreşimlerinden ayırt edilebilmeli.
+Her darbe 0,2 sn, aralar 0,35 sn: darbeler ekrana bakmadan 1, 2, 3, 4 diye
+sayılabilmeli. Hata titreşimi (iki çok kısa + bir uzun) mod titreşimlerinden
+ayırt edilebilmeli.
+
+- [ ] Telefonun "dokunma geri bildirimi" ayarı kapalıyken de titreşim geliyor.
+- [ ] Ön plan servisi çalışırken (bildirim görünüyor) ekran normal süresinde
+      kararıyor ve uyarılar sürüyor.
+- [ ] Ön plan servisi yokken (bildirimden "Durdur" sonrası) uygulama açıkken
+      ekran kararmıyor.
 
 ## 1. Açılış
 

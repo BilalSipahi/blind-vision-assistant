@@ -38,6 +38,26 @@ void main() {
       expect(asStrings.contains(HapticService.errorPattern.join(',')), isFalse);
     });
 
+    test('mod titreşimleri sayılabilir: darbe en az 0,15 s, ara en az 0,3 s', () {
+      for (final mode in AppMode.values) {
+        final p = HapticService.patternForMode(mode);
+        for (var i = 1; i < p.length; i++) {
+          // Tek indisler darbe, çift indisler (0 hariç) ara.
+          if (i.isOdd) {
+            expect(p[i], greaterThanOrEqualTo(150), reason: '${mode.name} darbe');
+          } else {
+            expect(p[i], greaterThanOrEqualTo(300), reason: '${mode.name} ara');
+          }
+        }
+      }
+      // En uzun mod (Market, 4 darbe) 2 saniyeyi geçmez.
+      final longest = HapticService.patternForMode(AppMode.market)
+          .fold<int>(0, (a, b) => a + b);
+      expect(longest, lessThanOrEqualTo(2000));
+      // Hata titreşimi kısa darbelerle başlar; mod titreşimiyle karışmaz.
+      expect(HapticService.errorPattern[1], lessThan(HapticService.modePulseMs));
+    });
+
     test('her modun kısa sesi farklıdır ve hata sesi pes ve alçalandır', () {
       const synth = BinauralSynthesizer();
       final modeEarcons = <Earcon>[

@@ -49,11 +49,18 @@ class HapticService {
   /// Her moda ayrı titreşim örüntüsü: darbe sayısı = mod sırası + 1
   /// (Yürüyüş 1, Kayıp Eşya 2, Para 3, Market 4 kısa darbe).
   /// Kullanıcı ekrana bakmadan hangi modda olduğunu sayarak anlar.
+  /// Mod titreşiminde tek darbenin süresi. Kısa darbeler (60 ms) birbirine
+  /// karışıp sayılamıyordu; 0,2 s'lik darbeler 1, 2, 3, 4 diye sayılabilir.
+  static const int modePulseMs = 200;
+
+  /// Mod titreşiminde darbeler arası boşluk.
+  static const int modeGapMs = 350;
+
   static List<int> patternForMode(AppMode mode) {
     final pattern = <int>[0];
     for (var i = 0; i <= mode.index; i++) {
-      if (i > 0) pattern.add(90);
-      pattern.add(60);
+      if (i > 0) pattern.add(modeGapMs);
+      pattern.add(modePulseMs);
     }
     return pattern;
   }
