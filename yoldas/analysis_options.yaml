@@ -1,0 +1,6 @@
+# Dart analiz ayarları. Varsayılanlar yeterli.
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
