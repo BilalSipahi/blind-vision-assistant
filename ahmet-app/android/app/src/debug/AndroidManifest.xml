@@ -4,4 +4,8 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Kayıp eşya VLM katmanı: yerel ağdaki Ollama/llama.cpp sunucusu genelde
+         şifresiz http:// kullanır. Yalnızca debug derlemesinde izinli; release
+         derlemesinde https:// gerekir. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

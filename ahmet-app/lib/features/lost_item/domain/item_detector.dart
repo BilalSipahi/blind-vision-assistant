@@ -178,6 +178,7 @@ class ItemDetectionResult {
     this.qualityIssue,
     this.latency = Duration.zero,
     this.error,
+    this.pending = false,
   });
 
   final DetectorLayer layer;
@@ -190,6 +191,9 @@ class ItemDetectionResult {
   /// Ağ kopması, zaman aşımı, bozuk yanıt… (kullanıcıya söylenecek değil,
   /// kayıt ve geri dönüş kararı için).
   final String? error;
+
+  /// Yavaş katman (VLM) hâlâ cevap bekliyor; bu karede yeni bilgi yok.
+  final bool pending;
 
   ItemDetection? get best => detections.isEmpty ? null : detections.first;
   bool get failed => error != null;
