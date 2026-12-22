@@ -30,6 +30,9 @@ abstract interface class VoiceCommandActions {
   /// Süren kayıp eşya aramasını durdurur ve sonucu söyler.
   Future<void> stopLostItemSearch();
 
+  /// Açık olan mod ("Hangi moddayım?").
+  AppMode get currentMode;
+
   /// Serbest Yürüyüş'ün detaylı çevre tarifi.
   String describeScene();
 
@@ -203,6 +206,10 @@ class VoiceCommandHandler {
             supported: cmd.lostItemSupported,
           );
         }
+        return;
+
+      case VoiceCommandType.whichMode:
+        await _announce('Şu an ${actions.currentMode.title} modundasın.');
         return;
 
       case VoiceCommandType.stopLostItemSearch:

@@ -48,6 +48,8 @@ class _FakeActions implements VoiceCommandActions {
   @override
   Future<void> stopLostItemSearch() async => calls.add('stopSearch');
   @override
+  AppMode currentMode = AppMode.freeWalk;
+  @override
   String describeScene() => 'Önün açık.';
   @override
   void openDeveloperPanel() => calls.add('openDeveloperPanel');
@@ -204,6 +206,13 @@ void main() {
         'stopSearch',
         'runAudioTest',
       ]);
+    });
+
+    test('"hangi moddayım" açık modu söyler', () async {
+      actions.currentMode = AppMode.money;
+      await handler.handle('Hangi moddayım?');
+      expect(spoken.single, 'Şu an Para ve Ödeme modundasın.');
+      expect(actions.statuses.single, 'Şu an Para ve Ödeme modundasın.');
     });
 
     test('detaylı anlat Serbest Yürüyüş tarifini okur', () async {

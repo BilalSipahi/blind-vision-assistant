@@ -115,6 +115,11 @@ void main() {
       expect(cmd.targetMode, isNull);
     });
 
+    test('"markete git" de yol tarifi sayılır; "markete geç" mod değiştirir', () {
+      expect(VoiceCommandRouter.parse('Markete git').targetMode, isNull);
+      expect(VoiceCommandRouter.parse('Markete geç').targetMode, AppMode.market);
+    });
+
     test('detaylı anlat ve kayıp eşya araması (desteklenen / desteklenmeyen)', () {
       expect(
         VoiceCommandRouter.parse('Detaylı anlat').type,
@@ -183,6 +188,76 @@ void main() {
         VoiceCommandRouter.parse('Elimdeki ilacın son kullanma tarihi ne?').type,
         VoiceCommandType.askSceneAssistant,
       );
+    });
+  });
+
+  group('Komut düzeltmeleri (yoldas dalından)', () {
+    test('mod eş anlamlıları ve tek kelimelik mod adları', () {
+      const cases = <String, AppMode>{
+        'Markete geç': AppMode.market,
+        'alışveriş': AppMode.market,
+        'PARA': AppMode.money,
+        'parayı say': AppMode.money,
+        'ÖDEME': AppMode.money,
+        'ödeme modunu aç': AppMode.money,
+        'İLAÇ MODU': AppMode.market,
+        'İlaç moduna geç': AppMode.market,
+        'eşyamı kaybettim': AppMode.lostItem,
+      };
+      cases.forEach((spoken, mode) {
+        final cmd = VoiceCommandRouter.parse(spoken);
+        expect(cmd.type, VoiceCommandType.switchMode, reason: spoken);
+        expect(cmd.targetMode, mode, reason: spoken);
+      });
+    });
+
+    test('"nerede", "kaybettim" ve yalnızca eşya adı kayıp eşya aramasını açar', () {
+      const cases = <String, (String, bool)>{
+        'anahtarım nerede': ('anahtar', false),
+        'gözlüğüm nerde': ('gözlük', false),
+        'cüzdanımı kaybettim': ('cüzdan', false),
+        'telefonumu bulur musun': ('telefon', false),
+        'çantam nerede': ('çanta', true),
+        'şişem kayboldu': ('şişe', true),
+        'bardak': ('bardak', true),
+        'ŞİŞEMİ BUL': ('şişe', true),
+      };
+      cases.forEach((spoken, expected) {
+        final cmd = VoiceCommandRouter.parse(spoken);
+        expect(cmd.type, VoiceCommandType.findLostItem, reason: spoken);
+        expect(cmd.lostItem, expected.$1, reason: spoken);
+        expect(cmd.lostItemSupported, expected.$2, reason: spoken);
+      });
+    });
+
+    test('para ile başlayan başka kelimeler ve benzer sözler komut sanılmaz', () {
+      for (final spoken in <String>[
+        'paragraf',
+        'paraşüt',
+        'paralel park',
+        'bulut',
+        'Bulut var mı',
+        'merhaba',
+        'Sandalye nerede?',
+        'kapı nerede',
+      ]) {
+        expect(
+          VoiceCommandRouter.parse(spoken).type,
+          VoiceCommandType.askSceneAssistant,
+          reason: spoken,
+        );
+      }
+      expect(VoiceCommandRouter.parse('neredeyim').type, VoiceCommandType.readLocation);
+    });
+
+    test('"hangi moddayım" açık modu sorar', () {
+      for (final spoken in <String>['Hangi moddayım?', 'hangi mod açık', 'modum ne']) {
+        expect(
+          VoiceCommandRouter.parse(spoken).type,
+          VoiceCommandType.whichMode,
+          reason: spoken,
+        );
+      }
     });
   });
 }

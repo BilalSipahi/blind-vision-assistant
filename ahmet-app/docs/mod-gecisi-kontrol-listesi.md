@@ -57,6 +57,12 @@ Uzun bas, sonra söyle:
 - [ ] "Kayıp eşya modu" → Kayıp Eşya
 - [ ] "Para moduna geç" / "Ödeme modu" → Para ve Ödeme
 - [ ] "Market modu" / "Metin modu" / "İlaç modu" → Market
+- [ ] Tek kelime yetiyor: "Para", "Ödeme", "Alışveriş", "Markete geç".
+- [ ] "Beni en yakın markete götür" mod değiştirmiyor, yol tarifi açıyor.
+- [ ] "Hangi moddayım?" → "Şu an … modundasın."
+- [ ] "Paragraf", "paraşüt" gibi kelimeler para modunu açmıyor.
+- [ ] "Çantam nerede", "şişem kayboldu", yalnızca "bardak" → arama başlıyor;
+      "anahtarım nerede" → henüz tanıyamadığını söylüyor.
 - [ ] Anlaşılmayan komutta hata titreşimi ve "tekrar sorar mısın" geliyor.
 - [ ] Komut sonrası mikrofon serbest kalıyor (ikinci komut sorunsuz dinleniyor).
 
