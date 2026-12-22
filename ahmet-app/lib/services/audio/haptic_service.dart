@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:vibration/vibration.dart';
 
 import '../../core/models/app_mode.dart';
+import '../logging/app_logger.dart';
 
 /// Harici titreşim motoru yerine telefonun kendi haptik motorunu yöneten servis.
 /// Acil (< 1 m) çarpışma uyarısı, mod değişimi ve Bas-Konuş geri bildirimi sağlar.
@@ -13,7 +14,8 @@ class HapticService {
     if (_hasVibrator != null) return _hasVibrator!;
     try {
       _hasVibrator = await Vibration.hasVibrator();
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('Titreşim', '_canVibrate başarısız', e, st);
       _hasVibrator = false;
     }
     return _hasVibrator!;
@@ -36,7 +38,8 @@ class HapticService {
           intensities: <int>[0, 220, 0, 255],
         );
         return;
-      } catch (_) {
+      } catch (e, st) {
+        log.warning('Titreşim', 'triggerCriticalObstacle başarısız', e, st);
         // Fallback to Flutter HapticFeedback below.
       }
     }
@@ -74,7 +77,8 @@ class HapticService {
       try {
         await Vibration.vibrate(pattern: pattern);
         return;
-      } catch (_) {
+      } catch (e, st) {
+        log.warning('Titreşim', '_vibratePattern başarısız', e, st);
         // Aşağıdaki Flutter HapticFeedback yedeğine düş.
       }
     }
@@ -87,7 +91,9 @@ class HapticService {
       try {
         await Vibration.vibrate(duration: 45);
         return;
-      } catch (_) {}
+      } catch (e, st) {
+        log.warning('Titreşim', 'triggerModeSwitch başarısız', e, st);
+      }
     }
     await HapticFeedback.mediumImpact();
   }
@@ -98,7 +104,9 @@ class HapticService {
       try {
         await Vibration.vibrate(pattern: <int>[0, 35, 45, 35]);
         return;
-      } catch (_) {}
+      } catch (e, st) {
+        log.warning('Titreşim', 'triggerListeningStart başarısız', e, st);
+      }
     }
     await HapticFeedback.selectionClick();
   }
@@ -117,7 +125,9 @@ class HapticService {
           await Vibration.vibrate(duration: 150);
         }
         return;
-      } catch (_) {}
+      } catch (e, st) {
+        log.warning('Titreşim', 'triggerSpeechFallback başarısız', e, st);
+      }
     }
     await (critical
         ? HapticFeedback.heavyImpact()
@@ -130,7 +140,9 @@ class HapticService {
       try {
         await Vibration.vibrate(duration: 60);
         return;
-      } catch (_) {}
+      } catch (e, st) {
+        log.warning('Titreşim', 'triggerListeningStop başarısız', e, st);
+      }
     }
     await HapticFeedback.lightImpact();
   }

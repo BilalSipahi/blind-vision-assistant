@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:audio_session/audio_session.dart' as audio_session;
 import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter/foundation.dart';
 
 import '../../core/models/obstacle_alert.dart';
+import '../logging/app_logger.dart';
 import 'binaural_synthesizer.dart';
 
 /// Ses çıkış modu: Kulaklık bağlıyken tam 3B binaural sonar,
@@ -76,7 +76,8 @@ class SpatialAudioService {
         final updated = await session.getDevices(includeInputs: false);
         _updateOutputModeFromDevices(updated);
       });
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('3BSes', 'Ses oturumu yapılandırılamadı (varsayılan hoparlör modu)', e, st);
       // Test veya desteklenmeyen masaüstü platformlarda sessizce varsayılan modda kal.
     }
 
@@ -86,7 +87,9 @@ class SpatialAudioService {
       _playerCompleteSub = _player.onPlayerComplete.listen((_) {
         _isPlaying = false;
       });
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('3BSes', 'Ses çalar hazırlanamadı', e, st);
+    }
   }
 
   // ignore: experimental_member_use
@@ -158,7 +161,8 @@ class SpatialAudioService {
       Future<void>.delayed(const Duration(milliseconds: 160), () {
         _isPlaying = false;
       });
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('3BSes', 'playForAlert başarısız', e, st);
       _isPlaying = false;
     }
   }
@@ -168,7 +172,9 @@ class SpatialAudioService {
     _isPlaying = false;
     try {
       await _player.stop();
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('3BSes', 'stop başarısız', e, st);
+    }
   }
 
   /// Kısa arayüz sesini (earcon) çalar ve ses **tamamen bitince** döner.
@@ -187,7 +193,7 @@ class SpatialAudioService {
       await _player.play(BytesSource(wav), volume: 1.0);
       await Future<void>.delayed(waitFor);
     } catch (e) {
-      debugPrint('Earcon çalınamadı ($earcon): $e');
+      log.warning('3BSes', 'Earcon çalınamadı (${earcon.name})', e);
     } finally {
       _isPlaying = false;
     }
@@ -212,7 +218,8 @@ class SpatialAudioService {
       Future<void>.delayed(const Duration(milliseconds: 220), () {
         _isPlaying = false;
       });
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('3BSes', 'playTestCue başarısız', e, st);
       _isPlaying = false;
     }
   }
@@ -229,7 +236,9 @@ class SpatialAudioService {
       if (_isDisposed || !_isDropBeaconActive) return;
       try {
         await _player.play(BytesSource(beaconWav), volume: 1.0);
-      } catch (_) {}
+      } catch (e, st) {
+        log.warning('3BSes', 'playPulse başarısız', e, st);
+      }
     }
 
     await playPulse();
@@ -256,6 +265,8 @@ class SpatialAudioService {
     await _outputModeController.close();
     try {
       await _player.dispose();
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('3BSes', 'dispose başarısız', e, st);
+    }
   }
 }

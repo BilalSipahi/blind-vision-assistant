@@ -1,8 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-
 import '../../core/models/obstacle_alert.dart';
+import '../logging/app_logger.dart';
 import 'audio_types.dart';
 import 'binaural_synthesizer.dart' show Earcon;
 import 'haptic_service.dart';
@@ -88,7 +87,7 @@ class AudioCoordinator {
       onPlayEarcon: spatial.playEarcon,
       onSpeechUnavailable: (text, priority) async {
         final critical = priority == AudioPriority.criticalObstacle;
-        debugPrint('TTS yok, bip + titreşim yedeği çalınıyor: "$text"');
+        log.warning('Ses', 'TTS yok, bip + titreşim yedeği çalınıyor (${priority.name})');
         await Future.wait(<Future<void>>[
           spatial.playEarcon(
             critical ? Earcon.speechFallbackCritical : Earcon.speechFallback,
@@ -122,6 +121,7 @@ class AudioCoordinator {
   DateTime? _lastCriticalInterruptAt;
 
   bool _manualListeningLock = false;
+  bool _outputSuspended = false;
   int _listeningSession = 0;
   Timer? _listeningSafetyTimer;
 
@@ -130,6 +130,26 @@ class AudioCoordinator {
   void Function(int session, ListeningEndReason reason)? onListeningEnded;
 
   AudioPriority get activeSpeechPriority => _activeSpeechPriority;
+
+  /// Telefon çağrısı / sistem kesintisi nedeniyle tüm ses çıkışı askıda mı?
+  bool get isOutputSuspended => _outputSuspended;
+
+  /// Tüm ses çıkışını askıya alır (çağrı başladı). Askıdayken hiçbir konuşma,
+  /// sonar veya earcon çalmaz; karar motoru da bekleme sürelerini yakmaz.
+  Future<void> suspendOutput() async {
+    if (_outputSuspended) return;
+    _outputSuspended = true;
+    log.info('Ses', 'Ses çıkışı askıya alındı');
+    await silenceAll();
+  }
+
+  /// Askıdaki ses çıkışını yeniden açar (çağrı bitti).
+  void resumeOutput() {
+    if (!_outputSuspended) return;
+    _outputSuspended = false;
+    _lastSpeechEndedAt = null;
+    log.info('Ses', 'Ses çıkışı yeniden açıldı');
+  }
 
   /// Mikrofon kilidi şu anda kapalı mı (Bas-Konuş oturumu açık mı)?
   bool get isListening => _manualListeningLock;
@@ -199,7 +219,7 @@ class AudioCoordinator {
   /// Kısa arayüz sesini (mod değişimi, hata) çalar; sonar susturulur.
   /// Dinleme sürerken çalmaz (mikrofon kendi sesimizi duymasın).
   Future<void> playCue(Earcon earcon) async {
-    if (_manualListeningLock) return;
+    if (_manualListeningLock || _outputSuspended) return;
     await _stopSonarCallback();
     await _playEarcon(earcon);
   }
@@ -210,7 +230,7 @@ class AudioCoordinator {
     try {
       await play(earcon);
     } catch (e) {
-      debugPrint('Earcon çalınamadı ($earcon): $e');
+      log.warning('Ses', 'Earcon çalınamadı (${earcon.name})', e);
     }
   }
 
@@ -235,7 +255,10 @@ class AudioCoordinator {
   /// tamponunda meşgulse `true` döner. [DecisionEngine] bu sayede konuşulmayan
   /// bir uyarının bekleme süresini (cooldown) boşa yakmaz.
   bool get isSpeechBusy =>
-      _manualListeningLock || _isSpeechActiveCallback() || _isInPostSpeechGrace;
+      _outputSuspended ||
+      _manualListeningLock ||
+      _isSpeechActiveCallback() ||
+      _isInPostSpeechGrace;
 
   /// Acil uyarı için ses kanalı meşgul mü?
   ///
@@ -243,7 +266,7 @@ class AudioCoordinator {
   /// acil kesme bekleme süresi dolmadıysa `true`. Normal anons sürerken `false`
   /// döner, çünkü acil uyarı onu kesebilir.
   bool get isCriticalSpeechBusy {
-    if (_manualListeningLock) return true;
+    if (_outputSuspended || _manualListeningLock) return true;
     if (!_isSpeechActiveCallback()) return false;
     return !_canCriticalInterruptCurrentSpeech;
   }
@@ -263,6 +286,7 @@ class AudioCoordinator {
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
+    if (_outputSuspended) return false;
 
     // Mikrofon dinlerken sadece doğrudan kullanıcı geri bildirimi izinli
     if (_manualListeningLock && priority != AudioPriority.userInteraction) {
@@ -308,7 +332,7 @@ class AudioCoordinator {
         try {
           await fallback(trimmed, priority);
         } catch (e) {
-          debugPrint('TTS yedeği çalınamadı: $e');
+          log.error('Ses', 'TTS yedeği çalınamadı', e);
           return false;
         }
         // Mesaj bip + titreşimle iletildi; aynı uyarı her karede tekrar denenmesin.

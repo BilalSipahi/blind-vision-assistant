@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import '../logging/app_logger.dart';
 
 /// Ekrana bakmadan (eyes-free) kullanım için Android donanım tuşu dinleyicisi.
 ///
@@ -37,7 +38,9 @@ class HardwareKeyService {
         'setVolumeTriggerEnabled',
         <String, dynamic>{'enabled': enabled},
       );
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('DonanımTuş', 'setVolumeKeyTriggerEnabled başarısız', e, st);
+    }
   }
 
   Future<void> dispose() async {

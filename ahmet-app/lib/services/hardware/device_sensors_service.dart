@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import '../logging/app_logger.dart';
 
 /// Dahili telefon ivmeölçerinden gelen olaylar (Düşme Bulucu & Eline Alma).
 enum DeviceSensorEventType {
@@ -59,13 +60,17 @@ class DeviceSensorsService {
         },
         onError: (_) {},
       );
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('CihazSensör', 'start başarısız', e, st);
+    }
   }
 
   Future<void> acknowledgePickup() async {
     try {
       await _controlChannel.invokeMethod<void>('acknowledgePickup');
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('CihazSensör', 'acknowledgePickup başarısız', e, st);
+    }
   }
 
   Future<void> dispose() async {
@@ -73,7 +78,9 @@ class DeviceSensorsService {
     _sub = null;
     try {
       await _controlChannel.invokeMethod<void>('stop');
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('CihazSensör', 'dispose başarısız', e, st);
+    }
     await _eventController.close();
   }
 }

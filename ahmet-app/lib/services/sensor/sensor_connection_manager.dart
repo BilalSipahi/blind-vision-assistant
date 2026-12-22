@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../core/engines/ultrasonic_filter.dart';
 import '../../core/models/sensor_reading.dart';
 import 'sensor_connection_state.dart';
+import '../logging/app_logger.dart';
 
 /// ESP32 + JSN-SR04T sensörü için USB-OTG Kablolu Serial, Klasik Bluetooth SPP
 /// ve Simülasyon (Sensörsüz Telefon) kanallarını birbirinden bağımsız yöneten servis.
@@ -83,7 +84,9 @@ class SensorConnectionManager {
       await _controlChannel.invokeMethod<void>(
         enabled ? 'startUsb' : 'stopUsb',
       );
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('Sensör', 'setUsbEnabled başarısız', e, st);
+    }
   }
 
   /// Klasik Bluetooth SPP bağlantısını USB kablodan bağımsız açar/kapatır.
@@ -113,7 +116,9 @@ class SensorConnectionManager {
         enabled ? 'startBluetooth' : 'stopBluetooth',
         enabled ? <String, dynamic>{'deviceName': targetName} : null,
       );
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('Sensör', 'setBluetoothEnabled başarısız', e, st);
+    }
   }
 
   /// Donanım olmadan telefon üzerinde JSN-SR04T mesafe testi için Simülasyon modu.
@@ -254,7 +259,8 @@ class SensorConnectionManager {
       final list = await _controlChannel
           .invokeMethod<List<dynamic>>('listPairedBluetooth');
       return list?.map((e) => e.toString()).toList() ?? const <String>[];
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('Sensör', 'listPairedBluetoothDevices başarısız', e, st);
       return const <String>[];
     }
   }
@@ -265,7 +271,8 @@ class SensorConnectionManager {
       final list =
           await _controlChannel.invokeMethod<List<dynamic>>('listUsbDevices');
       return list?.map((e) => e.toString()).toList() ?? const <String>[];
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('Sensör', 'listConnectedUsbDevices başarısız', e, st);
       return const <String>[];
     }
   }
@@ -367,7 +374,9 @@ class SensorConnectionManager {
       try {
         await _controlChannel.invokeMethod<void>('stopUsb');
         await _controlChannel.invokeMethod<void>('stopBluetooth');
-      } catch (_) {}
+      } catch (e, st) {
+        log.warning('Sensör', 'dispose başarısız', e, st);
+      }
     }
     await _readingController.close();
     await _stateController.close();

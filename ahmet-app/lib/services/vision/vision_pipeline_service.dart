@@ -6,12 +6,15 @@ import 'package:flutter/services.dart';
 import '../../core/models/app_mode.dart';
 import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
+import '../logging/app_logger.dart';
 import 'ocr_vision_service.dart';
 import 'yolo_service.dart';
 
 /// Arka kamera akışını yönetip aktif [AppMode]'a göre YOLOv8n (~15 FPS)
 /// ve ML Kit OCR / TL Para tanıma motorlarını besleyen birleşik boru hattı.
 class VisionPipelineService {
+  static const String _tag = 'Kamera';
+
   VisionPipelineService({
     YoloService? yoloService,
     OcrVisionService? ocrService,
@@ -79,7 +82,8 @@ class VisionPipelineService {
       await controller.setFlashMode(enabled ? FlashMode.torch : FlashMode.off);
       _isTorchOn = enabled;
       return true;
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('Kamera', 'setTorchEnabled başarısız', e, st);
       return false;
     }
   }
@@ -87,7 +91,59 @@ class VisionPipelineService {
   /// Arka kamerayı hemen açar; Native Android Çift Yapay Zeka (YOLOv8n-OIV7 + MiDaS)
   /// motorlarını arka planda başlatarak önizlemenin hiç beklemeden görünmesini sağlar.
   Future<void> initialize() async {
-    unawaited(_initializeAiModels());
+    if (!_aiInitStarted) {
+      _aiInitStarted = true;
+      unawaited(_initializeAiModels());
+    }
+    await _initializeCamera();
+  }
+
+  bool _aiInitStarted = false;
+
+  /// Uygulama arka plana geçince kamerayı tamamen bırakır (Android kamera
+  /// erişimini arka planda geri alabilir). Denetleyici önce `null` yapılır ki
+  /// arayüz serbest bırakılmış denetleyiciyi çizmeye çalışmasın.
+  Future<void> suspendCamera() async {
+    final controller = _cameraController;
+    if (controller == null) return;
+    _cameraController = null;
+    _isStreaming = false;
+    _isTorchOn = false;
+    try {
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+    } catch (e, st) {
+      log.warning(_tag, 'Askıya alırken görüntü akışı durdurulamadı', e, st);
+    }
+    try {
+      await controller.dispose();
+    } catch (e, st) {
+      log.warning(_tag, 'Kamera denetleyicisi kapatılamadı', e, st);
+    }
+  }
+
+  /// Ön plana dönünce kamerayı gerekiyorsa sıfırdan kurar ve akışı başlatır.
+  /// Kamera çalışır durumdaysa `true` döner.
+  Future<bool> resumeCamera() async {
+    try {
+      if (isCameraReady) {
+        await startStream();
+      } else {
+        await initialize();
+      }
+      return isCameraReady;
+    } catch (e, st) {
+      log.error(_tag, 'Kamera yeniden başlatılamadı', e, st);
+      return false;
+    }
+  }
+
+  Future<void> _initializeCamera() async {
+    if (isCameraReady) {
+      await startStream();
+      return;
+    }
 
     final cameras = await availableCameras();
     if (cameras.isEmpty) {
@@ -99,25 +155,36 @@ class VisionPipelineService {
       orElse: () => cameras.first,
     );
 
-    _cameraController = CameraController(
+    final controller = CameraController(
       _rearCamera!,
       ResolutionPreset.high,
       enableAudio: false,
       imageFormatGroup: ImageFormatGroup.yuv420,
     );
-
-    await _cameraController!.initialize();
+    try {
+      await controller.initialize();
+    } catch (_) {
+      await controller.dispose();
+      rethrow;
+    }
+    _cameraController = controller;
 
     // Netlik ve sabit dikey piksel oranı için sürekli oto-odak, oto-pozlama ve dikey kilit
     try {
       await _cameraController!.lockCaptureOrientation(DeviceOrientation.portraitUp);
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('Kamera', 'Yön kilidi ayarlanamadı', e, st);
+    }
     try {
       await _cameraController!.setFocusMode(FocusMode.auto);
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('Kamera', 'Odak modu ayarlanamadı', e, st);
+    }
     try {
       await _cameraController!.setExposureMode(ExposureMode.auto);
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('Kamera', 'Pozlama modu ayarlanamadı', e, st);
+    }
 
     await startStream();
   }
@@ -132,6 +199,10 @@ class VisionPipelineService {
   Future<void> startStream() async {
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized || _isStreaming) {
+      return;
+    }
+    if (controller.value.isStreamingImages) {
+      _isStreaming = true;
       return;
     }
 
@@ -260,7 +331,8 @@ class VisionPipelineService {
       if (wasStreaming) {
         await startStream();
       }
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('Kamera', 'captureFreshSnapshotForQuestion başarısız', e, st);
       // Kare yakalama başarısız olursa son canlı akış verileri kullanılır.
       if (!_isStreaming) {
         await startStream();
@@ -288,7 +360,9 @@ class VisionPipelineService {
     _isStreaming = false;
     try {
       await controller.stopImageStream();
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('Kamera', 'stopStream başarısız', e, st);
+    }
   }
 
   Future<void> dispose() async {

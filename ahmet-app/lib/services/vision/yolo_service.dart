@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
 import 'yolo_nms.dart';
+import '../logging/app_logger.dart';
 
 /// Tek kamera karesi için Çift Yapay Zeka çıktısı:
 /// - [detections]: YOLOv8n-OIV7 (601 sınıf) tespitleri (+ her kutunun MiDaS derinliği)
@@ -59,7 +60,8 @@ class YoloService {
       );
       _isInitialized = ok ?? false;
       return _isInitialized;
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('YOLO', 'initialize başarısız', e, st);
       _isInitialized = false;
       return false;
     }
@@ -109,7 +111,8 @@ class YoloService {
         detections: detections,
         depthSummary: depthSummary,
       );
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('YOLO', 'detectCameraFrame başarısız', e, st);
       return null;
     } finally {
       _isBusy = false;
@@ -125,7 +128,8 @@ class YoloService {
         <String, dynamic>{'bytes': jpegBytes},
       );
       return YoloPostProcessor.parseNativePayload(raw);
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('YOLO', 'detectJpeg başarısız', e, st);
       return const <DetectionResult>[];
     }
   }
@@ -162,7 +166,8 @@ class YoloService {
         },
       );
       return YoloPostProcessor.parseNativePayload(raw);
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('YOLO', 'detectCurrencyFrame başarısız', e, st);
       return null;
     } finally {
       _isCurrencyBusy = false;
@@ -176,7 +181,8 @@ class YoloService {
         <String, dynamic>{'bytes': jpegBytes},
       );
       return YoloPostProcessor.parseNativePayload(raw);
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('YOLO', 'detectCurrencyJpeg başarısız', e, st);
       return const <DetectionResult>[];
     }
   }
@@ -185,6 +191,8 @@ class YoloService {
     _isInitialized = false;
     try {
       await _channel.invokeMethod<void>('dispose');
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('YOLO', 'dispose başarısız', e, st);
+    }
   }
 }

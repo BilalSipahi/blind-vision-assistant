@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+import '../logging/app_logger.dart';
 import 'audio_types.dart';
 
 /// Türkçe Metinden Sese (TTS) ve Bas-Konuş Sesten Metne (STT) servisi.
@@ -22,6 +22,8 @@ class VoiceAssistantService {
     this.onSpeechFinished,
   })  : _tts = tts ?? FlutterTts(),
         _stt = stt ?? SpeechToText();
+
+  static const String _tag = 'Konuşma';
 
   final FlutterTts _tts;
   final SpeechToText _stt;
@@ -66,12 +68,12 @@ class VoiceAssistantService {
       try {
         await _tts.setQueueMode(0); // QUEUE_FLUSH: asla eski cümleyi arkaya dizme
       } catch (e) {
-        debugPrint('TTS kuyruk modu ayarlanamadı: $e');
+        log.warning(_tag, 'TTS kuyruk modu ayarlanamadı', e);
       }
       try {
         await _tts.awaitSpeakCompletion(false);
       } catch (e) {
-        debugPrint('TTS bekleme modu ayarlanamadı: $e');
+        log.warning(_tag, 'TTS bekleme modu ayarlanamadı', e);
       }
 
       _tts.setStartHandler(() {
@@ -84,20 +86,20 @@ class VoiceAssistantService {
       // durumu [stopSpeaking] zaten sıfırlar.
       _tts.setCancelHandler(() {});
       _tts.setErrorHandler((message) {
-        debugPrint('TTS hata verdi: $message');
+        log.warning(_tag, 'TTS hata verdi', message);
         _markSpeechDone();
       });
 
       _ttsInitialized = true;
     } catch (e) {
-      debugPrint('TTS başlatılamadı: $e');
+      log.warning(_tag, 'TTS başlatılamadı', e);
       _ttsInitialized = false;
     }
 
     try {
       _sttAvailable = await _initializeStt();
     } catch (e) {
-      debugPrint('Konuşma tanıma başlatılamadı: $e');
+      log.warning(_tag, 'Konuşma tanıma başlatılamadı', e);
       _sttAvailable = false;
     }
   }
@@ -145,13 +147,13 @@ class VoiceAssistantService {
       final result = await _tts.speak(trimmed);
       // flutter_tts başarıda 1 döner; 0 metnin motor tarafından reddedildiği anlamına gelir.
       if (result == 0) {
-        debugPrint('TTS metni reddetti: "$trimmed"');
+        log.warning(_tag, 'TTS metni reddetti (${trimmed.length} karakter)');
         _markSpeechDone();
         return SpeakOutcome.unavailable;
       }
       return SpeakOutcome.started;
     } catch (e) {
-      debugPrint('TTS konuşamadı: $e');
+      log.warning(_tag, 'TTS konuşamadı', e);
       _markSpeechDone();
       return SpeakOutcome.unavailable;
     }
@@ -167,7 +169,7 @@ class VoiceAssistantService {
     try {
       await _tts.stop();
     } catch (e) {
-      debugPrint('TTS durdurulamadı: $e');
+      log.warning(_tag, 'TTS durdurulamadı', e);
     }
     _isSpeaking = false;
   }
@@ -189,7 +191,7 @@ class VoiceAssistantService {
       try {
         _sttAvailable = await _initializeStt();
       } catch (e) {
-        debugPrint('Konuşma tanıma yeniden başlatılamadı: $e');
+        log.warning(_tag, 'Konuşma tanıma yeniden başlatılamadı', e);
         _sttAvailable = false;
       }
     }
@@ -228,7 +230,7 @@ class VoiceAssistantService {
       );
       return true;
     } catch (e) {
-      debugPrint('Dinleme başlatılamadı: $e');
+      log.warning(_tag, 'Dinleme başlatılamadı', e);
       _closeListeningSession();
       return false;
     }
@@ -244,7 +246,7 @@ class VoiceAssistantService {
     try {
       await _stt.stop();
     } catch (e) {
-      debugPrint('Dinleme durdurulamadı: $e');
+      log.warning(_tag, 'Dinleme durdurulamadı', e);
       _finishListening(_reasonForWords(_lastHeardWords));
       return true;
     }
@@ -260,7 +262,7 @@ class VoiceAssistantService {
     try {
       await _stt.cancel();
     } catch (e) {
-      debugPrint('Dinleme iptal edilemedi: $e');
+      log.warning(_tag, 'Dinleme iptal edilemedi', e);
     }
   }
 
@@ -276,7 +278,7 @@ class VoiceAssistantService {
 
   void _handleSttError(SpeechRecognitionError error) {
     if (!_listenSessionOpen) return;
-    debugPrint('Konuşma tanıma hatası: ${error.errorMsg} (kalıcı: ${error.permanent})');
+    log.warning(_tag, 'Konuşma tanıma hatası: ${error.errorMsg} (kalıcı: ${error.permanent})');
     final isSilence = error.errorMsg == 'error_no_match' ||
         error.errorMsg == 'error_speech_timeout';
     if (_lastHeardWords.isNotEmpty) {
@@ -310,7 +312,7 @@ class VoiceAssistantService {
               : ListeningEndReason.timeout);
       _finishListening(reason);
       unawaited(_stt.cancel().catchError((Object e) {
-        debugPrint('Zaman aşımında dinleme iptal edilemedi: $e');
+        log.warning(_tag, 'Zaman aşımında dinleme iptal edilemedi', e);
       }));
     });
   }

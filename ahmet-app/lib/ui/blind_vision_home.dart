@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:camera/camera.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../core/engines/currency_parser.dart';
 import '../core/engines/decision_engine.dart';
@@ -16,6 +15,7 @@ import '../core/models/detection_result.dart';
 import '../core/models/obstacle_alert.dart';
 import '../core/models/sensor_reading.dart';
 import '../services/audio/audio_coordinator.dart';
+import '../services/audio/audio_interruption_service.dart';
 import '../services/audio/binaural_synthesizer.dart' show Earcon;
 import '../services/audio/haptic_service.dart';
 import '../services/audio/spatial_audio_service.dart';
@@ -23,6 +23,8 @@ import '../services/audio/voice_assistant_service.dart';
 import '../services/hardware/device_sensors_service.dart';
 import '../services/hardware/hardware_key_service.dart';
 import '../services/location/location_navigation_service.dart';
+import '../services/logging/app_logger.dart';
+import '../services/permissions/permission_service.dart';
 import '../services/sensor/sensor_connection_manager.dart';
 import '../services/sensor/sensor_connection_state.dart';
 import '../services/vision/ocr_vision_service.dart';
@@ -77,6 +79,14 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     enablePlatformChannels: widget.autoStartPlatformServices,
   );
   final VisionPipelineService _visionPipeline = VisionPipelineService();
+  final PermissionService _permissions = PermissionService();
+  final AudioInterruptionService _audioInterruptions = AudioInterruptionService();
+
+  static const String _tag = 'AnaEkran';
+
+  /// Kamera izni yok veya kamera açılamadı; geri dönüşte yeniden denenir.
+  bool _cameraUnavailable = false;
+  bool _isRecoveringAfterResume = false;
 
   AppMode _mode = AppMode.freeWalk;
   List<DetectionResult> _detections = const <DetectionResult>[];
@@ -174,58 +184,170 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   }
 
   Future<void> _bootstrapAllSystems() async {
-    await _requestCorePermissions();
+    final permissionIssues = await _permissions.requestAll();
 
     await _spatialAudio.initialize();
     await _voiceAssistant.initialize();
     _hardwareKeys.initialize();
     _deviceSensors.start();
     _sensorManager.initialize();
+    _wireAudioInterruptions();
+    unawaited(_audioInterruptions.start());
 
     // Sıfır ayarlı tak-çalıştır ESP32 otomatik bağlantısı (donanım yoksa sessizce kamera modunda kalır)
     unawaited(_sensorManager.autoConnectIfAvailable(silentIfNone: true));
 
-    // GPS konum izni ile adres bilgisini arka planda hemen aç
-    unawaited(_locationService.startTracking());
-
-    try {
-      await _visionPipeline.initialize();
-      if (mounted) {
-        setState(() {
-          _cameraError = null;
-          _statusBanner = _visionPipeline.isYoloReady
-              ? 'Yapay zeka aktif — çevre taranıyor.'
-              : 'Kamera hazır. Yapay zeka motoru başlatılıyor...';
-        });
-      }
-      await _audioCoordinator.speak(
-        'BlindVision hazır. ${_mode.spokenAnnouncement} Mod değiştirmek için sağa veya sola kaydır. Konuşmak için ekrana uzun bas veya ses kısma tuşuna bas. Yardım için yardım de.',
-        priority: AudioPriority.userInteraction,
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _cameraError = 'Kamera başlatılamadı: $e';
-          _statusBanner = 'Kamera izni gerekli veya kamera bulunamadı.';
-        });
-      }
-      await _audioCoordinator.speak(
-        'Kamera başlatılamadı. Lütfen kamera iznini kontrol edin.',
-        priority: AudioPriority.userInteraction,
-      );
+    final locationDenied =
+        permissionIssues.any((i) => i.permission == AppPermission.location);
+    if (!locationDenied) {
+      // GPS konum izni ile adres bilgisini arka planda hemen aç
+      unawaited(_locationService.startTracking());
     }
+
+    final cameraDenied =
+        permissionIssues.any((i) => i.permission == AppPermission.camera);
+    String? cameraFailure;
+    if (!cameraDenied) {
+      try {
+        await _visionPipeline.initialize();
+      } catch (e, st) {
+        log.error(_tag, 'Kamera başlatılamadı', e, st);
+        cameraFailure =
+            'Kamera açılamadı. Başka bir uygulama kamerayı kullanıyor olabilir; onu kapatıp BlindVision\'a geri dön.';
+      }
+    }
+    _cameraUnavailable = cameraDenied || cameraFailure != null;
+
+    if (mounted) {
+      setState(() {
+        _cameraError = _cameraUnavailable
+            ? (cameraFailure ?? 'Kamera izni verilmedi.')
+            : null;
+        _statusBanner = _cameraUnavailable
+            ? (cameraFailure ?? 'Kamera izni gerekli.')
+            : (_visionPipeline.isYoloReady
+                ? 'Yapay zeka aktif — çevre taranıyor.'
+                : 'Kamera hazır. Yapay zeka motoru başlatılıyor...');
+      });
+    }
+
+    final permissionText = PermissionService.spokenSummary(permissionIssues);
+    final greeting = StringBuffer('BlindVision hazır. ');
+    if (!_cameraUnavailable) {
+      greeting.write(
+        '${_mode.spokenAnnouncement} Mod değiştirmek için sağa veya sola kaydır. '
+        'Konuşmak için ekrana uzun bas veya ses kısma tuşuna bas. Yardım için yardım de.',
+      );
+    } else if (cameraFailure != null) {
+      greeting.write(cameraFailure);
+    }
+    if (permissionText != null) greeting.write(' $permissionText');
+    await _audioCoordinator.speak(
+      greeting.toString(),
+      priority: AudioPriority.userInteraction,
+    );
+    if (permissionIssues.any((i) => i.permission.critical)) {
+      unawaited(_haptics.triggerError());
+    }
+
+    // Kamera veya mikrofon kalıcı olarak reddedildiyse ayarları bir kez aç.
+    await _permissions.openSettingsForCriticalIfNeeded(permissionIssues);
   }
 
-  Future<void> _requestCorePermissions() async {
+  /// Çağrı / sistem kesintisi: ses hattını askıya al, bitince devam et.
+  void _wireAudioInterruptions() {
+    _subs.add(
+      _audioInterruptions.changes.listen((change) {
+        unawaited(_onAudioInterruption(change));
+      }),
+    );
+    _subs.add(
+      _audioInterruptions.becameNoisy.listen((_) {
+        unawaited(
+          _audioCoordinator.speak(
+            'Kulaklık çıkarıldı, sesler hoparlörden gelecek.',
+            priority: AudioPriority.userInteraction,
+          ),
+        );
+      }),
+    );
+  }
+
+  Future<void> _onAudioInterruption(AudioInterruptionChange change) async {
+    if (change.suspended) {
+      await _voiceAssistant.cancelListening();
+      await _audioCoordinator.suspendOutput();
+      if (mounted) {
+        setState(() => _statusBanner = change.reason == AudioSuspendReason.phoneCall
+            ? 'Telefon görüşmesi sürüyor — sesli rehberlik duraklatıldı.'
+            : 'Ses başka bir uygulama tarafından kesildi — rehberlik duraklatıldı.');
+      }
+      return;
+    }
+    _audioCoordinator.resumeOutput();
+    const msg = 'Sesli rehberlik devam ediyor.';
+    if (mounted) setState(() => _statusBanner = msg);
+    await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
+  }
+
+  /// Uygulama ön plana dönünce izinleri ve kamerayı yeniden denetler;
+  /// izin ayarlardan sonradan verildiyse kamerayı sıfırdan kurar.
+  Future<void> _recoverAfterResume() async {
+    if (_isRecoveringAfterResume) return;
+    _isRecoveringAfterResume = true;
     try {
-      await <Permission>[
-        Permission.camera,
-        Permission.microphone,
-        Permission.locationWhenInUse,
-        Permission.bluetoothConnect,
-        Permission.bluetoothScan,
-      ].request();
-    } catch (_) {}
+      _audioInterruptions.resumePolling();
+      final issues = await _permissions.checkAll();
+      final cameraDenied =
+          issues.any((i) => i.permission == AppPermission.camera);
+
+      if (cameraDenied) {
+        _cameraUnavailable = true;
+        final issue = issues.firstWhere((i) => i.permission == AppPermission.camera);
+        if (mounted) {
+          setState(() {
+            _cameraError = 'Kamera izni verilmedi.';
+            _statusBanner = issue.spokenProblem;
+          });
+        }
+        await _audioCoordinator.speak(
+          issue.spokenMessage,
+          priority: AudioPriority.userInteraction,
+        );
+        return;
+      }
+
+      final wasUnavailable = _cameraUnavailable;
+      final ok = await _visionPipeline.resumeCamera();
+      _cameraUnavailable = !ok;
+      if (!mounted) return;
+      setState(() {
+        _isTorchOn = _visionPipeline.isTorchOn;
+        _cameraError = ok ? null : 'Kamera yeniden açılamadı.';
+        if (!ok) {
+          _statusBanner = 'Kamera yeniden açılamadı.';
+        } else if (wasUnavailable) {
+          _statusBanner = 'Kamera açıldı.';
+        }
+      });
+      if (!ok) {
+        unawaited(_haptics.triggerError());
+        await _audioCoordinator.speak(
+          'Kamera yeniden açılamadı. Uygulamayı kapatıp tekrar açmayı dene.',
+          priority: AudioPriority.userInteraction,
+        );
+      } else if (wasUnavailable) {
+        await _audioCoordinator.speak(
+          'Kamera açıldı. ${_mode.spokenAnnouncement}',
+          priority: AudioPriority.userInteraction,
+        );
+      }
+      if (!issues.any((i) => i.permission == AppPermission.location)) {
+        unawaited(_locationService.startTracking());
+      }
+    } finally {
+      _isRecoveringAfterResume = false;
+    }
   }
 
   void _onFrameAnalysis(FrameAnalysisResult analysis) {
@@ -938,6 +1060,18 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
     if (!widget.autoStartPlatformServices) return;
 
+    if (_audioCoordinator.isOutputSuspended) {
+      // Görüşme sürerken mikrofon açılmaz; titreşimle bildir.
+      unawaited(_haptics.triggerError());
+      if (mounted) {
+        setState(() {
+          _isListening = false;
+          _statusBanner = 'Görüşme sürerken sesli komut kullanılamaz.';
+        });
+      }
+      return;
+    }
+
     final session = await _audioCoordinator.beginListening();
     _listeningSession = session;
     unawaited(_haptics.triggerListeningStart());
@@ -1173,6 +1307,21 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         }
         return;
 
+      case VoiceCommandType.openAppSettings:
+        await _audioCoordinator.speak(
+          'Uygulama ayarlarını açıyorum. İzinler bölümünden gerekli izinleri aç, sonra BlindVision\'a geri dön.',
+          priority: AudioPriority.userInteraction,
+        );
+        final opened = await _permissions.openSettings();
+        if (!opened) {
+          unawaited(_haptics.triggerError());
+          await _audioCoordinator.speak(
+            'Ayarlar açılamadı. Telefon ayarlarından uygulamalar, BlindVision, izinler yolunu izle.',
+            priority: AudioPriority.userInteraction,
+          );
+        }
+        return;
+
       case VoiceCommandType.openDeveloperPanel:
         _openHardwareSheet();
         return;
@@ -1298,9 +1447,13 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       // Arka plana geçerken açık dinleme oturumunu kapat; kilit asılı kalmasın.
       unawaited(_voiceAssistant.cancelListening());
       _audioCoordinator.silenceAll();
-      _visionPipeline.stopStream();
+      _audioInterruptions.pausePolling();
+      // Denetleyici eşzamanlı olarak bırakılır; önizleme hemen yeniden çizilsin.
+      final suspended = _visionPipeline.suspendCamera();
+      if (mounted) setState(() {});
+      unawaited(suspended);
     } else if (state == AppLifecycleState.resumed) {
-      _visionPipeline.startStream();
+      unawaited(_recoverAfterResume());
     }
   }
 
@@ -1314,6 +1467,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     _deviceSensors.dispose();
     _visionPipeline.dispose();
     _audioCoordinator.dispose();
+    _audioInterruptions.dispose();
     _spatialAudio.dispose();
     _voiceAssistant.dispose();
     _hardwareKeys.dispose();

@@ -7,6 +7,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 
 import '../../core/engines/currency_parser.dart';
 import '../../core/engines/text_cleaner.dart';
+import '../logging/app_logger.dart';
 
 /// Tek kare OCR çıktısı (ham metin, temizlenmiş odak metni, varsa SKT ve TL banknot).
 class OcrScanResult {
@@ -66,7 +67,8 @@ class OcrVisionService {
         frameWidth: image.width.toDouble(),
         frameHeight: image.height.toDouble(),
       );
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('OCR', 'processCameraImage başarısız', e, st);
       return null;
     } finally {
       _isBusy = false;
@@ -79,7 +81,8 @@ class OcrVisionService {
       final inputImage = InputImage.fromFilePath(filePath);
       final recognized = await _recognizer.processImage(inputImage);
       return _buildScanResult(recognized, frameWidth: 640, frameHeight: 640);
-    } catch (_) {
+    } catch (e, st) {
+      log.warning('OCR', 'processImageFilePath başarısız', e, st);
       return null;
     }
   }
@@ -214,6 +217,8 @@ class OcrVisionService {
   Future<void> dispose() async {
     try {
       await _recognizer.close();
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('OCR', 'dispose başarısız', e, st);
+    }
   }
 }

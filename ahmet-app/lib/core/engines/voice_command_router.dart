@@ -27,6 +27,7 @@ enum VoiceCommandType {
   torchOff,
   torchDecline,
   openDeveloperPanel,
+  openAppSettings,
   openMapPanel,
   readHelp,
   askSceneAssistant,
@@ -174,7 +175,18 @@ class VoiceCommandRouter {
       );
     }
 
-    // 5. Gizli Refakatçi / Geliştirici Panelleri (yalnızca açıkça istenirse)
+    // 5a. Telefonun uygulama ayarları (izinleri açmak için)
+    if (q.contains('ayarlari ac') ||
+        q.contains('izinleri ac') ||
+        q.contains('izin ayar') ||
+        q.contains('uygulama ayar')) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.openAppSettings,
+        originalText: trimmed,
+      );
+    }
+
+    // 5b. Gizli Refakatçi / Geliştirici Panelleri (yalnızca açıkça istenirse)
     if (q.contains('gelistirici panel') || q.contains('ayar panel')) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.openDeveloperPanel,

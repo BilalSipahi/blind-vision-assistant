@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../logging/app_logger.dart';
 
 /// Kullanıcının anlık GPS konumu ve Türkçe ters-coğrafi kodlama (sokak/ilçe) özeti.
 class LocationSnapshot {
@@ -155,7 +156,9 @@ class LocationNavigationService {
           _emit(_snapshot.copyWith(address: formatted));
         }
       }
-    } catch (_) {}
+    } catch (e, st) {
+      log.warning('Konum', '_onPositionUpdate başarısız', e, st);
+    }
   }
 
   /// Placemark verisinden doğal Türkçe sokak/mahalle/ilçe cümlesi oluşturur.

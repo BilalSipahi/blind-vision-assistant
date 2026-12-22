@@ -1,9 +1,24 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'services/logging/app_logger.dart';
 import 'ui/blind_vision_home.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppLogger.initializeFileLogging();
+
+  // Yakalanmamış hiçbir hata sessiz kalmasın: hepsi kayda düşer.
+  FlutterError.onError = (details) {
+    log.error('Flutter', 'Yakalanmamış arayüz hatası', details.exception, details.stack);
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    log.error('Uygulama', 'Yakalanmamış eşzamansız hata', error, stack);
+    return true;
+  };
+
+  log.info('Uygulama', 'BlindVision başlatıldı');
   runApp(const BlindVisionApp());
 }
 
