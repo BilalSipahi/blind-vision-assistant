@@ -37,22 +37,30 @@ class ObjectFinderEngine {
   final Duration hintCooldown;
 
   String? _targetTurkishLabel;
+  Set<String> _matchLabels = const <String>{};
   DateTime? _lastHintAt;
 
   bool get isActive => _targetTurkishLabel != null;
   String? get activeTarget => _targetTurkishLabel;
 
   /// Aranacak Türkçe nesne adını (ör. `'kapı'`, `'sandalye'`, `'şişe'`) kilitler.
-  void setTarget(String turkishLabel) {
+  /// [matchLabels] verilirse bu etiketlerden herhangi biri de hedef sayılır
+  /// (ör. `'çanta'` için `'sırt çantası'`, `'el çantası'`).
+  void setTarget(String turkishLabel, {Set<String>? matchLabels}) {
     final normalized = turkishLabel.trim().toLowerCase();
     if (normalized.isEmpty) return;
     _targetTurkishLabel = normalized;
+    _matchLabels = <String>{
+      normalized,
+      ...?matchLabels?.map((l) => l.toLowerCase()),
+    };
     _lastHintAt = null;
   }
 
   /// Aktif aramayı sonlandırır.
   void clearTarget() {
     _targetTurkishLabel = null;
+    _matchLabels = const <String>{};
     _lastHintAt = null;
   }
 
@@ -69,7 +77,7 @@ class ObjectFinderEngine {
     final currentTime = now ?? DateTime.now();
     final matches = detections.where((d) {
       final mapped = _decisionEngine.getDisplayLabel(d.label)?.toLowerCase();
-      return mapped == target;
+      return mapped != null && _matchLabels.contains(mapped);
     }).toList();
 
     if (matches.isEmpty) {

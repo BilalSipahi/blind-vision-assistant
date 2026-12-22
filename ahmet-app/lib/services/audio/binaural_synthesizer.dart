@@ -16,6 +16,21 @@ enum Earcon {
 
   /// TTS çalışmıyor, ACİL uyarı: üç hızlı tiz bip.
   speechFallbackCritical,
+
+  /// Serbest Yürüyüş moduna geçildi: 1 nota.
+  modeFreeWalk,
+
+  /// Kayıp Eşya moduna geçildi: 2 nota.
+  modeLostItem,
+
+  /// Para ve Ödeme moduna geçildi: 3 nota.
+  modeMoney,
+
+  /// Market moduna geçildi: 4 nota.
+  modeMarket,
+
+  /// Hata / anlaşılmayan komut: alçalan pes iki nota.
+  error,
 }
 
 /// Kablolu ve standart stereo kulaklıklar için gerçek zamanlı 3B Binaural
@@ -222,7 +237,29 @@ class BinauralSynthesizer {
           (hz: 0.0, ms: 50),
           (hz: 1450.0, ms: 70),
         ];
+      case Earcon.modeFreeWalk:
+        return _modeMotif(1);
+      case Earcon.modeLostItem:
+        return _modeMotif(2);
+      case Earcon.modeMoney:
+        return _modeMotif(3);
+      case Earcon.modeMarket:
+        return _modeMotif(4);
+      case Earcon.error:
+        return const [(hz: 440.0, ms: 110), (hz: 0.0, ms: 30), (hz: 311.0, ms: 170)];
     }
+  }
+
+  // Mod motifi: nota sayısı = mod sırası + 1, her nota bir öncekinden tiz (do-mi-sol-do).
+  static const List<double> _modeScale = <double>[523.25, 659.25, 783.99, 1046.5];
+
+  List<({double hz, int ms})> _modeMotif(int notes) {
+    final tones = <({double hz, int ms})>[];
+    for (var i = 0; i < notes; i++) {
+      if (i > 0) tones.add((hz: 0.0, ms: 30));
+      tones.add((hz: _modeScale[i], ms: 70));
+    }
+    return tones;
   }
 
   /// Earcon'un toplam çalma süresi.

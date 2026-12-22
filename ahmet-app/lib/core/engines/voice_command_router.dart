@@ -1,5 +1,6 @@
 import '../../services/location/location_navigation_service.dart';
 import '../models/app_mode.dart';
+import 'lost_item_catalog.dart';
 
 /// %100 Gözsüz (Eyes-Free) kullanım için tüm uygulama işlevlerini görsel menüye
 /// gerek kalmadan yöneten merkezi Türkçe sesli komut türleri.
@@ -20,6 +21,8 @@ enum VoiceCommandType {
   pauseAssistant,
   resumeAssistant,
   switchMode,
+  describeScene,
+  findLostItem,
   torchOn,
   torchOff,
   torchDecline,
@@ -35,12 +38,20 @@ class ParsedVoiceCommand {
     required this.type,
     this.destination,
     this.targetMode,
+    this.lostItem,
+    this.lostItemSupported = false,
     this.originalText = '',
   });
 
   final VoiceCommandType type;
   final String? destination;
   final AppMode? targetMode;
+
+  /// [VoiceCommandType.findLostItem] için aranan eşya (ör. `'çanta'`, `'anahtar'`).
+  final String? lostItem;
+
+  /// Aranan eşya model tarafından tanınıyor mu?
+  final bool lostItemSupported;
   final String originalText;
 }
 
@@ -55,9 +66,10 @@ class VoiceCommandRouter {
       'Şunları söyleyebilirsin: '
       'Neredeyim veya Beni en yakın eczaneye götür. '
       'Sensöre bağlan, bağlantı durumu veya ses testi yap. '
-      'Detaylı anlat, metin oku, para tanı, feneri aç veya sus. '
-      'Ekrana iki kez dokunarak mod değiştir, yukarı kaydırarak konumunu dinle, '
-      'aşağı kaydırarak sustur.';
+      'Yürüyüş modu, kayıp eşya modu, para modu veya market modu. '
+      'Çantamı bul, detaylı anlat, feneri aç veya sus. '
+      'Sağa veya sola kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
+      'yukarı kaydırarak konumunu dinle, aşağı kaydırarak sustur.';
 
   static ParsedVoiceCommand parse(
     String rawSpoken, {
@@ -237,7 +249,42 @@ class VoiceCommandRouter {
       );
     }
 
-    // 7. Harita & Yürüme Navigasyonu (Görsel harita ekranı olmadan!)
+    // 7. Doğrudan Mod Değiştirme Komutları (eski mod adları yeni modlara yönlenir)
+    final targetMode = _parseTargetMode(q);
+    if (targetMode != null) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.switchMode,
+        targetMode: targetMode,
+        originalText: trimmed,
+      );
+    }
+
+    // 8. Kayıp Eşya araması ("Çantamı bul", "Anahtarımı bulur musun?")
+    if (RegExp(r'\bbul').hasMatch(q)) {
+      final item = LostItemCatalog.resolve(q);
+      if (item != null) {
+        return ParsedVoiceCommand(
+          type: VoiceCommandType.findLostItem,
+          lostItem: item.item,
+          lostItemSupported: item.supported,
+          originalText: trimmed,
+        );
+      }
+    }
+
+    // 9. Detaylı çevre tarifi (artık kendiliğinden okunmaz; yalnızca istenince)
+    if (q.contains('detayli anlat') ||
+        q.contains('detayli tarif et') ||
+        q.contains('cevremi anlat') ||
+        q.contains('etrafimi anlat') ||
+        q.contains('cevreyi anlat')) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.describeScene,
+        originalText: trimmed,
+      );
+    }
+
+    // 10. Harita & Yürüme Navigasyonu (Görsel harita ekranı olmadan!)
     if (q.contains('en yakin eczane') ||
         q.contains('en yakin hastane') ||
         q.contains('en yakin metro') ||
@@ -277,47 +324,44 @@ class VoiceCommandRouter {
       );
     }
 
-    // 8. Doğrudan Mod Değiştirme Komutları
-    if (q.contains('detayli mod') ||
-        q.contains('detayli cevre') ||
-        q.contains('detayli tarife gec')) {
-      return ParsedVoiceCommand(
-        type: VoiceCommandType.switchMode,
-        targetMode: AppMode.detailedDescription,
-        originalText: trimmed,
-      );
-    }
-    if (q.contains('nesne modu') || q.contains('engel modu')) {
-      return ParsedVoiceCommand(
-        type: VoiceCommandType.switchMode,
-        targetMode: AppMode.objectDetection,
-        originalText: trimmed,
-      );
-    }
-    if (q.contains('metin modu') ||
-        q.contains('okuma modu') ||
-        q.contains('ilac modu')) {
-      return ParsedVoiceCommand(
-        type: VoiceCommandType.switchMode,
-        targetMode: AppMode.textReading,
-        originalText: trimmed,
-      );
-    }
-    if (q.contains('para modu') ||
-        q.contains('para tanima modu') ||
-        q.contains('banknot modu')) {
-      return ParsedVoiceCommand(
-        type: VoiceCommandType.switchMode,
-        targetMode: AppMode.currencyRecognition,
-        originalText: trimmed,
-      );
-    }
-
-    // 9. Varsayılan: Çevrimdışı sahne / OCR / SKT / TL Para / Nesne sorusu
+    // 11. Varsayılan: Çevrimdışı sahne / OCR / SKT / TL Para / Nesne sorusu
     return ParsedVoiceCommand(
       type: VoiceCommandType.askSceneAssistant,
       originalText: trimmed,
     );
+  }
+
+  static AppMode? _parseTargetMode(String q) {
+    if (q.contains('yuruyus mod') ||
+        q.contains('serbest yuruyus') ||
+        q.contains('nesne modu') ||
+        q.contains('engel modu') ||
+        q.contains('detayli mod') ||
+        q.contains('detayli cevre') ||
+        q.contains('detayli tarife gec')) {
+      return AppMode.freeWalk;
+    }
+    if (q.contains('kayip esya') || q.contains('esya modu') || q.contains('esya moduna')) {
+      return AppMode.lostItem;
+    }
+    if (q.contains('para modu') ||
+        q.contains('para moduna') ||
+        q.contains('para tanima modu') ||
+        q.contains('banknot modu') ||
+        q.contains('odeme modu') ||
+        q.contains('odeme moduna')) {
+      return AppMode.money;
+    }
+    if (q.contains('market mod') ||
+        q.contains('metin modu') ||
+        q.contains('metin moduna') ||
+        q.contains('okuma modu') ||
+        q.contains('okuma moduna') ||
+        q.contains('ilac modu') ||
+        q.contains('ilac moduna')) {
+      return AppMode.market;
+    }
+    return null;
   }
 
   static String _extractNearestPoi(String normalizedQ) {

@@ -7,6 +7,8 @@ import 'package:permission_handler/permission_handler.dart';
 import '../core/engines/currency_parser.dart';
 import '../core/engines/decision_engine.dart';
 import '../core/engines/local_assistant_engine.dart';
+import '../core/engines/lost_item_catalog.dart';
+import '../core/engines/object_finder_engine.dart';
 import '../core/engines/voice_command_router.dart';
 import '../core/models/app_mode.dart';
 import '../core/models/depth_zone_summary.dart';
@@ -14,6 +16,7 @@ import '../core/models/detection_result.dart';
 import '../core/models/obstacle_alert.dart';
 import '../core/models/sensor_reading.dart';
 import '../services/audio/audio_coordinator.dart';
+import '../services/audio/binaural_synthesizer.dart' show Earcon;
 import '../services/audio/haptic_service.dart';
 import '../services/audio/spatial_audio_service.dart';
 import '../services/audio/voice_assistant_service.dart';
@@ -56,6 +59,8 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   final CurrencyVisionEngine _currencyVisionEngine = CurrencyVisionEngine();
   late final LocalAssistantEngine _assistantEngine =
       LocalAssistantEngine(decisionEngine: _decisionEngine);
+  late final ObjectFinderEngine _objectFinder =
+      ObjectFinderEngine(decisionEngine: _decisionEngine);
 
   final SpatialAudioService _spatialAudio = SpatialAudioService();
   final VoiceAssistantService _voiceAssistant = VoiceAssistantService();
@@ -73,12 +78,11 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   );
   final VisionPipelineService _visionPipeline = VisionPipelineService();
 
-  AppMode _mode = AppMode.objectDetection;
+  AppMode _mode = AppMode.freeWalk;
   List<DetectionResult> _detections = const <DetectionResult>[];
   DepthZoneSummary? _depthSummary;
   ObstacleAlert? _activeAlert;
   DateTime _lastAlertAt = DateTime.fromMillisecondsSinceEpoch(0);
-  DateTime _lastDetailedSpokenAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastCurrencyVisionHitAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime? _darkSince;
   DateTime _lastDarkPromptAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -111,7 +115,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       _bootstrapAllSystems();
     } else {
       _statusBanner =
-          'Nesne ve Engel Tespiti hazır. Mod için iki kez dokun, soru için uzun bas.';
+          'Serbest Yürüyüş hazır. Mod için sağa veya sola kaydır, soru için uzun bas.';
     }
   }
 
@@ -160,7 +164,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         if (action == 'push_to_talk') {
           _startPushToTalk();
         } else if (action == 'describe_scene') {
-          _speakQuickSceneOverview();
+          _speakActiveModeSummary();
         }
       }),
     );
@@ -195,7 +199,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         });
       }
       await _audioCoordinator.speak(
-        'BlindVision hazır. ${_mode.spokenAnnouncement} Konuşmak için ekrana uzun bas veya ses kısma tuşuna bas. Yardım için yardım de.',
+        'BlindVision hazır. ${_mode.spokenAnnouncement} Mod değiştirmek için sağa veya sola kaydır. Konuşmak için ekrana uzun bas veya ses kısma tuşuna bas. Yardım için yardım de.',
         priority: AudioPriority.userInteraction,
       );
     } catch (e) {
@@ -232,8 +236,8 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     //    ve karanlık ortam -> sesli onaylı fener önerisi (#3)
     _checkCameraHealthAndLighting(depth, now);
 
-    // 2. Metin/OCR modundayken ek mod açmadan trafik ışığı rengi ve yaya geçidi kontrolü (#5)
-    if (_mode == AppMode.textReading) {
+    // 2. Market modundayken ek mod açmadan trafik ışığı rengi ve yaya geçidi kontrolü (#5)
+    if (_mode == AppMode.market) {
       final trafficOrCrosswalk = analysis.detections.where((d) {
         final mapped = _decisionEngine.getDisplayLabel(d.label);
         return mapped == 'kırmızı yaya ışığı' ||
@@ -271,7 +275,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       return;
     }
 
-    // 3. Nesne Tespiti veya Detaylı Çevre Tarifi modu değerlendirmesi
+    // 3. Serbest Yürüyüş / Kayıp Eşya: engel değerlendirmesi
     final alert = _decisionEngine.evaluate(
       detections: analysis.detections,
       sensorReading: _sensorManager.latestReading,
@@ -281,62 +285,13 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       criticalSpeechChannelBusy: _audioCoordinator.isCriticalSpeechBusy,
     );
 
-    if (_mode == AppMode.detailedDescription) {
-      if (mounted) {
-        setState(() {
-          _detections = analysis.detections;
-          _depthSummary = depth;
-          _activeAlert = alert;
-        });
-      }
-
-      // Acil (<100 cm / merdiven) tehlike varsa önce hemen bildir
-      if (alert != null &&
-          alert.urgency == AlertUrgency.critical &&
-          alert.shouldSpeak) {
-        if (mounted) {
-          setState(() {
-            _lastAlertAt = now;
-            _statusBanner = alert.spokenMessage ?? _statusBanner;
-          });
-        }
-        _dispatchAlertFeedback(alert);
-        return;
-      }
-
-      // Periyodik (%100 çevrimdışı) zengin Türkçe sahne tarifi (~5.5 sn aralıkla)
-      if (!_isListening &&
-          !_isDropBeaconActive &&
-          !_isMuted &&
-          !_audioCoordinator.isSpeechBusy &&
-          now.difference(_lastDetailedSpokenAt) >=
-              const Duration(milliseconds: 5500)) {
-        _lastDetailedSpokenAt = now;
-        final detailed = _decisionEngine.buildDetailedSceneDescription(
-          detections: analysis.detections,
-          depthSummary: depth,
-          sensorReading: _sensorManager.latestReading,
-          ocrRawText: _visionPipeline.latestOcrRawText,
-          currentAddress: _locationService.snapshot.address,
-          now: now,
-          includeAddress: false,
-        );
-        if (mounted) {
-          setState(() {
-            _lastAlertAt = now;
-            _statusBanner = detailed;
-          });
-        }
-        unawaited(
-          _audioCoordinator.speak(
-            detailed,
-            priority: AudioPriority.normalAnnouncement,
-          ),
-        );
-      }
+    if (_mode == AppMode.lostItem) {
+      _onLostItemFrame(analysis, alert, now);
       return;
     }
 
+    // Detaylı çevre tarifi artık kendiliğinden okunmaz; çift dokunma veya
+    // "detaylı anlat" ile istenir (bkz. [_speakActiveModeSummary]).
     if (mounted) {
       setState(() {
         _detections = analysis.detections;
@@ -360,6 +315,51 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
     if (alert != null && !_isDropBeaconActive) {
       _dispatchAlertFeedback(alert);
+    }
+  }
+
+  /// Kayıp Eşya karesi: güvenlik için yalnızca ACİL engeller konuşulur;
+  /// aranan eşya kadraja girerse yön ve mesafe söylenir (iskelet).
+  void _onLostItemFrame(
+    FrameAnalysisResult analysis,
+    ObstacleAlert? alert,
+    DateTime now,
+  ) {
+    final criticalAlert =
+        alert != null && alert.urgency == AlertUrgency.critical ? alert : null;
+    final feedback = _objectFinder.evaluate(
+      detections: analysis.detections,
+      sensorReading: _sensorManager.latestReading,
+      now: now,
+    );
+
+    if (mounted) {
+      setState(() {
+        _detections = analysis.detections;
+        _depthSummary = analysis.depthSummary;
+        _activeAlert = criticalAlert;
+        if (criticalAlert?.spokenMessage != null) {
+          _statusBanner = criticalAlert!.spokenMessage!;
+        } else if (feedback?.spokenHint != null) {
+          _statusBanner = feedback!.spokenHint!;
+        }
+      });
+    }
+
+    if (criticalAlert != null) {
+      _dispatchAlertFeedback(criticalAlert);
+      return;
+    }
+    // Acil olmayan uyarının konuşma hakkı yakılmasın; kanal boşalınca yine söylenebilsin.
+    if (alert != null && alert.shouldSpeak) {
+      _decisionEngine.rollbackSpoken(alert);
+    }
+
+    final hint = feedback?.spokenHint;
+    if (hint != null && !_isMuted && !_isDropBeaconActive) {
+      unawaited(
+        _audioCoordinator.speak(hint, priority: AudioPriority.normalAnnouncement),
+      );
     }
   }
 
@@ -459,7 +459,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
   /// 1 / 2 / 3 dokunma ayrıştırıcısı:
   /// - 1 dokunma: Düşme bulucu aktifse durdurur; normalde yanlışlıkla mod DEĞİŞTİRMEZ.
-  /// - 2 dokunma: Mod değiştirir (Nesne -> Detaylı Tarif -> Metin/OCR -> TL Para).
+  /// - 2 dokunma: Aktif modun kısa özetini okur (Yürüyüşte detaylı çevre tarifi).
   /// - 3 dokunma: Fener onayı sorar veya feneri açar/kapatır (#3).
   void _handleScreenTap() {
     if (_isDropBeaconActive) {
@@ -482,7 +482,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       final taps = _pendingTapCount;
       _pendingTapCount = 0;
       if (taps == 2) {
-        unawaited(_cycleMode());
+        unawaited(_speakActiveModeSummary());
       }
     });
   }
@@ -543,7 +543,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   void _onSensorReading(SensorReading reading) {
     // Kamera nesne göremese bile (cam kapı / ayna / karanlık) ultrasonik < 120 cm
     // geldiği anda derhal şeffaf engel güvenlik değerlendirmesini tetikle.
-    if (_mode != AppMode.objectDetection) return;
+    if (!_mode.usesObstacleDetection) return;
     final alert = _decisionEngine.evaluate(
       detections: _detections,
       sensorReading: reading,
@@ -578,7 +578,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
   }
 
   void _onCurrencyDetections(List<DetectionResult> detections) {
-    if (_mode != AppMode.currencyRecognition) return;
+    if (_mode != AppMode.money) return;
     final now = DateTime.now();
     final eval = _currencyVisionEngine.evaluate(
       detections: detections,
@@ -619,7 +619,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
   void _onOcrResult(OcrScanResult result) {
     if (_isMuted || _isDropBeaconActive) return;
-    if (_mode == AppMode.currencyRecognition) {
+    if (_mode == AppMode.money) {
       // Çift YOLO (madeni + banknot) son 2.5 sn içinde zaten para bulduysa OCR tekrar etmesin.
       if (DateTime.now().difference(_lastCurrencyVisionHitAt) <
           const Duration(milliseconds: 2500)) {
@@ -639,7 +639,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       return;
     }
 
-    if (_mode == AppMode.textReading) {
+    if (_mode == AppMode.market) {
       final spoken = result.expirationDate != null
           ? 'Son kullanma tarihi ${result.expirationDate}. ${result.centralCleanText ?? ''}'
           : result.centralCleanText;
@@ -657,29 +657,79 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     }
   }
 
-  /// Ekrana İKİ KEZ DOKUNMA veya SAĞA/SOLA KAYDIRMA ile 4 mod arasında geçer.
+  /// SAĞA/SOLA KAYDIRMA ile 4 mod arasında döngüsel geçer.
   Future<void> _cycleMode({bool reverse = false}) async {
     await _switchToMode(reverse ? _mode.previous : _mode.next);
   }
 
-  Future<void> _switchToMode(AppMode targetMode) async {
+  static Earcon _earconForMode(AppMode mode) {
+    switch (mode) {
+      case AppMode.freeWalk:
+        return Earcon.modeFreeWalk;
+      case AppMode.lostItem:
+        return Earcon.modeLostItem;
+      case AppMode.money:
+        return Earcon.modeMoney;
+      case AppMode.market:
+        return Earcon.modeMarket;
+    }
+  }
+
+  /// Moda geçer; her geçişte o moda özgü titreşim + kısa ses + sesli onay verir.
+  Future<void> _switchToMode(AppMode targetMode, {String? spokenOverride}) async {
+    if (targetMode != AppMode.lostItem) _objectFinder.clearTarget();
     _visionPipeline.setMode(targetMode);
     _decisionEngine.resetCooldowns();
     _currencyVisionEngine.reset();
 
+    final announcement = spokenOverride ?? targetMode.spokenAnnouncement;
     setState(() {
       _mode = targetMode;
       _detections = const <DetectionResult>[];
       _activeAlert = null;
-      _statusBanner = targetMode.spokenAnnouncement;
+      _statusBanner = announcement;
     });
 
     if (widget.autoStartPlatformServices) {
-      unawaited(_haptics.triggerModeSwitch());
+      unawaited(_haptics.triggerModeEntered(targetMode));
+      await _audioCoordinator.playCue(_earconForMode(targetMode));
       await _audioCoordinator.speak(
-        targetMode.spokenAnnouncement,
+        announcement,
         priority: AudioPriority.userInteraction,
       );
+    }
+  }
+
+  /// "Çantamı bul" / "Anahtarımı bul": desteklenen eşyada Kayıp Eşya moduna
+  /// geçip aramayı başlatır; desteklenmeyende bunu açıkça söyler.
+  Future<void> _startLostItemSearch(String item, {required bool supported}) async {
+    if (!supported) {
+      final msg = LostItemCatalog.unsupportedMessage(item);
+      if (mounted) setState(() => _statusBanner = msg);
+      if (widget.autoStartPlatformServices) {
+        unawaited(_haptics.triggerError());
+        await _audioCoordinator.playCue(Earcon.error);
+        await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
+      }
+      return;
+    }
+    _objectFinder.setTarget(
+      item,
+      matchLabels: LostItemCatalog.supportedItems[item],
+    );
+    final msg = '$item arıyorum. Telefonu yavaşça sağa sola çevir.';
+    final capitalized = msg[0].toUpperCase() + msg.substring(1);
+    if (_mode == AppMode.lostItem) {
+      if (mounted) setState(() => _statusBanner = capitalized);
+      if (widget.autoStartPlatformServices) {
+        await _audioCoordinator.speak(
+          capitalized,
+          priority: AudioPriority.userInteraction,
+        );
+      }
+    } else {
+      // Hedef mod lostItem olduğu için _switchToMode aramayı temizlemez.
+      await _switchToMode(AppMode.lostItem, spokenOverride: capitalized);
     }
   }
 
@@ -744,10 +794,11 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     }
   }
 
-  /// "Şimdi Oku" (Bilal Compose butonu) + Ses Açma tuşu -> Cooldown beklemeden anlık özet okur.
-  Future<void> _speakQuickSceneOverview() async {
+  /// Çift dokunma, "Şimdi Oku" ve Ses Açma tuşu -> Aktif modun kısa özetini
+  /// bekleme süresi olmadan okur. Serbest Yürüyüşte bu, detaylı çevre tarifidir.
+  Future<void> _speakActiveModeSummary() async {
     final String summary;
-    if (_mode == AppMode.currencyRecognition) {
+    if (_mode == AppMode.money) {
       final eval = _currencyVisionEngine.evaluate(
         detections: _detections,
         ocrRawText: _visionPipeline.latestOcrRawText,
@@ -755,20 +806,15 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       summary = eval.items.isNotEmpty
           ? eval.summaryText
           : 'Kamera önünde henüz Türk lirası algılanmadı. Paraları kameraya yaklaştır.';
-    } else if (_mode == AppMode.textReading) {
+    } else if (_mode == AppMode.lostItem) {
+      summary = _buildLostItemSummary();
+    } else if (_mode == AppMode.market) {
       final raw = _visionPipeline.latestOcrRawText.trim();
       summary = raw.isNotEmpty
           ? 'Okunan metin: $raw'
           : 'Henüz okunabilir metin algılanmadı.';
     } else {
-      summary = _decisionEngine.buildDetailedSceneDescription(
-        detections: _visionPipeline.latestDetections,
-        depthSummary: _visionPipeline.latestDepthSummary,
-        sensorReading: _sensorManager.latestReading,
-        ocrRawText: _visionPipeline.latestOcrRawText,
-        currentAddress: _locationService.snapshot.address,
-        includeAddress: false,
-      );
+      summary = _buildDetailedDescription();
     }
     if (mounted) setState(() => _statusBanner = summary);
     if (widget.autoStartPlatformServices) {
@@ -778,6 +824,39 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         priority: AudioPriority.userInteraction,
       );
     }
+  }
+
+  String _buildDetailedDescription() {
+    return _decisionEngine.buildDetailedSceneDescription(
+      detections: _visionPipeline.latestDetections,
+      depthSummary: _visionPipeline.latestDepthSummary,
+      sensorReading: _sensorManager.latestReading,
+      ocrRawText: _visionPipeline.latestOcrRawText,
+      currentAddress: _locationService.snapshot.address,
+      includeAddress: false,
+    );
+  }
+
+  /// Kayıp Eşya özeti: aranan eşya veya kadrajdaki tanınabilir eşyalar.
+  String _buildLostItemSummary() {
+    final visible = <String>{};
+    for (final det in _visionPipeline.latestDetections) {
+      final label = _decisionEngine.getDisplayLabel(det.label);
+      if (label == null) continue;
+      for (final entry in LostItemCatalog.supportedItems.entries) {
+        if (entry.value.contains(label)) visible.add(entry.key);
+      }
+    }
+    final target = _objectFinder.activeTarget;
+    if (target != null) {
+      return visible.contains(target)
+          ? '$target kadrajda. Yönü birazdan söyleyeceğim.'
+          : 'Aradığın eşya: $target. Henüz görünmüyor, telefonu yavaşça çevir.';
+    }
+    if (visible.isEmpty) {
+      return 'Kadrajda aranabilir eşya yok. ${LostItemCatalog.supportedListText} arayabilirim; ne aradığını söylemek için uzun bas.';
+    }
+    return 'Kadrajda görünen eşyalar: ${visible.join(', ')}.';
   }
 
   /// Sesli "Ses testi yap" komutu -> Ekrana bakmadan Sol / Orta / Sağ 3B kulaklık testi.
@@ -1076,6 +1155,24 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         }
         return;
 
+      case VoiceCommandType.describeScene:
+        final detailed = _buildDetailedDescription();
+        if (mounted) setState(() => _statusBanner = detailed);
+        await _audioCoordinator.speak(
+          detailed,
+          priority: AudioPriority.userInteraction,
+        );
+        return;
+
+      case VoiceCommandType.findLostItem:
+        if (cmd.lostItem != null) {
+          await _startLostItemSearch(
+            cmd.lostItem!,
+            supported: cmd.lostItemSupported,
+          );
+        }
+        return;
+
       case VoiceCommandType.openDeveloperPanel:
         _openHardwareSheet();
         return;
@@ -1175,18 +1272,16 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
             fit: StackFit.expand,
             children: <Widget>[
               CameraPreview(controller),
-              if (_mode == AppMode.objectDetection ||
-                  _mode == AppMode.detailedDescription ||
-                  _mode == AppMode.currencyRecognition)
+              if (_mode.usesObstacleDetection || _mode == AppMode.money)
                 CustomPaint(
                   painter: DetectionOverlayPainter(
                     detections: _detections,
-                    unknownObstacles: _mode == AppMode.currencyRecognition
+                    unknownObstacles: _mode == AppMode.money
                         ? const <DetectionResult>[]
                         : (_depthSummary?.unknownObstacles ??
                             const <DetectionResult>[]),
                     activeAlert:
-                        _mode == AppMode.currencyRecognition ? null : _activeAlert,
+                        _mode == AppMode.money ? null : _activeAlert,
                   ),
                 ),
             ],
@@ -1483,7 +1578,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
                         );
                       },
                     ),
-                    if (_activeAlert != null && _mode == AppMode.objectDetection)
+                    if (_activeAlert != null && _mode.usesObstacleDetection)
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: _AzimuthRadarBar(alert: _activeAlert!),
@@ -1617,7 +1712,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
                         'Şimdi Oku. Bekleme süresi olmadan önünüzdeki sahneyi veya parayı hemen özetler.',
                     child: ElevatedButton.icon(
                       key: const Key('btn_read_now'),
-                      onPressed: () => unawaited(_speakQuickSceneOverview()),
+                      onPressed: () => unawaited(_speakActiveModeSummary()),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFFFD600),
                         foregroundColor: Colors.black,
@@ -1684,7 +1779,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
           ),
           const SizedBox(height: 10),
 
-          // Bilal Flutter Alt 4 Mod Sekmesi (Nesne | Detaylı | Metin | Para)
+          // Alt 4 Mod Sekmesi (Yürüyüş | Eşya | Para | Market)
           Row(
             children: AppMode.values.map((mode) {
               final bool selected = mode == _mode;

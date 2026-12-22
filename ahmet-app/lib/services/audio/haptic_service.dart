@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:vibration/vibration.dart';
 
+import '../../core/models/app_mode.dart';
+
 /// Harici titreşim motoru yerine telefonun kendi haptik motorunu yöneten servis.
 /// Acil (< 1 m) çarpışma uyarısı, mod değişimi ve Bas-Konuş geri bildirimi sağlar.
 class HapticService {
@@ -41,6 +43,44 @@ class HapticService {
     await HapticFeedback.heavyImpact();
   }
 
+  /// Her moda ayrı titreşim örüntüsü: darbe sayısı = mod sırası + 1
+  /// (Yürüyüş 1, Kayıp Eşya 2, Para 3, Market 4 kısa darbe).
+  /// Kullanıcı ekrana bakmadan hangi modda olduğunu sayarak anlar.
+  static List<int> patternForMode(AppMode mode) {
+    final pattern = <int>[0];
+    for (var i = 0; i <= mode.index; i++) {
+      if (i > 0) pattern.add(90);
+      pattern.add(60);
+    }
+    return pattern;
+  }
+
+  /// Hata örüntüsü: iki kısa + bir uzun darbe; mod örüntülerinden ayrılır.
+  static const List<int> errorPattern = <int>[0, 40, 60, 40, 60, 320];
+
+  /// Moda girildiğinde o moda özgü titreşimi çalar.
+  Future<void> triggerModeEntered(AppMode mode) =>
+      _vibratePattern(patternForMode(mode), HapticFeedback.mediumImpact);
+
+  /// Anlaşılmayan komut, desteklenmeyen eşya veya başarısız işlem titreşimi.
+  Future<void> triggerError() =>
+      _vibratePattern(errorPattern, HapticFeedback.heavyImpact);
+
+  Future<void> _vibratePattern(
+    List<int> pattern,
+    Future<void> Function() fallback,
+  ) async {
+    if (await _canVibrate()) {
+      try {
+        await Vibration.vibrate(pattern: pattern);
+        return;
+      } catch (_) {
+        // Aşağıdaki Flutter HapticFeedback yedeğine düş.
+      }
+    }
+    await fallback();
+  }
+
   /// Mod değişiminde kısa, belirgin dokunsal onay.
   Future<void> triggerModeSwitch() async {
     if (await _canVibrate()) {
@@ -64,7 +104,7 @@ class HapticService {
   }
 
   /// TTS çalışmadığında sesli mesajın yerine geçen titreşim.
-  /// Normal bilgi: iki kısa darbe. Acil uyarı: üç uzun, güçlü darbe.
+  /// Normal bilgi: tek orta darbe. Acil uyarı: üç uzun, güçlü darbe.
   Future<void> triggerSpeechFallback({required bool critical}) async {
     if (await _canVibrate()) {
       try {
@@ -74,7 +114,7 @@ class HapticService {
             intensities: <int>[0, 255, 0, 255, 0, 255],
           );
         } else {
-          await Vibration.vibrate(pattern: <int>[0, 80, 80, 80]);
+          await Vibration.vibrate(duration: 150);
         }
         return;
       } catch (_) {}

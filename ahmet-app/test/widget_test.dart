@@ -1,3 +1,4 @@
+import 'package:blindvision/core/models/app_mode.dart';
 import 'package:blindvision/main.dart';
 import 'package:blindvision/services/location/location_navigation_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,16 +55,23 @@ void main() {
       expect(find.byKey(const Key('btn_voice_assistant')), findsOneWidget);
       expect(find.byKey(const Key('btn_replay_announcement')), findsOneWidget);
       expect(find.byKey(const Key('btn_toggle_mute')), findsOneWidget);
-      expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);
+      expect(find.text('Serbest Yürüyüş'), findsOneWidget);
+      for (final mode in AppMode.values) {
+        expect(find.byKey(Key('mode_tab_${mode.name}')), findsOneWidget);
+      }
 
       // Alt 4 mod sekmesine dokunarak doğrudan mod seçimi
-      await tester.tap(find.byKey(const Key('mode_tab_currencyRecognition')));
+      await tester.tap(find.byKey(const Key('mode_tab_money')));
       await tester.pumpAndSettle();
-      expect(find.text('TL Para Tanıma'), findsOneWidget);
+      expect(find.text('Para ve Ödeme'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('mode_tab_textReading')));
+      await tester.tap(find.byKey(const Key('mode_tab_lostItem')));
       await tester.pumpAndSettle();
-      expect(find.text('Metin ve İlaç Okuma'), findsOneWidget);
+      expect(find.text('Kayıp Eşya'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('mode_tab_market')));
+      await tester.pumpAndSettle();
+      expect(find.text('Market'), findsWidgets);
 
       // Şimdi Oku ve Sesli Asistan butonları çalışır
       await tester.tap(find.byKey(const Key('btn_read_now')));
@@ -75,44 +83,47 @@ void main() {
       expect(find.text('DİNLENİYOR...'), findsOneWidget);
     });
 
-    testWidgets('tek dokunma modu değiştirmez; 2 dokunma 4 modu döndürür; 3 dokunma fener onayı ister',
+    testWidgets('tek dokunma modu değiştirmez; 2 dokunma aktif modun özetini okur; kaydırma 4 modu döndürür; 3 dokunma fener onayı ister',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const BlindVisionApp(autoStartPlatformServices: false),
       );
+      final surface = find.byKey(const Key('eyes_free_surface'));
 
       // Tek dokunma -> yanlışlıkla mod DEĞİŞMEMELİ
       await tester.tapAt(const Offset(200, 300));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);
+      expect(find.text('Serbest Yürüyüş'), findsOneWidget);
 
-      // 2 dokunma -> Detaylı Çevre Tarifi
+      // 2 dokunma -> mod DEĞİŞMEZ, aktif modun (Kayıp Eşya) özeti okunur
+      await tester.tap(find.byKey(const Key('mode_tab_lostItem')));
+      await tester.pumpAndSettle();
       await tester.tapAt(const Offset(200, 300));
       await tester.pump(const Duration(milliseconds: 80));
       await tester.tapAt(const Offset(200, 300));
       await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('Detaylı Çevre Tarifi'), findsOneWidget);
+      expect(find.text('Kayıp Eşya'), findsOneWidget);
+      expect(find.textContaining('aranabilir eşya yok'), findsOneWidget);
 
-      // 2 dokunma -> Metin ve İlaç Okuma
-      await tester.tapAt(const Offset(200, 300));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tapAt(const Offset(200, 300));
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('Metin ve İlaç Okuma'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('mode_tab_freeWalk')));
+      await tester.pumpAndSettle();
 
-      // 2 dokunma -> TL Para Tanıma
-      await tester.tapAt(const Offset(200, 300));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tapAt(const Offset(200, 300));
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('TL Para Tanıma'), findsOneWidget);
+      // Sola kaydırma -> sıradaki mod: Yürüyüş -> Eşya -> Para -> Market -> Yürüyüş
+      for (final expected in <String>[
+        'Kayıp Eşya',
+        'Para ve Ödeme',
+        'Market',
+        'Serbest Yürüyüş',
+      ]) {
+        await tester.fling(surface, const Offset(-300, 0), 1000);
+        await tester.pumpAndSettle();
+        expect(find.text(expected), findsWidgets, reason: expected);
+      }
 
-      // 2 dokunma -> Nesne ve Engel Tespiti
-      await tester.tapAt(const Offset(200, 300));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tapAt(const Offset(200, 300));
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('Nesne ve Engel Tespiti'), findsOneWidget);
+      // Sağa kaydırma -> önceki mod (Market)
+      await tester.fling(surface, const Offset(300, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(find.text('Market'), findsWidgets);
 
       // 3 dokunma -> Önce fener açılsın mı diye sorar, ikinci 3 dokunmada açar
       for (var i = 0; i < 3; i++) {
@@ -148,10 +159,10 @@ void main() {
       await tester.pump();
       expect(find.text('DİNLENİYOR...'), findsNothing);
 
-      // Sola kaydırma -> Bir sonraki moda geçer (Detaylı Çevre Tarifi)
+      // Sola kaydırma -> Bir sonraki moda geçer (Kayıp Eşya)
       await tester.fling(surface, const Offset(-300, 0), 1000);
       await tester.pumpAndSettle();
-      expect(find.text('Detaylı Çevre Tarifi'), findsOneWidget);
+      expect(find.text('Kayıp Eşya'), findsOneWidget);
 
       // Yukarı kaydırma -> Hızlı "Neredeyim?" konum sorgusu
       await tester.fling(surface, const Offset(0, -300), 1000);

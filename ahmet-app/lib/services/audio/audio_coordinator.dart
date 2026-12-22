@@ -196,6 +196,14 @@ class AudioCoordinator {
     return true;
   }
 
+  /// Kısa arayüz sesini (mod değişimi, hata) çalar; sonar susturulur.
+  /// Dinleme sürerken çalmaz (mikrofon kendi sesimizi duymasın).
+  Future<void> playCue(Earcon earcon) async {
+    if (_manualListeningLock) return;
+    await _stopSonarCallback();
+    await _playEarcon(earcon);
+  }
+
   Future<void> _playEarcon(Earcon earcon) async {
     final play = _playEarconCallback;
     if (play == null) return;

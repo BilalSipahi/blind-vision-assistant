@@ -23,7 +23,7 @@ class VisionPipelineService {
 
   CameraController? _cameraController;
   CameraDescription? _rearCamera;
-  AppMode _activeMode = AppMode.objectDetection;
+  AppMode _activeMode = AppMode.freeWalk;
   bool _isStreaming = false;
   bool _yoloReady = false;
   bool _isTorchOn = false;
@@ -146,8 +146,7 @@ class VisionPipelineService {
   void _handleFrame(CameraImage frame, int orientation) {
     final now = DateTime.now();
 
-    if (_activeMode == AppMode.objectDetection ||
-        _activeMode == AppMode.detailedDescription) {
+    if (_activeMode.usesObstacleDetection) {
       _yoloService
           .detectCameraFrame(frame, sensorOrientation: orientation)
           .then((analysis) {
@@ -160,8 +159,9 @@ class VisionPipelineService {
         }
       });
 
-      // Detaylı Çevre Tarifi modunda her ~1.4 sn'de bir canlı OCR de çalıştır (%100 çevrimdışı)
-      if (_activeMode == AppMode.detailedDescription &&
+      // Serbest Yürüyüşte çift dokunma tarifine tabela/metin eklemek için
+      // her ~1.4 sn'de bir canlı OCR de çalıştır (%100 çevrimdışı).
+      if (_activeMode == AppMode.freeWalk &&
           now.difference(_lastAuxOcrAt) >= const Duration(milliseconds: 1400)) {
         _lastAuxOcrAt = now;
         _ocrService
@@ -172,7 +172,7 @@ class VisionPipelineService {
           }
         });
       }
-    } else if (_activeMode == AppMode.currencyRecognition) {
+    } else if (_activeMode == AppMode.money) {
       // TL Para Tanıma Modu: Çift YOLO (Madeni Para 5kr-1TL + Banknot 5-200TL)
       // + tamamlayıcı OCR (5 TL madeni para ve banknot metin doğrulaması).
       _yoloService
@@ -199,7 +199,7 @@ class VisionPipelineService {
         });
       }
     } else {
-      // Metin Okuma modunda ML Kit On-Device OCR çalışır.
+      // Market modunda ML Kit On-Device OCR çalışır (etiket, metin, ilaç SKT).
       _ocrService
           .processCameraImage(frame, sensorOrientation: orientation)
           .then((ocrResult) {
@@ -213,7 +213,7 @@ class VisionPipelineService {
 
       // Metin/OCR kamerasında ek mod açmadan trafik ışığı rengi ve yaya geçidi
       // kontrolünü doğrudan yürüt (~700 ms aralıkla).
-      if (_activeMode == AppMode.textReading &&
+      if (_activeMode == AppMode.market &&
           now.difference(_lastAuxYoloAt) >= const Duration(milliseconds: 700)) {
         _lastAuxYoloAt = now;
         _yoloService

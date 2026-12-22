@@ -1,36 +1,49 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Uygulamanın alt mod çubuğu, çift dokunma, kaydırma veya sesli komutla geçiş yapılan modları.
-/// Bilal Flutter tasarımının yüksek kontrastlı renk kodlamasıyla hizalıdır.
+/// Uygulamanın 4 ana modu. Sağa/sola kaydırma, alt sekmeler veya sesli komutla
+/// geçilir; sıra (0–3) kaydırma döngüsünü ve titreşim darbe sayısını belirler.
+///
+/// Eski modlardan eşleme: Nesne + Detaylı Tarif → [freeWalk],
+/// Para → [money], Metin/İlaç → [market], yeni → [lostItem].
 enum AppMode {
-  objectDetection(
-    title: 'Nesne ve Engel Tespiti',
-    shortLabel: 'Nesne',
-    spokenAnnouncement: 'Nesne ve engel tespiti modu devrede.',
-    icon: Icons.visibility_rounded,
+  /// 0 — Engel uyarıları; çift dokunma = detaylı çevre tarifi.
+  freeWalk(
+    title: 'Serbest Yürüyüş',
+    shortLabel: 'Yürüyüş',
+    spokenAnnouncement:
+        'Serbest yürüyüş modu. Engelleri bildiriyorum. Çevre tarifi için iki kez dokun.',
+    icon: Icons.directions_walk_rounded,
     accentColor: Color(0xFF00E5FF),
   ),
-  detailedDescription(
-    title: 'Detaylı Çevre Tarifi',
-    shortLabel: 'Detaylı',
-    spokenAnnouncement: 'Detaylı çevre tarifi modu devrede.',
-    icon: Icons.spatial_audio_off_rounded,
+
+  /// 1 — Çanta, şişe, bardak ve kutuyu bulma (iskelet).
+  lostItem(
+    title: 'Kayıp Eşya',
+    shortLabel: 'Eşya',
+    spokenAnnouncement:
+        'Kayıp eşya modu. Çanta, şişe, bardak veya kutu arayabilirim. Ne aradığını söylemek için uzun bas.',
+    icon: Icons.manage_search_rounded,
     accentColor: Color(0xFFFFAB40),
   ),
-  textReading(
-    title: 'Metin ve İlaç Okuma',
-    shortLabel: 'Metin',
-    spokenAnnouncement: 'Metin ve ilaç okuma modu devrede.',
-    icon: Icons.text_fields_rounded,
-    accentColor: Color(0xFFFFD600),
-  ),
-  currencyRecognition(
-    title: 'TL Para Tanıma',
+
+  /// 2 — Türk lirası madeni para ve banknot.
+  money(
+    title: 'Para ve Ödeme',
     shortLabel: 'Para',
     spokenAnnouncement:
-        'Türk lirası madeni para ve banknot tanıma modu devrede. Paraları kameraya göster.',
+        'Para ve ödeme modu. Türk lirası madeni para ve banknotları kameraya göster.',
     icon: Icons.payments_rounded,
     accentColor: Color(0xFF00E676),
+  ),
+
+  /// 3 — Etiket, metin ve ilaç son kullanma tarihi okuma.
+  market(
+    title: 'Market',
+    shortLabel: 'Market',
+    spokenAnnouncement:
+        'Market modu. Etiket, metin ve ilaç son kullanma tarihini okuyorum. Özet için iki kez dokun.',
+    icon: Icons.shopping_cart_rounded,
+    accentColor: Color(0xFFFFD600),
   );
 
   const AppMode({
@@ -47,29 +60,12 @@ enum AppMode {
   final IconData icon;
   final Color accentColor;
 
-  AppMode get next {
-    switch (this) {
-      case AppMode.objectDetection:
-        return AppMode.detailedDescription;
-      case AppMode.detailedDescription:
-        return AppMode.textReading;
-      case AppMode.textReading:
-        return AppMode.currencyRecognition;
-      case AppMode.currencyRecognition:
-        return AppMode.objectDetection;
-    }
-  }
+  /// Kamera akışında YOLO nesne/engel taraması gerekiyor mu?
+  bool get usesObstacleDetection =>
+      this == AppMode.freeWalk || this == AppMode.lostItem;
 
-  AppMode get previous {
-    switch (this) {
-      case AppMode.objectDetection:
-        return AppMode.currencyRecognition;
-      case AppMode.detailedDescription:
-        return AppMode.objectDetection;
-      case AppMode.textReading:
-        return AppMode.detailedDescription;
-      case AppMode.currencyRecognition:
-        return AppMode.textReading;
-    }
-  }
+  AppMode get next => AppMode.values[(index + 1) % AppMode.values.length];
+
+  AppMode get previous => AppMode
+      .values[(index - 1 + AppMode.values.length) % AppMode.values.length];
 }

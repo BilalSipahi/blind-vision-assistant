@@ -74,17 +74,78 @@ void main() {
         VoiceCommandType.readHelp,
       );
 
+      // Eski mod adları yeni modlara yönlenir
       final detailed = VoiceCommandRouter.parse('Detaylı moda geç');
       expect(detailed.type, VoiceCommandType.switchMode);
-      expect(detailed.targetMode, AppMode.detailedDescription);
+      expect(detailed.targetMode, AppMode.freeWalk);
 
       final ocr = VoiceCommandRouter.parse('İlaç modu');
       expect(ocr.type, VoiceCommandType.switchMode);
-      expect(ocr.targetMode, AppMode.textReading);
+      expect(ocr.targetMode, AppMode.market);
 
       final money = VoiceCommandRouter.parse('Para tanıma modu');
       expect(money.type, VoiceCommandType.switchMode);
-      expect(money.targetMode, AppMode.currencyRecognition);
+      expect(money.targetMode, AppMode.money);
+    });
+
+    test('4 yeni modun sesli komutları ve eski adların yönlendirmesi', () {
+      final cases = <String, AppMode>{
+        'Yürüyüş modu': AppMode.freeWalk,
+        'Serbest yürüyüşe geç': AppMode.freeWalk,
+        'Nesne modu': AppMode.freeWalk,
+        'Kayıp eşya moduna geç': AppMode.lostItem,
+        'Para modu': AppMode.money,
+        'Ödeme moduna geç': AppMode.money,
+        'Market modu': AppMode.market,
+        'Market moduna geç': AppMode.market,
+        'Metin modu': AppMode.market,
+        'İlaç moduna geç': AppMode.market,
+      };
+      cases.forEach((spoken, mode) {
+        final cmd = VoiceCommandRouter.parse(spoken);
+        expect(cmd.type, VoiceCommandType.switchMode, reason: spoken);
+        expect(cmd.targetMode, mode, reason: spoken);
+      });
+    });
+
+    test('"en yakın market" mod değil navigasyon komutu olarak kalır', () {
+      final cmd = VoiceCommandRouter.parse('Beni en yakın markete götür');
+      expect(cmd.type, VoiceCommandType.navigateToDestination);
+      expect(cmd.destination, 'en yakın market');
+      expect(cmd.targetMode, isNull);
+    });
+
+    test('detaylı anlat ve kayıp eşya araması (desteklenen / desteklenmeyen)', () {
+      expect(
+        VoiceCommandRouter.parse('Detaylı anlat').type,
+        VoiceCommandType.describeScene,
+      );
+
+      final bag = VoiceCommandRouter.parse('Çantamı bul');
+      expect(bag.type, VoiceCommandType.findLostItem);
+      expect(bag.lostItem, 'çanta');
+      expect(bag.lostItemSupported, isTrue);
+
+      final cup = VoiceCommandRouter.parse('Bardağımı bulur musun?');
+      expect(cup.lostItem, 'bardak');
+      expect(cup.lostItemSupported, isTrue);
+
+      for (final spoken in <String>[
+        'Anahtarımı bul',
+        'Cüzdanımı bul',
+        'Telefonumu bul',
+        'Gözlüğümü bul',
+      ]) {
+        final cmd = VoiceCommandRouter.parse(spoken);
+        expect(cmd.type, VoiceCommandType.findLostItem, reason: spoken);
+        expect(cmd.lostItemSupported, isFalse, reason: spoken);
+      }
+
+      // "nerede" sorusu yerel asistana gider
+      expect(
+        VoiceCommandRouter.parse('Sandalye nerede?').type,
+        VoiceCommandType.askSceneAssistant,
+      );
     });
 
     test('fener sesli onayını ve serbest çevre sorularını doğru yönlendirir', () {
