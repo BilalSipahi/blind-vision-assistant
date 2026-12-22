@@ -16,6 +16,7 @@ import '../../services/vision/yolo_service.dart';
 import '../lost_item/application/lost_item_controller.dart';
 import '../lost_item/domain/distance_source.dart';
 import '../lost_item/domain/item_detector.dart';
+import '../lost_item/evaluation/trial_log_controller.dart';
 
 /// Mod denetleyicilerinin ekrana ve ortak geri bildirime eriştiği arayüz.
 ///
@@ -66,6 +67,7 @@ class ModeServices {
     this.latestFrame = _noFrame,
     this.vlmDetector,
     this.tofSensor,
+    this.trialSink,
   });
 
   final DecisionEngine decisionEngine;
@@ -85,6 +87,9 @@ class ModeServices {
 
   /// VL53L1X lazer mesafe sensörü (UUID'ler kesinleşince).
   final DistanceSource? tofSensor;
+
+  /// Kayıp eşya deneme kaydı (test ayarlarından açılır).
+  final LostItemTrialSink? trialSink;
 }
 
 /// Tek bir modun kare işleme ve özet davranışı.

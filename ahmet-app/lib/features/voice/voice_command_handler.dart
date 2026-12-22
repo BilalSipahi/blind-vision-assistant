@@ -34,6 +34,14 @@ abstract interface class VoiceCommandActions {
   /// "Tekrar et": arama sürüyorsa güncel durumu, yoksa son cümleyi söyler.
   Future<void> repeatLastAnnouncement();
 
+  /// Kayıp eşya test ve ayar sayfası.
+  void openLostItemTestPanel();
+
+  /// "Yanlış alarm" / "deneme doğru" / "deneme sonuçları": söylenecek cümle.
+  String markTrialFalseAlarm();
+  String markTrialCorrect();
+  String describeTrialSummary();
+
   /// Süren kayıp eşya aramasını durdurur ve sonucu söyler.
   Future<void> stopLostItemSearch();
 
@@ -216,6 +224,23 @@ class VoiceCommandHandler {
 
       case VoiceCommandType.resumeLostItemSearch:
         await actions.resumeLostItemSearch();
+        return;
+
+      case VoiceCommandType.openLostItemTestPanel:
+        actions.openLostItemTestPanel();
+        await _announce('Kayıp eşya test ayarları açıldı.');
+        return;
+
+      case VoiceCommandType.markTrialFalseAlarm:
+        await _announce(actions.markTrialFalseAlarm());
+        return;
+
+      case VoiceCommandType.markTrialCorrect:
+        await _announce(actions.markTrialCorrect());
+        return;
+
+      case VoiceCommandType.readTrialSummary:
+        await _announce(actions.describeTrialSummary());
         return;
 
       case VoiceCommandType.repeatLast:

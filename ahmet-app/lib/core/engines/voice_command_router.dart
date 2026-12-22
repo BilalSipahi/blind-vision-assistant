@@ -34,6 +34,10 @@ enum VoiceCommandType {
   torchOff,
   torchDecline,
   openDeveloperPanel,
+  openLostItemTestPanel,
+  markTrialFalseAlarm,
+  markTrialCorrect,
+  readTrialSummary,
   openAppSettings,
   openMapPanel,
   readHelp,
@@ -146,6 +150,20 @@ class VoiceCommandRouter {
         type: VoiceCommandType.repeatLast,
         originalText: trimmed,
       );
+    }
+
+    // 1b1b. Kayıp eşya denemeleri (test eden kişi için)
+    if (RegExp(r'yanlis alarm|yanlis esya').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.markTrialFalseAlarm, originalText: trimmed);
+    }
+    if (RegExp(r'deneme dogru|dogru buldun|dogru esya').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.markTrialCorrect, originalText: trimmed);
+    }
+    if (RegExp(r'deneme sonuc|test sonuc|basari orani').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.readTrialSummary, originalText: trimmed);
+    }
+    if (RegExp(r'test ayar|deneme ayar|deneme kayd|kayip esya test').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.openLostItemTestPanel, originalText: trimmed);
     }
 
     // 1b2. "Ne arayabiliyorum?"

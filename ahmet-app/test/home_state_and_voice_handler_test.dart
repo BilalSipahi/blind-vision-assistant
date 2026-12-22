@@ -49,6 +49,14 @@ class _FakeActions implements VoiceCommandActions {
   @override
   Future<void> repeatLastAnnouncement() async => calls.add('repeat');
   @override
+  void openLostItemTestPanel() => calls.add('testPanel');
+  @override
+  String markTrialFalseAlarm() => 'yanlış';
+  @override
+  String markTrialCorrect() => 'doğru';
+  @override
+  String describeTrialSummary() => 'özet';
+  @override
   Future<void> stopLostItemSearch() async => calls.add('stopSearch');
   @override
   AppMode currentMode = AppMode.freeWalk;

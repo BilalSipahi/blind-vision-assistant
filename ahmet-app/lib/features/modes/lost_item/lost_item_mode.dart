@@ -8,11 +8,14 @@ import '../../../services/vision/frame_source.dart';
 import '../../../services/vision/yolo_service.dart';
 import '../../lost_item/application/lost_item_controller.dart';
 import '../../lost_item/data/analysis_item_detector.dart';
+import '../../lost_item/data/frame_image.dart';
+import '../../lost_item/data/frame_quality.dart';
 import '../../lost_item/data/hybrid_item_detector.dart';
 import '../../lost_item/domain/distance_source.dart';
 import '../../lost_item/domain/item_detector.dart';
 import '../../lost_item/domain/item_lexicon.dart';
 import '../../lost_item/domain/lost_item_guidance.dart';
+import '../../lost_item/evaluation/trial_log_controller.dart';
 import '../mode_controller.dart';
 
 /// Kayıp Eşya modu: görüntü hattını, katmanlı algılamayı
@@ -51,6 +54,9 @@ class LostItemMode extends ModeController {
   Timer? _ticker;
   Future<void> _chain = Future<void>.value();
   String? _notice;
+  DateTime? _lastFrameAt;
+
+  LostItemTrialSink? get _trials => services.trialSink;
 
   static final VisionFrame _noFrame = VisionFrame.jpeg(bytes: Uint8List(0));
 
@@ -84,24 +90,29 @@ class LostItemMode extends ModeController {
 
   /// Aramayı başlatır ve söylenecek ilk cümleyi döner.
   String beginSearch(ItemQuery query, {DateTime? now}) {
-    _endSearch(report: false);
     final start = now ?? DateTime.now();
+    _search?.cancel();
+    _endSearch(start, report: false);
     detector.reset();
     _notice = null;
     _lastQuery = query;
     final s = LostItemGuidance(query: query, startedAt: start, distance: distance);
     _search = s;
     _ticker = Timer.periodic(tickInterval, (_) => tick(DateTime.now()));
+    final trials = _trials;
+    if (trials != null && trials.isRecording) {
+      trials.searchStarted(query, plannedLayer: planFor(query).primary, at: start, light: _ambientLight());
+    }
     _report();
     return s.startMessage;
   }
 
   /// "Aramayı durdur": süren aramayı bitirir. Arama varsa `true`.
-  bool cancelSearch() {
+  bool cancelSearch({DateTime? now}) {
     final had = _search != null;
     _search?.cancel();
     _report();
-    _endSearch(report: false);
+    _endSearch(now ?? DateTime.now(), report: false);
     host.clearLostItem();
     return had;
   }
@@ -113,15 +124,25 @@ class LostItemMode extends ModeController {
   void tick(DateTime now) {
     final s = _search;
     if (s == null) return;
-    _handle(s.tick(now));
+    _handle(s.tick(now), now);
     _report();
   }
 
-  void _endSearch({bool report = true}) {
+  void _endSearch(DateTime now, {bool report = true}) {
     _ticker?.cancel();
     _ticker = null;
     if (report) _report();
+    final s = _search;
+    if (s != null) _trials?.searchEnded(s, at: now);
     _search = null;
+  }
+
+  /// Deneme kaydı için ortam ışığı (küçük kareden, yalnızca kayıt açıkken).
+  AmbientLight? _ambientLight() {
+    final frame = services.latestFrame();
+    if (frame == null) return null;
+    final image = FrameImageConverter.toRgb(frame, maxSide: 64);
+    return image == null ? null : const FrameQualityAnalyzer().analyze(image).ambientLight;
   }
 
   void _report() {
@@ -149,7 +170,7 @@ class LostItemMode extends ModeController {
     host.announceLostItem(notice.message, important: notice != HybridNotice.switchedToVlm);
   }
 
-  void _handle(List<GuidanceEvent> events, {bool critical = false}) {
+  void _handle(List<GuidanceEvent> events, DateTime now, {bool critical = false}) {
     for (final event in events) {
       switch (event) {
         case GuidanceSpeak(:final text, :final important):
@@ -167,7 +188,7 @@ class LostItemMode extends ModeController {
             urgency: urgency,
           ));
         case GuidanceEnded():
-          _endSearch();
+          _endSearch(now);
       }
     }
   }
@@ -175,7 +196,7 @@ class LostItemMode extends ModeController {
   @override
   void onExit() {
     _search?.cancel();
-    _endSearch(report: false);
+    _endSearch(DateTime.now(), report: false);
     host.clearLostItem();
   }
 
@@ -199,6 +220,8 @@ class LostItemMode extends ModeController {
     }
 
     final s = _search;
+    final interval = _lastFrameAt == null ? null : now.difference(_lastFrameAt!).inMilliseconds.toDouble();
+    _lastFrameAt = now;
     if (s != null) {
       localDetector.latest = analysis;
       final frame = services.latestFrame() ?? _noFrame;
@@ -208,7 +231,8 @@ class LostItemMode extends ModeController {
         if (!identical(_search, s) || s.isEnded) return;
         final result = await detector.detect(s.query, frame);
         if (!identical(_search, s)) return;
-        _handle(s.onResult(result, now), critical: critical);
+        _trials?.detectionResult(result, frameIntervalMs: interval);
+        _handle(s.onResult(result, now), now, critical: critical);
         _report();
       }).catchError((Object _) {});
     }

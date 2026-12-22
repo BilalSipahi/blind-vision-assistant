@@ -17,6 +17,8 @@ import '../core/models/sensor_reading.dart';
 import '../features/lost_item/application/lost_item_controller.dart';
 import '../features/lost_item/domain/item_detector.dart';
 import '../features/lost_item/domain/lost_item_guidance.dart';
+import '../features/lost_item/evaluation/trial_log_controller.dart';
+import '../features/lost_item/presentation/lost_item_test_sheet.dart';
 import '../services/audio/audio_coordinator.dart';
 import '../services/audio/audio_interruption_service.dart';
 import '../services/audio/binaural_synthesizer.dart' show Earcon;
@@ -140,6 +142,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       currentAddress: () => _locationService.snapshot.address,
       latestFrame: () => _visionPipeline.latestFrame,
       vlmDetector: ref.read(vlmDetectorProvider),
+      trialSink: ref.read(trialLogProvider.notifier),
     ),
     this,
   );
@@ -1175,6 +1178,30 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   @override
   void openDeveloperPanel() => _openHardwareSheet();
+
+  @override
+  void openLostItemTestPanel() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.black,
+      builder: (_) => LostItemTestSheet(
+        onSpeak: (text) async {
+          if (!widget.autoStartPlatformServices) return;
+          await _audioCoordinator.speak(text, priority: AudioPriority.userInteraction);
+        },
+      ),
+    );
+  }
+
+  @override
+  String markTrialFalseAlarm() => ref.read(trialLogProvider.notifier).markFalseAlarm();
+
+  @override
+  String markTrialCorrect() => ref.read(trialLogProvider.notifier).markLastCorrect();
+
+  @override
+  String describeTrialSummary() => ref.read(trialLogProvider).summary.spoken;
 
   @override
   void openMapPanel() => _openMapSheet();
