@@ -57,7 +57,7 @@ class BottomPanel extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 16,
+                  fontSize: 18,
                   fontWeight: FontWeight.w700,
                   height: 1.28,
                 ),
@@ -71,7 +71,7 @@ class BottomPanel extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: SizedBox(
-                  height: 52,
+                  height: 56,
                   child: Semantics(
                     button: true,
                     label: 'Şimdi Oku. Bekleme süresi olmadan önünüzdeki sahneyi veya parayı hemen özetler.',
@@ -97,7 +97,7 @@ class BottomPanel extends StatelessWidget {
                       label: const Text(
                         'Şimdi Oku',
                         style: TextStyle(
-                          fontSize: 15,
+                          fontSize: 17,
                           fontWeight: FontWeight.w900,
                         ),
                       ),
@@ -108,7 +108,7 @@ class BottomPanel extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: SizedBox(
-                  height: 52,
+                  height: 56,
                   child: Semantics(
                     button: true,
                     label: 'Sesli Asistan. Rota, konum, fener, sensör veya çevre sorusu sormak için dokunun.',
@@ -137,7 +137,7 @@ class BottomPanel extends StatelessWidget {
                       label: Text(
                         ui.isListening ? 'Dinleniyor' : 'Sesli Asistan',
                         style: const TextStyle(
-                          fontSize: 15,
+                          fontSize: 17,
                           fontWeight: FontWeight.w800,
                         ),
                       ),

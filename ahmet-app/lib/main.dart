@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app/service_providers.dart';
 import 'services/logging/app_logger.dart';
 import 'ui/blind_vision_home.dart';
+import 'ui/theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -13,7 +14,12 @@ Future<void> main() async {
 
   // Yakalanmamış hiçbir hata sessiz kalmasın: hepsi kayda düşer.
   FlutterError.onError = (details) {
-    log.error('Flutter', 'Yakalanmamış arayüz hatası', details.exception, details.stack);
+    log.error(
+      'Flutter',
+      'Yakalanmamış arayüz hatası',
+      details.exception,
+      details.stack,
+    );
     FlutterError.presentError(details);
   };
   PlatformDispatcher.instance.onError = (error, stack) {
@@ -46,7 +52,9 @@ class BlindVisionApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ProviderScope(
       overrides: <Override>[
-        platformServicesEnabledProvider.overrideWithValue(autoStartPlatformServices),
+        platformServicesEnabledProvider.overrideWithValue(
+          autoStartPlatformServices,
+        ),
         ...overrides,
       ],
       child: _buildMaterialApp(),
@@ -57,17 +65,12 @@ class BlindVisionApp extends StatelessWidget {
     return MaterialApp(
       title: 'BlindVision',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: Colors.black,
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF00E5FF),
-          onPrimary: Colors.black,
-          secondary: Color(0xFFFFD600),
-          surface: Color(0xFF0E1116),
-        ),
-        useMaterial3: true,
-      ),
+      // Her zaman koyu, yüksek kontrastlı tema (sistem açık temada olsa da).
+      theme: buildAppTheme(),
+      darkTheme: buildAppTheme(),
+      highContrastTheme: buildAppTheme(),
+      highContrastDarkTheme: buildAppTheme(),
+      themeMode: ThemeMode.dark,
       home: BlindVisionHome(
         autoStartPlatformServices: autoStartPlatformServices,
       ),

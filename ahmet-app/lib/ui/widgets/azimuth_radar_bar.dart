@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/obstacle_alert.dart';
+import '../theme/app_theme.dart';
 
 /// Etkin uyarının yönünü SOL–SAĞ çubuğu üzerinde nokta olarak gösterir.
 class AzimuthRadarBar extends StatelessWidget {
@@ -26,7 +27,7 @@ class AzimuthRadarBar extends StatelessWidget {
               'SOL',
               style: TextStyle(
                 color: Colors.white70,
-                fontSize: 10,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -44,7 +45,7 @@ class AzimuthRadarBar extends StatelessWidget {
                         Container(
                           height: 4,
                           decoration: BoxDecoration(
-                            color: Colors.white24,
+                            color: AppColors.outline,
                             borderRadius: BorderRadius.circular(2),
                           ),
                         ),
@@ -70,7 +71,7 @@ class AzimuthRadarBar extends StatelessWidget {
               'SAĞ',
               style: TextStyle(
                 color: Colors.white70,
-                fontSize: 10,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
               ),
             ),

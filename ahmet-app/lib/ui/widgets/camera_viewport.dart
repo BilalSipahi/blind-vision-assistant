@@ -1,8 +1,10 @@
 import 'package:camera/camera.dart';
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/app_mode.dart';
 import '../../core/models/detection_result.dart';
+import '../../features/home/eyes_free_actions.dart';
 import '../../features/home/home_ui_state.dart';
 import '../../services/audio/spatial_audio_service.dart';
 import 'azimuth_radar_bar.dart';
@@ -21,6 +23,8 @@ class CameraViewport extends StatelessWidget {
     required this.onLongPress,
     required this.onHorizontalSwipe,
     required this.onVerticalSwipe,
+    required this.onModeSummary,
+    this.accessibilityActions = const <EyesFreeAction, VoidCallback>{},
   });
 
   final AppMode mode;
@@ -32,18 +36,39 @@ class CameraViewport extends StatelessWidget {
   final GestureDragEndCallback onHorizontalSwipe;
   final GestureDragEndCallback onVerticalSwipe;
 
+  /// Ekran okuyucu açıkken "iki kez dokun" doğrudan bunu çağırır (dokunma
+  /// sayacı ekran okuyucuda çalışmaz).
+  final VoidCallback onModeSummary;
+
+  /// Ekran okuyucunun "Eylemler" menüsü (mod değiştirme vb.).
+  final Map<EyesFreeAction, VoidCallback> accessibilityActions;
+
   @override
   Widget build(BuildContext context) {
     final accent = mode.accentColor;
     final isCritical = ui.isCritical;
     final cameraController = this.cameraController;
+    final screenReader = MediaQuery.accessibleNavigationOf(context);
     return Semantics(
-      label:
-          'BlindVision kamera alanı. Aktif mod: ${mode.title}. '
-          'Sesli komut için uzun bas, mod için çift dokun veya yana kaydır, '
-          'fener için üç kez dokun, konum için yukarı, susturmak için aşağı kaydır.',
+      container: true,
+      label: 'BlindVision kamera alanı. Aktif mod: ${mode.title}.',
+      hint: screenReader
+          ? 'İki kez dokun: mod özeti. İki kez dokunup basılı tut: sesli komut. '
+                'Mod değiştirmek, konum, sustur ve fener için eylemler menüsünü kullan.'
+          : 'Sesli komut için uzun bas, mod özeti için iki kez dokun, '
+                'mod değiştirmek için yana kaydır, fener için üç kez dokun, '
+                'konum için yukarı, susturmak için aşağı kaydır.',
+      onTap: onModeSummary,
+      onLongPress: onLongPress,
+      customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
+        for (final entry in accessibilityActions.entries)
+          entry.key.semanticsAction: entry.value,
+      },
       child: GestureDetector(
         key: const Key('eyes_free_surface'),
+        // Ekran okuyucu eylemleri yukarıdaki Semantics'ten gelir; burada
+        // tekrar eklenirse tek dokunuş iki kez işlenir.
+        excludeFromSemantics: true,
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         onLongPress: onLongPress,
@@ -74,7 +99,7 @@ class CameraViewport extends StatelessWidget {
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 18,
+                        fontSize: 20,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -125,12 +150,15 @@ class CameraViewport extends StatelessWidget {
                                 size: 16,
                               ),
                               const SizedBox(width: 6),
-                              Text(
-                                '${ui.fps.toStringAsFixed(0)} FPS • Tespit: ${ui.detections.length} • ${headphones ? '3B Kulaklık' : 'Hoparlör'}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                              // Dar ekranda veya büyük yazıda alt satıra geçer.
+                              Flexible(
+                                child: Text(
+                                  '${ui.fps.toStringAsFixed(0)} FPS • Tespit: ${ui.detections.length} • ${headphones ? '3B Kulaklık' : 'Hoparlör'}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ],

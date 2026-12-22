@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/app_mode.dart';
+import '../theme/app_theme.dart';
 
 /// Alttaki 4 büyük mod sekmesi (Yürüyüş | Eşya | Para | Market).
 class ModeTabBar extends StatelessWidget {
@@ -39,7 +40,9 @@ class ModeTabBar extends StatelessWidget {
                             : const Color(0xFF1A202B),
                         borderRadius: BorderRadius.circular(13),
                         border: Border.all(
-                          color: selected ? mode.accentColor : Colors.white24,
+                          color: selected
+                              ? mode.accentColor
+                              : AppColors.outline,
                           width: 1.4,
                         ),
                       ),
@@ -58,7 +61,7 @@ class ModeTabBar extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: selected ? Colors.black : Colors.white,
-                              fontSize: 12,
+                              fontSize: 15,
                               fontWeight: FontWeight.w800,
                             ),
                           ),

@@ -31,6 +31,7 @@ import '../services/vision/ocr_vision_service.dart';
 import '../services/vision/vision_pipeline_service.dart';
 import '../services/vision/yolo_service.dart';
 import '../features/camera/camera_health_monitor.dart';
+import '../features/home/eyes_free_actions.dart';
 import '../features/home/home_ui_state.dart';
 import '../features/modes/app_mode_provider.dart';
 import '../features/modes/mode_controller.dart';
@@ -909,6 +910,18 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     );
   }
 
+  /// Ekran okuyucu (TalkBack / VoiceOver) eylemleri: kaydırma jestlerinin karşılığı.
+  late final Map<EyesFreeAction, VoidCallback> _accessibilityActions =
+      <EyesFreeAction, VoidCallback>{
+        EyesFreeAction.nextMode: () => unawaited(_cycleMode()),
+        EyesFreeAction.previousMode: () => unawaited(_cycleMode(reverse: true)),
+        EyesFreeAction.modeSummary: () => unawaited(_speakActiveModeSummary()),
+        EyesFreeAction.voiceCommand: () => unawaited(_startPushToTalk()),
+        EyesFreeAction.whereAmI: () => unawaited(_speakCurrentLocation()),
+        EyesFreeAction.toggleMute: () => unawaited(_toggleMute()),
+        EyesFreeAction.toggleTorch: () => unawaited(_handleTripleTapTorch()),
+      };
+
   /// Yatay kaydırma -> Modlar arası ileri/geri geçiş.
   void _handleHorizontalSwipe(DragEndDetails details) {
     final v = details.primaryVelocity ?? 0;
@@ -1161,6 +1174,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
                 onLongPress: () => unawaited(_startPushToTalk()),
                 onHorizontalSwipe: _handleHorizontalSwipe,
                 onVerticalSwipe: _handleVerticalSwipe,
+                onModeSummary: () => unawaited(_speakActiveModeSummary()),
+                accessibilityActions: _accessibilityActions,
               ),
             ),
 
