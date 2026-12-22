@@ -1,35 +1,43 @@
 import 'dart:async';
 
 import 'package:camera/camera.dart';
-import 'package:flutter/services.dart';
 
 import '../../core/models/app_mode.dart';
 import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
 import '../logging/app_logger.dart';
+import 'frame_source.dart';
 import 'ocr_vision_service.dart';
 import 'yolo_service.dart';
 
-/// Arka kamera akışını yönetip aktif [AppMode]'a göre YOLOv8n (~15 FPS)
-/// ve ML Kit OCR / TL Para tanıma motorlarını besleyen birleşik boru hattı.
+/// Aktif [FrameSource]'tan gelen kareleri aktif [AppMode]'a göre YOLO (~15 FPS),
+/// ML Kit OCR ve TL para tanıma motorlarına dağıtan birleşik boru hattı.
+///
+/// Varsayılan kaynak telefon kamerasıdır ([PhoneCameraFrameSource]); ESP32-CAM
+/// gibi başka bir kaynak [useFrameSource] ile takılabilir.
 class VisionPipelineService {
   static const String _tag = 'Kamera';
 
   VisionPipelineService({
     YoloService? yoloService,
     OcrVisionService? ocrService,
+    PhoneCameraFrameSource? phoneCamera,
   })  : _yoloService = yoloService ?? YoloService(),
-        _ocrService = ocrService ?? OcrVisionService();
+        _ocrService = ocrService ?? OcrVisionService(),
+        _phoneCamera = phoneCamera ?? PhoneCameraFrameSource() {
+    _activeSource = _phoneCamera;
+  }
 
   final YoloService _yoloService;
   final OcrVisionService _ocrService;
+  final PhoneCameraFrameSource _phoneCamera;
+  late FrameSource _activeSource;
+  StreamSubscription<VisionFrame>? _frameSub;
 
-  CameraController? _cameraController;
-  CameraDescription? _rearCamera;
   AppMode _activeMode = AppMode.freeWalk;
-  bool _isStreaming = false;
   bool _yoloReady = false;
   bool _isTorchOn = false;
+  bool _aiInitStarted = false;
   DateTime _lastAuxOcrAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastAuxYoloAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -51,11 +59,17 @@ class VisionPipelineService {
   final StreamController<bool> _aiReadyController =
       StreamController<bool>.broadcast();
 
-  CameraController? get cameraController => _cameraController;
-  bool get isCameraReady => _cameraController?.value.isInitialized ?? false;
+  /// Önizleme için telefon kamerası denetleyicisi (başka kaynak takılıysa da durur).
+  CameraController? get cameraController => _phoneCamera.controller;
+
+  /// Aktif kaynak kare üretmeye hazır mı?
+  bool get isCameraReady => identical(_activeSource, _phoneCamera)
+      ? _phoneCamera.isInitialized
+      : _activeSource.isRunning;
   bool get isYoloReady => _yoloReady;
   bool get isTorchOn => _isTorchOn;
   AppMode get activeMode => _activeMode;
+  FrameSource get activeSource => _activeSource;
   List<DetectionResult> get latestDetections => _latestDetections;
   DepthZoneSummary? get latestDepthSummary => _latestDepthSummary;
   String get latestOcrRawText => _latestOcrRawText;
@@ -73,7 +87,7 @@ class VisionPipelineService {
 
   /// Arka kamera fenerini (flaş/torch) açar veya kapatır.
   Future<bool> setTorchEnabled(bool enabled) async {
-    final controller = _cameraController;
+    final controller = _phoneCamera.controller;
     if (controller == null || !controller.value.isInitialized) {
       _isTorchOn = false;
       return false;
@@ -83,110 +97,50 @@ class VisionPipelineService {
       _isTorchOn = enabled;
       return true;
     } catch (e, st) {
-      log.warning('Kamera', 'setTorchEnabled başarısız', e, st);
+      log.warning(_tag, 'Fener ayarlanamadı', e, st);
       return false;
     }
   }
 
-  /// Arka kamerayı hemen açar; Native Android Çift Yapay Zeka (YOLOv8n-OIV7 + MiDaS)
-  /// motorlarını arka planda başlatarak önizlemenin hiç beklemeden görünmesini sağlar.
+  /// Yapay zeka motorlarını arka planda başlatır ve aktif kaynağı açar.
   Future<void> initialize() async {
     if (!_aiInitStarted) {
       _aiInitStarted = true;
       unawaited(_initializeAiModels());
     }
-    await _initializeCamera();
+    await startStream();
   }
 
-  bool _aiInitStarted = false;
+  /// Kare kaynağını değiştirir (ör. ESP32-CAM'e geçiş). Eski kaynak durdurulur.
+  Future<void> useFrameSource(FrameSource source) async {
+    if (identical(source, _activeSource)) return;
+    await stopStream();
+    if (!identical(_activeSource, _phoneCamera)) {
+      await _activeSource.dispose();
+    }
+    _activeSource = source;
+    log.info(_tag, 'Kare kaynağı: ${source.name}');
+    await startStream();
+  }
 
   /// Uygulama arka plana geçince kamerayı tamamen bırakır (Android kamera
-  /// erişimini arka planda geri alabilir). Denetleyici önce `null` yapılır ki
-  /// arayüz serbest bırakılmış denetleyiciyi çizmeye çalışmasın.
+  /// erişimini arka planda geri alabilir).
   Future<void> suspendCamera() async {
-    final controller = _cameraController;
-    if (controller == null) return;
-    _cameraController = null;
-    _isStreaming = false;
     _isTorchOn = false;
-    try {
-      if (controller.value.isStreamingImages) {
-        await controller.stopImageStream();
-      }
-    } catch (e, st) {
-      log.warning(_tag, 'Askıya alırken görüntü akışı durdurulamadı', e, st);
-    }
-    try {
-      await controller.dispose();
-    } catch (e, st) {
-      log.warning(_tag, 'Kamera denetleyicisi kapatılamadı', e, st);
-    }
+    await stopStream();
+    await _phoneCamera.release();
   }
 
-  /// Ön plana dönünce kamerayı gerekiyorsa sıfırdan kurar ve akışı başlatır.
-  /// Kamera çalışır durumdaysa `true` döner.
+  /// Ön plana dönünce kaynağı gerekiyorsa sıfırdan kurar ve akışı başlatır.
+  /// Kaynak çalışır durumdaysa `true` döner.
   Future<bool> resumeCamera() async {
     try {
-      if (isCameraReady) {
-        await startStream();
-      } else {
-        await initialize();
-      }
+      await initialize();
       return isCameraReady;
     } catch (e, st) {
       log.error(_tag, 'Kamera yeniden başlatılamadı', e, st);
       return false;
     }
-  }
-
-  Future<void> _initializeCamera() async {
-    if (isCameraReady) {
-      await startStream();
-      return;
-    }
-
-    final cameras = await availableCameras();
-    if (cameras.isEmpty) {
-      throw StateError('Cihazda kullanılabilir kamera bulunamadı.');
-    }
-
-    _rearCamera = cameras.firstWhere(
-      (c) => c.lensDirection == CameraLensDirection.back,
-      orElse: () => cameras.first,
-    );
-
-    final controller = CameraController(
-      _rearCamera!,
-      ResolutionPreset.high,
-      enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.yuv420,
-    );
-    try {
-      await controller.initialize();
-    } catch (_) {
-      await controller.dispose();
-      rethrow;
-    }
-    _cameraController = controller;
-
-    // Netlik ve sabit dikey piksel oranı için sürekli oto-odak, oto-pozlama ve dikey kilit
-    try {
-      await _cameraController!.lockCaptureOrientation(DeviceOrientation.portraitUp);
-    } catch (e, st) {
-      log.warning('Kamera', 'Yön kilidi ayarlanamadı', e, st);
-    }
-    try {
-      await _cameraController!.setFocusMode(FocusMode.auto);
-    } catch (e, st) {
-      log.warning('Kamera', 'Odak modu ayarlanamadı', e, st);
-    }
-    try {
-      await _cameraController!.setExposureMode(ExposureMode.auto);
-    } catch (e, st) {
-      log.warning('Kamera', 'Pozlama modu ayarlanamadı', e, st);
-    }
-
-    await startStream();
   }
 
   Future<void> _initializeAiModels() async {
@@ -197,29 +151,22 @@ class VisionPipelineService {
   }
 
   Future<void> startStream() async {
-    final controller = _cameraController;
-    if (controller == null || !controller.value.isInitialized || _isStreaming) {
-      return;
-    }
-    if (controller.value.isStreamingImages) {
-      _isStreaming = true;
-      return;
-    }
-
-    _isStreaming = true;
-    final orientation = _rearCamera?.sensorOrientation ?? 90;
-
-    await controller.startImageStream((CameraImage frame) {
-      _handleFrame(frame, orientation);
-    });
+    _frameSub ??= _activeSource.frames.listen(_handleFrame);
+    await _activeSource.start();
   }
 
-  void _handleFrame(CameraImage frame, int orientation) {
+  Future<void> stopStream() async {
+    await _frameSub?.cancel();
+    _frameSub = null;
+    await _activeSource.stop();
+  }
+
+  void _handleFrame(VisionFrame frame) {
     final now = DateTime.now();
 
     if (_activeMode.usesObstacleDetection) {
       _yoloService
-          .detectCameraFrame(frame, sensorOrientation: orientation)
+          .detectFrame(frame)
           .then((analysis) {
         if (analysis == null) return;
         _latestDetections = analysis.detections;
@@ -236,7 +183,7 @@ class VisionPipelineService {
           now.difference(_lastAuxOcrAt) >= const Duration(milliseconds: 1400)) {
         _lastAuxOcrAt = now;
         _ocrService
-            .processCameraImage(frame, sensorOrientation: orientation)
+            .processFrame(frame)
             .then((ocrResult) {
           if (ocrResult != null && ocrResult.rawFullText.isNotEmpty) {
             _latestOcrRawText = ocrResult.rawFullText;
@@ -247,7 +194,7 @@ class VisionPipelineService {
       // TL Para Tanıma Modu: Çift YOLO (Madeni Para 5kr-1TL + Banknot 5-200TL)
       // + tamamlayıcı OCR (5 TL madeni para ve banknot metin doğrulaması).
       _yoloService
-          .detectCurrencyFrame(frame, sensorOrientation: orientation)
+          .detectCurrencyFrame(frame)
           .then((currencyDets) {
         if (currencyDets == null) return;
         _latestDetections = currencyDets;
@@ -260,7 +207,7 @@ class VisionPipelineService {
       if (now.difference(_lastAuxOcrAt) >= const Duration(milliseconds: 650)) {
         _lastAuxOcrAt = now;
         _ocrService
-            .processCameraImage(frame, sensorOrientation: orientation)
+            .processFrame(frame)
             .then((ocrResult) {
           if (ocrResult == null || ocrResult.rawFullText.isEmpty) return;
           _latestOcrRawText = ocrResult.rawFullText;
@@ -272,7 +219,7 @@ class VisionPipelineService {
     } else {
       // Market modunda ML Kit On-Device OCR çalışır (etiket, metin, ilaç SKT).
       _ocrService
-          .processCameraImage(frame, sensorOrientation: orientation)
+          .processFrame(frame)
           .then((ocrResult) {
         if (ocrResult == null || ocrResult.rawFullText.isEmpty) return;
         _latestOcrRawText = ocrResult.rawFullText;
@@ -288,7 +235,7 @@ class VisionPipelineService {
           now.difference(_lastAuxYoloAt) >= const Duration(milliseconds: 700)) {
         _lastAuxYoloAt = now;
         _yoloService
-            .detectCameraFrame(frame, sensorOrientation: orientation)
+            .detectFrame(frame)
             .then((analysis) {
           if (analysis == null) return;
           _latestDetections = analysis.detections;
@@ -304,11 +251,13 @@ class VisionPipelineService {
   /// Bas-Konuş sorusu geldiğinde o anki tek kare üzerinde hem OCR hem YOLO
   /// çalıştırarak güncel sahne verisini garantiler.
   Future<void> captureFreshSnapshotForQuestion() async {
-    final controller = _cameraController;
+    // Tek kare çekim yalnızca telefon kamerasında; diğer kaynaklarda son kareler kullanılır.
+    if (!identical(_activeSource, _phoneCamera)) return;
+    final controller = _phoneCamera.controller;
     if (controller == null || !controller.value.isInitialized) return;
 
     try {
-      final wasStreaming = _isStreaming;
+      final wasStreaming = _phoneCamera.isRunning;
       if (wasStreaming) {
         await stopStream();
       }
@@ -332,9 +281,9 @@ class VisionPipelineService {
         await startStream();
       }
     } catch (e, st) {
-      log.warning('Kamera', 'captureFreshSnapshotForQuestion başarısız', e, st);
+      log.warning(_tag, 'Soru için tek kare çekilemedi', e, st);
       // Kare yakalama başarısız olursa son canlı akış verileri kullanılır.
-      if (!_isStreaming) {
+      if (!_phoneCamera.isRunning) {
         await startStream();
       }
     }
@@ -354,20 +303,10 @@ class VisionPipelineService {
     }
   }
 
-  Future<void> stopStream() async {
-    final controller = _cameraController;
-    if (controller == null || !_isStreaming) return;
-    _isStreaming = false;
-    try {
-      await controller.stopImageStream();
-    } catch (e, st) {
-      log.warning('Kamera', 'stopStream başarısız', e, st);
-    }
-  }
-
   Future<void> dispose() async {
     await stopStream();
-    await _cameraController?.dispose();
+    if (!identical(_activeSource, _phoneCamera)) await _activeSource.dispose();
+    await _phoneCamera.dispose();
     await _yoloService.dispose();
     await _ocrService.dispose();
     await _analysisController.close();

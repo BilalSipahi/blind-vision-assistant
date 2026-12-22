@@ -21,7 +21,7 @@ import '../services/audio/haptic_service.dart';
 import '../services/audio/spatial_audio_service.dart';
 import '../services/audio/voice_assistant_service.dart';
 import '../services/hardware/device_sensors_service.dart';
-import '../services/hardware/hardware_key_service.dart';
+import '../services/hardware/hardware_trigger_source.dart';
 import '../services/location/location_navigation_service.dart';
 import '../services/logging/app_logger.dart';
 import '../services/permissions/permission_service.dart';
@@ -72,7 +72,11 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     spatial: _spatialAudio,
     haptics: _haptics,
   )..onListeningEnded = _onListeningSessionEnded;
-  final HardwareKeyService _hardwareKeys = HardwareKeyService();
+  final VolumeKeyTriggerSource _volumeKeys = VolumeKeyTriggerSource();
+  final SimulatedTriggerSource _simulatedTriggers = SimulatedTriggerSource();
+  late final HardwareTriggerHub _hardwareTriggers = HardwareTriggerHub(
+    sources: <HardwareTriggerSource>[_volumeKeys, _simulatedTriggers, BleTriggerSource()],
+  );
   final DeviceSensorsService _deviceSensors = DeviceSensorsService();
   final LocationNavigationService _locationService = LocationNavigationService();
   late final SensorConnectionManager _sensorManager = SensorConnectionManager(
@@ -121,6 +125,8 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _wireStreams();
+    // Ses tuşu, BLE iskeleti ve simülasyon her zaman dinlenir (testte de).
+    unawaited(_hardwareTriggers.start());
     if (widget.autoStartPlatformServices) {
       _bootstrapAllSystems();
     } else {
@@ -170,13 +176,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       }),
     );
     _subs.add(
-      _hardwareKeys.events.listen((action) {
-        if (action == 'push_to_talk') {
-          _startPushToTalk();
-        } else if (action == 'describe_scene') {
-          _speakActiveModeSummary();
-        }
-      }),
+      _hardwareTriggers.triggers.listen(_onHardwareTrigger),
     );
     _subs.add(
       _deviceSensors.events.listen(_onDeviceSensorEvent),
@@ -188,7 +188,6 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
 
     await _spatialAudio.initialize();
     await _voiceAssistant.initialize();
-    _hardwareKeys.initialize();
     _deviceSensors.start();
     _sensorManager.initialize();
     _wireAudioInterruptions();
@@ -440,6 +439,25 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     }
   }
 
+  /// Ses tuşu, BLE düğme veya simülasyondan gelen donanım komutu.
+  void _onHardwareTrigger(HardwareTrigger trigger) {
+    switch (trigger) {
+      case HardwareTrigger.pushToTalk:
+        unawaited(_startPushToTalk());
+      case HardwareTrigger.describeScene:
+        unawaited(_speakActiveModeSummary());
+      case HardwareTrigger.nextMode:
+        unawaited(_cycleMode());
+      case HardwareTrigger.previousMode:
+        unawaited(_cycleMode(reverse: true));
+    }
+  }
+
+  /// Fiziksel prototip olmadan donanım düğmesini taklit eder (testler ve geliştirici paneli).
+  @visibleForTesting
+  void simulateHardwareTrigger(HardwareTrigger trigger) =>
+      _simulatedTriggers.simulate(trigger);
+
   /// Kayıp Eşya karesi: güvenlik için yalnızca ACİL engeller konuşulur;
   /// aranan eşya kadraja girerse yön ve mesafe söylenir (iskelet).
   void _onLostItemFrame(
@@ -477,10 +495,22 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
       _decisionEngine.rollbackSpoken(alert);
     }
 
-    final hint = feedback?.spokenHint;
-    if (hint != null && !_isMuted && !_isDropBeaconActive) {
+    if (_isMuted || _isDropBeaconActive || feedback == null || !feedback.found) {
+      return;
+    }
+    final hint = feedback.spokenHint;
+    if (hint != null) {
       unawaited(
         _audioCoordinator.speak(hint, priority: AudioPriority.normalAnnouncement),
+      );
+    } else if (feedback.distanceCm != null) {
+      // Konuşmalar arasında eşyanın yönünü 3B ses ipucuyla takip ettir.
+      unawaited(
+        _audioCoordinator.playDirectionalCueIfSilent(
+          azimuthDeg: feedback.azimuth * 90.0,
+          distanceM: feedback.distanceCm! / 100.0,
+          urgency: feedback.sonarUrgency,
+        ),
       );
     }
   }
@@ -1386,7 +1416,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
         onBeforeTestCue: _audioCoordinator.silenceAll,
         onVolumeTriggerChanged: (enabled) {
           setState(() => _volumeTriggerEnabled = enabled);
-          _hardwareKeys.setVolumeKeyTriggerEnabled(enabled);
+          _volumeKeys.keyService.setVolumeKeyTriggerEnabled(enabled);
         },
       ),
     );
@@ -1470,7 +1500,7 @@ class _BlindVisionHomeState extends State<BlindVisionHome>
     _audioInterruptions.dispose();
     _spatialAudio.dispose();
     _voiceAssistant.dispose();
-    _hardwareKeys.dispose();
+    _hardwareTriggers.dispose();
     _locationService.dispose();
     _sensorManager.dispose();
     super.dispose();

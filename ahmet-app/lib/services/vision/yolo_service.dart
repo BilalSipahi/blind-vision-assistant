@@ -1,10 +1,10 @@
-import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
-import 'yolo_nms.dart';
 import '../logging/app_logger.dart';
+import 'frame_source.dart';
+import 'yolo_nms.dart';
 
 /// Tek kamera karesi için Çift Yapay Zeka çıktısı:
 /// - [detections]: YOLOv8n-OIV7 (601 sınıf) tespitleri (+ her kutunun MiDaS derinliği)
@@ -67,12 +67,11 @@ class YoloService {
     }
   }
 
-  /// Canlı kamera YUV420 karesini tek çağrıda hem YOLOv8n-OIV7 hem MiDaS
-  /// derinlik motorundan geçirir.
-  Future<FrameAnalysisResult?> detectCameraFrame(
-    CameraImage image, {
-    required int sensorOrientation,
-  }) async {
+  /// Canlı kamera karesini YOLO + MiDaS derinlik motorundan geçirir.
+  ///
+  /// YUV420 (telefon) karesinde tek çağrıda tespit + derinlik üretilir.
+  /// JPEG (ESP32-CAM) karesinde yalnızca YOLO çalışır; derinlik özeti boş döner.
+  Future<FrameAnalysisResult?> detectFrame(VisionFrame frame) async {
     if (!_isInitialized || _isBusy) return null;
 
     final now = DateTime.now();
@@ -80,24 +79,28 @@ class YoloService {
       return null;
     }
 
-    if (image.planes.length < 3) return null;
+    if (frame.isJpeg) {
+      _isBusy = true;
+      _lastInferenceAt = now;
+      try {
+        final detections = await detectJpeg(frame.jpegBytes!);
+        return FrameAnalysisResult(
+          detections: detections,
+          depthSummary: DepthZoneSummary.fromMap(null),
+        );
+      } finally {
+        _isBusy = false;
+      }
+    }
+
+    if (!frame.isYuv420) return null;
 
     _isBusy = true;
     _lastInferenceAt = now;
     try {
       final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         'detectFrameWithDepth',
-        <String, dynamic>{
-          'yBytes': image.planes[0].bytes,
-          'uBytes': image.planes[1].bytes,
-          'vBytes': image.planes[2].bytes,
-          'width': image.width,
-          'height': image.height,
-          'yRowStride': image.planes[0].bytesPerRow,
-          'uvRowStride': image.planes[1].bytesPerRow,
-          'uvPixelStride': image.planes[1].bytesPerPixel ?? 1,
-          'rotation': sensorOrientation,
-        },
+        _yuvArguments(frame),
       );
       if (raw == null) return null;
 
@@ -112,7 +115,7 @@ class YoloService {
         depthSummary: depthSummary,
       );
     } catch (e, st) {
-      log.warning('YOLO', 'detectCameraFrame başarısız', e, st);
+      log.warning('YOLO', 'detectFrame başarısız', e, st);
       return null;
     } finally {
       _isBusy = false;
@@ -136,34 +139,22 @@ class YoloService {
 
   /// TL Para Tanıma modunda yerel Türk madeni para (`tr_coins_yolov8_640.tflite`)
   /// ve banknot (`tr_banknotes_yolov8.tflite`) modellerini çalıştırır.
-  Future<List<DetectionResult>?> detectCurrencyFrame(
-    CameraImage image, {
-    required int sensorOrientation,
-  }) async {
+  Future<List<DetectionResult>?> detectCurrencyFrame(VisionFrame frame) async {
     if (_isCurrencyBusy) return null;
 
     final now = DateTime.now();
     if (now.difference(_lastCurrencyInferenceAt) < currencyMinInterval) {
       return null;
     }
-    if (image.planes.length < 3) return null;
+    if (!frame.isJpeg && !frame.isYuv420) return null;
 
     _isCurrencyBusy = true;
     _lastCurrencyInferenceAt = now;
     try {
+      if (frame.isJpeg) return await detectCurrencyJpeg(frame.jpegBytes!);
       final raw = await _channel.invokeMethod<List<dynamic>>(
         'detectCurrencyFrame',
-        <String, dynamic>{
-          'yBytes': image.planes[0].bytes,
-          'uBytes': image.planes[1].bytes,
-          'vBytes': image.planes[2].bytes,
-          'width': image.width,
-          'height': image.height,
-          'yRowStride': image.planes[0].bytesPerRow,
-          'uvRowStride': image.planes[1].bytesPerRow,
-          'uvPixelStride': image.planes[1].bytesPerPixel ?? 1,
-          'rotation': sensorOrientation,
-        },
+        _yuvArguments(frame),
       );
       return YoloPostProcessor.parseNativePayload(raw);
     } catch (e, st) {
@@ -172,6 +163,22 @@ class YoloService {
     } finally {
       _isCurrencyBusy = false;
     }
+  }
+
+  /// Kotlin köprüsünün beklediği YUV420 argümanları (kanal sözleşmesi değişmedi).
+  static Map<String, dynamic> _yuvArguments(VisionFrame frame) {
+    final planes = frame.yuvPlanes!;
+    return <String, dynamic>{
+      'yBytes': planes[0].bytes,
+      'uBytes': planes[1].bytes,
+      'vBytes': planes[2].bytes,
+      'width': frame.width,
+      'height': frame.height,
+      'yRowStride': planes[0].bytesPerRow,
+      'uvRowStride': planes[1].bytesPerRow,
+      'uvPixelStride': planes[1].bytesPerPixel ?? 1,
+      'rotation': frame.rotation,
+    };
   }
 
   Future<List<DetectionResult>> detectCurrencyJpeg(Uint8List jpegBytes) async {

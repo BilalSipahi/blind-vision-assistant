@@ -54,6 +54,8 @@ class AudioCoordinator {
     required Future<void> Function(ObstacleAlert alert) onPlaySonar,
     required Future<void> Function() onStopSonar,
     Future<void> Function(Earcon earcon)? onPlayEarcon,
+    Future<void> Function(double azimuthDeg, double distanceM, AlertUrgency urgency)?
+        onPlayDirectionalCue,
     Future<void> Function(String text, AudioPriority priority)?
         onSpeechUnavailable,
     this.postSpeechGrace = const Duration(milliseconds: 350),
@@ -69,6 +71,7 @@ class AudioCoordinator {
         _playSonarCallback = onPlaySonar,
         _stopSonarCallback = onStopSonar,
         _playEarconCallback = onPlayEarcon,
+        _playDirectionalCueCallback = onPlayDirectionalCue,
         _speechUnavailableCallback = onSpeechUnavailable,
         _clock = clock ?? DateTime.now;
 
@@ -85,6 +88,12 @@ class AudioCoordinator {
       onPlaySonar: spatial.playForAlert,
       onStopSonar: spatial.stop,
       onPlayEarcon: spatial.playEarcon,
+      onPlayDirectionalCue: (azimuthDeg, distanceM, urgency) =>
+          spatial.playDirectionalCue(
+            azimuthDeg: azimuthDeg,
+            distanceM: distanceM,
+            urgency: urgency,
+          ),
       onSpeechUnavailable: (text, priority) async {
         final critical = priority == AudioPriority.criticalObstacle;
         log.warning('Ses', 'TTS yok, bip + titreşim yedeği çalınıyor (${priority.name})');
@@ -107,6 +116,8 @@ class AudioCoordinator {
   final Future<void> Function(ObstacleAlert alert) _playSonarCallback;
   final Future<void> Function() _stopSonarCallback;
   final Future<void> Function(Earcon earcon)? _playEarconCallback;
+  final Future<void> Function(double azimuthDeg, double distanceM, AlertUrgency urgency)?
+      _playDirectionalCueCallback;
   final Future<void> Function(String text, AudioPriority priority)?
       _speechUnavailableCallback;
   final Duration postSpeechGrace;
@@ -366,6 +377,23 @@ class AudioCoordinator {
     if (isSpeechBusy) return false;
     await _playSonarCallback(alert);
     return true;
+  }
+
+  /// Ses kanalı tamamen boşsa yön + mesafe ipucu çalar (konuşmayla asla çakışmaz).
+  Future<bool> playDirectionalCueIfSilent({
+    required double azimuthDeg,
+    required double distanceM,
+    AlertUrgency urgency = AlertUrgency.medium,
+  }) async {
+    final play = _playDirectionalCueCallback;
+    if (play == null || isSpeechBusy) return false;
+    try {
+      await play(azimuthDeg, distanceM, urgency);
+      return true;
+    } catch (e, st) {
+      log.warning('Ses', 'Yön ipucu çalınamadı', e, st);
+      return false;
+    }
   }
 
   /// Tüm sesleri anında susturur.

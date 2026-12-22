@@ -17,6 +17,36 @@ enum AudioOutputMode {
   final String label;
 }
 
+/// Yön (derece) + mesafe (metre) ipucunun sentezleyici parametrelerine çevrimi.
+class DirectionalCueParams {
+  const DirectionalCueParams({
+    required this.azimuth,
+    required this.distanceCm,
+    required this.urgency,
+  });
+
+  /// `azimuthDeg`: 0 = tam önde, negatif = sol, pozitif = sağ (−90…+90 dışı kırpılır).
+  /// `distanceM`: metre (0.3…3.5 m sentez aralığına kırpılır).
+  factory DirectionalCueParams.from({
+    required double azimuthDeg,
+    required double distanceM,
+    required AlertUrgency urgency,
+  }) {
+    final deg = azimuthDeg.isFinite ? azimuthDeg.clamp(-90.0, 90.0) : 0.0;
+    final meters = distanceM.isFinite ? distanceM.clamp(0.3, 3.5) : 3.5;
+    return DirectionalCueParams(
+      azimuth: deg / 90.0,
+      distanceCm: (meters * 100).round(),
+      urgency: urgency,
+    );
+  }
+
+  /// −1 (tam sol) … +1 (tam sağ).
+  final double azimuth;
+  final int distanceCm;
+  final AlertUrgency urgency;
+}
+
 /// Kablolu/Bluetooth kulaklık algılama + 3B Binaural sonar çalma yöneticisi.
 class SpatialAudioService {
   SpatialAudioService({
@@ -196,6 +226,43 @@ class SpatialAudioService {
       log.warning('3BSes', 'Earcon çalınamadı (${earcon.name})', e);
     } finally {
       _isPlaying = false;
+    }
+  }
+
+  /// Yön ve mesafeye göre tek bir 3B ses ipucu çalar (ör. Kayıp Eşya yönlendirmesi).
+  ///
+  /// Kulaklık takılıysa tam binaural ses (ITD + ILD), değilse hoparlörde
+  /// mesafeyle tizleşen bip çalınır. Hoparlörde de yakınlık duyulabilir; yön
+  /// bilgisi yalnızca kulaklıkla anlamlıdır. Sonar kapalıysa çalmaz.
+  Future<void> playDirectionalCue({
+    required double azimuthDeg,
+    required double distanceM,
+    AlertUrgency urgency = AlertUrgency.medium,
+  }) async {
+    if (_isDisposed || !_sonarEnabled || _isPlaying) return;
+    final params = DirectionalCueParams.from(
+      azimuthDeg: azimuthDeg,
+      distanceM: distanceM,
+      urgency: urgency,
+    );
+    final wav = isHeadphoneConnected
+        ? _synthesizer.synthesizeSonarWav(
+            azimuth: params.azimuth,
+            distanceCm: params.distanceCm,
+            urgency: params.urgency,
+          )
+        : _synthesizer.synthesizeSimpleBeepWav(
+            frequencyHz: _synthesizer.frequencyForDistanceCm(params.distanceCm),
+          );
+    try {
+      _isPlaying = true;
+      await _player.play(BytesSource(wav));
+      Future<void>.delayed(const Duration(milliseconds: 160), () {
+        _isPlaying = false;
+      });
+    } catch (e, st) {
+      _isPlaying = false;
+      log.warning('3BSes', 'Yön ipucu çalınamadı', e, st);
     }
   }
 

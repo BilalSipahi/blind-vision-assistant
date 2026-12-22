@@ -1,13 +1,15 @@
+import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui';
 
-import 'package:camera/camera.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/engines/currency_parser.dart';
 import '../../core/engines/text_cleaner.dart';
 import '../logging/app_logger.dart';
+import 'frame_source.dart';
+import 'yuv_converter.dart';
 
 /// Tek kare OCR çıktısı (ham metin, temizlenmiş odak metni, varsa SKT ve TL banknot).
 class OcrScanResult {
@@ -43,10 +45,10 @@ class OcrVisionService {
   bool _isBusy = false;
   DateTime _lastScanAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  /// Canlı Android YUV420 kamera karesinden çevrimdışı metin/para taraması yapar.
-  Future<OcrScanResult?> processCameraImage(
-    CameraImage image, {
-    required int sensorOrientation,
+  /// Canlı kameradan (telefon YUV420 veya ESP32-CAM JPEG) çevrimdışı
+  /// metin/para taraması yapar. YUV→NV21 dönüşümü ayrı bir Isolate'te çalışır.
+  Future<OcrScanResult?> processFrame(
+    VisionFrame frame, {
     bool force = false,
   }) async {
     if (_isBusy) return null;
@@ -55,24 +57,46 @@ class OcrVisionService {
       return null;
     }
 
-    final inputImage = _cameraImageToInputImage(image, sensorOrientation);
-    if (inputImage == null) return null;
-
     _isBusy = true;
     _lastScanAt = now;
+    File? tempJpeg;
     try {
+      final InputImage? inputImage;
+      if (frame.isJpeg) {
+        // ML Kit ham baytta JPEG kabul etmez; kareyi geçici dosyadan okur.
+        tempJpeg = await _writeTempJpeg(frame);
+        inputImage = InputImage.fromFilePath(tempJpeg.path);
+      } else {
+        inputImage = await _frameToInputImage(frame);
+      }
+      if (inputImage == null) return null;
+
       final recognized = await _recognizer.processImage(inputImage);
       return _buildScanResult(
         recognized,
-        frameWidth: image.width.toDouble(),
-        frameHeight: image.height.toDouble(),
+        frameWidth: (frame.width > 0 ? frame.width : 640).toDouble(),
+        frameHeight: (frame.height > 0 ? frame.height : 640).toDouble(),
       );
     } catch (e, st) {
-      log.warning('OCR', 'processCameraImage başarısız', e, st);
+      log.warning('OCR', 'processFrame başarısız', e, st);
       return null;
     } finally {
       _isBusy = false;
+      if (tempJpeg != null) {
+        try {
+          await tempJpeg.delete();
+        } catch (e, st) {
+          log.warning('OCR', 'Geçici kare silinemedi', e, st);
+        }
+      }
     }
+  }
+
+  Future<File> _writeTempJpeg(VisionFrame frame) async {
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/ocr_frame.jpg');
+    await file.writeAsBytes(frame.jpegBytes!, flush: false);
+    return file;
   }
 
   /// Kaydedilmiş tek kare görüntü dosyasından (Bas-Konuş sorgusu) OCR okur.
@@ -140,78 +164,50 @@ class OcrVisionService {
     return bestLine;
   }
 
-  InputImage? _cameraImageToInputImage(
-    CameraImage image,
-    int sensorOrientation,
-  ) {
-    final rotation = InputImageRotationValue.fromRawValue(sensorOrientation) ??
+  Future<InputImage?> _frameToInputImage(VisionFrame frame) async {
+    final rotation = InputImageRotationValue.fromRawValue(frame.rotation) ??
         InputImageRotation.rotation90deg;
+    final planes = frame.yuvPlanes;
+    if (planes == null || planes.isEmpty) return null;
 
     // Android Camera2 YUV_420_888 (3 düzlem) -> NV21 dönüşümü (ML Kit standardı)
-    if (image.planes.length >= 3) {
-      final nv21 = _yuv420ToNv21(image);
+    if (frame.isYuv420) {
+      final nv21 = await convertYuv420ToNv21InBackground(
+        Yuv420Input(
+          width: frame.width,
+          height: frame.height,
+          y: planes[0].bytes,
+          u: planes[1].bytes,
+          v: planes[2].bytes,
+          yRowStride: planes[0].bytesPerRow,
+          uvRowStride: planes[1].bytesPerRow,
+          uvPixelStride: planes[1].bytesPerPixel ?? 1,
+        ),
+      );
       return InputImage.fromBytes(
         bytes: nv21,
         metadata: InputImageMetadata(
-          size: Size(image.width.toDouble(), image.height.toDouble()),
+          size: Size(frame.width.toDouble(), frame.height.toDouble()),
           rotation: rotation,
           format: InputImageFormat.nv21,
-          bytesPerRow: image.width,
+          bytesPerRow: frame.width,
         ),
       );
     }
 
-    if (image.planes.length == 1) {
-      final format = InputImageFormatValue.fromRawValue(image.format.raw);
-      if (format == null) return null;
-      return InputImage.fromBytes(
-        bytes: image.planes.first.bytes,
-        metadata: InputImageMetadata(
-          size: Size(image.width.toDouble(), image.height.toDouble()),
-          rotation: rotation,
-          format: format,
-          bytesPerRow: image.planes.first.bytesPerRow,
-        ),
-      );
-    }
-
-    return null;
-  }
-
-  Uint8List _yuv420ToNv21(CameraImage image) {
-    final width = image.width;
-    final height = image.height;
-    final ySize = width * height;
-    final uvSize = ySize ~/ 2;
-    final nv21 = Uint8List(ySize + uvSize);
-
-    final yPlane = image.planes[0];
-    final uPlane = image.planes[1];
-    final vPlane = image.planes[2];
-
-    final yRowStride = yPlane.bytesPerRow;
-    var dst = 0;
-    for (var row = 0; row < height; row++) {
-      final srcOffset = row * yRowStride;
-      nv21.setRange(dst, dst + width, yPlane.bytes, srcOffset);
-      dst += width;
-    }
-
-    final uvRowStride = uPlane.bytesPerRow;
-    final uvPixelStride = uPlane.bytesPerPixel ?? 1;
-    final halfH = height ~/ 2;
-    final halfW = width ~/ 2;
-
-    for (var row = 0; row < halfH; row++) {
-      for (var col = 0; col < halfW; col++) {
-        final uvIndex = row * uvRowStride + col * uvPixelStride;
-        // NV21 düzeni: V önce, U sonra
-        nv21[dst++] = uvIndex < vPlane.bytes.length ? vPlane.bytes[uvIndex] : 128;
-        nv21[dst++] = uvIndex < uPlane.bytes.length ? uPlane.bytes[uvIndex] : 128;
-      }
-    }
-
-    return nv21;
+    // Tek düzlemli kare (ör. iOS BGRA8888)
+    final raw = frame.rawFormat;
+    final format = raw == null ? null : InputImageFormatValue.fromRawValue(raw as int);
+    if (format == null) return null;
+    return InputImage.fromBytes(
+      bytes: planes.first.bytes,
+      metadata: InputImageMetadata(
+        size: Size(frame.width.toDouble(), frame.height.toDouble()),
+        rotation: rotation,
+        format: format,
+        bytesPerRow: planes.first.bytesPerRow,
+      ),
+    );
   }
 
   Future<void> dispose() async {
