@@ -46,8 +46,9 @@ class TopHud extends StatelessWidget {
           return Row(
             children: <Widget>[
               Expanded(
+                // Canlı bölge değil: sensör mesafesi her ölçümde değişir ve
+                // TalkBack bunu durmadan okurdu. Konuşulan cümleyi durum kartı taşır.
                 child: Semantics(
-                  liveRegion: true,
                   label: 'Aktif mod: ${mode.title}. $sensorText',
                   child: Row(
                     children: <Widget>[

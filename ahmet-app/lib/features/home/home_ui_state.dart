@@ -24,6 +24,7 @@ class HomeUiState {
     this.detections = const <DetectionResult>[],
     this.depthSummary,
     this.activeAlert,
+    this.screenReaderText = '',
   });
 
   static const String readyBanner =
@@ -41,6 +42,9 @@ class HomeUiState {
   final List<DetectionResult> detections;
   final DepthZoneSummary? depthSummary;
   final ObstacleAlert? activeAlert;
+
+  /// TalkBack açıkken uygulamanın söyleyeceği son cümle (canlı bölge).
+  final String screenReaderText;
 
   /// Kırmızı çerçeve: acil engel veya düşme bulucu sesi.
   bool get isCritical =>
@@ -66,6 +70,7 @@ class HomeUiState {
     List<DetectionResult>? detections,
     Object? depthSummary = _keep,
     Object? activeAlert = _keep,
+    String? screenReaderText,
   }) {
     return HomeUiState(
       statusBanner: statusBanner ?? this.statusBanner,
@@ -86,6 +91,7 @@ class HomeUiState {
       activeAlert: identical(activeAlert, _keep)
           ? this.activeAlert
           : activeAlert as ObstacleAlert?,
+      screenReaderText: screenReaderText ?? this.screenReaderText,
     );
   }
 }

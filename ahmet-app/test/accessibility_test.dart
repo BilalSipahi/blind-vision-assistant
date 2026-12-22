@@ -1,9 +1,14 @@
 import 'package:blindvision/core/models/app_mode.dart';
 import 'package:blindvision/features/home/eyes_free_actions.dart';
+import 'package:blindvision/app/service_providers.dart';
 import 'package:blindvision/main.dart';
+import 'package:blindvision/services/audio/audio_coordinator.dart';
+import 'package:blindvision/ui/blind_vision_home.dart';
 import 'package:blindvision/ui/theme/app_theme.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,6 +28,7 @@ void main() {
     for (final name in <String>[
       'xyz.luan/audioplayers',
       'xyz.luan/audioplayers.global',
+      'flutter_tts',
     ]) {
       messenger.setMockMethodCallHandler(
         MethodChannel(name),
@@ -31,7 +37,11 @@ void main() {
     }
   });
 
-  Future<void> pumpApp(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    double textScale = 1,
+    List<Override> overrides = const <Override>[],
+  }) async {
     // Tipik bir Android telefon: 411 x 891 dp.
     tester.view.physicalSize = const Size(1233, 2673);
     tester.view.devicePixelRatio = 3;
@@ -39,7 +49,7 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpWidget(
-      const BlindVisionApp(autoStartPlatformServices: false),
+      BlindVisionApp(autoStartPlatformServices: false, overrides: overrides),
     );
     await tester.pump();
   }
@@ -135,6 +145,74 @@ void main() {
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
+    });
+  });
+
+  group('TalkBack açıkken uygulama kendi sesiyle konuşmaz', () {
+    testWidgets(
+      'cümle durum kartının canlı bölgesine yazılır, tekrarı da okunur',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(accessibleNavigation: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        // Sahte ses donanımı: TTS çağrılırsa kaydedilir (çağrılmamalı).
+        final ttsCalls = <String>[];
+        final coordinator = AudioCoordinator(
+          onSpeak: (text, {required bool force}) async {
+            ttsCalls.add(text);
+            return SpeakOutcome.started;
+          },
+          onStopSpeech: () async {},
+          isSpeechActive: () => false,
+          onPlaySonar: (_) async {},
+          onStopSonar: () async {},
+        );
+        await pumpApp(
+          tester,
+          overrides: <Override>[
+            audioCoordinatorProvider.overrideWithValue(coordinator),
+          ],
+        );
+        expect(coordinator.screenReaderActive, isTrue);
+
+        final live = find.semantics.byPredicate(
+          (node) => node.getSemanticsData().flagsCollection.isLiveRegion,
+        );
+        Future<String> say(String text) async {
+          await coordinator.silenceAll();
+          await coordinator.speak(
+            text,
+            priority: AudioPriority.userInteraction,
+          );
+          await tester.pump();
+          return live.evaluate().single.getSemanticsData().label;
+        }
+
+        final first = await say('Para ve ödeme modu.');
+        expect(first, 'Para ve ödeme modu.');
+        // Aynı cümle: canlı bölge değişmeli ki TalkBack yeniden okusun.
+        final again = await say('Para ve ödeme modu.');
+        expect(again.trim(), 'Para ve ödeme modu.');
+        expect(again, isNot(first));
+        expect(ttsCalls, isEmpty);
+        handle.dispose();
+      },
+    );
+
+    testWidgets('TalkBack kapalıyken ekran okuyucu modu kapalı', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(BlindVisionHome)),
+      );
+      expect(
+        container.read(audioCoordinatorProvider).screenReaderActive,
+        isFalse,
+      );
     });
   });
 

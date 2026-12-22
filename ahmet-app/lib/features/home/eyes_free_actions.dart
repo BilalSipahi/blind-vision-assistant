@@ -1,4 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/widgets.dart';
+
+/// Android'de TalkBack açıksa `true`: uygulama TTS ile konuşmaz, cümleyi
+/// ekrandaki canlı bölgeye yazar ve TalkBack onu kendi sesiyle okur.
+/// iOS'ta VoiceOver için henüz uygulanmadı (test edilemedi).
+bool screenReaderSpeaks(BuildContext context) =>
+    defaultTargetPlatform == TargetPlatform.android &&
+    MediaQuery.accessibleNavigationOf(context);
 
 /// Ekrana bakmadan yapılan işlerin ekran okuyucu karşılıkları.
 ///

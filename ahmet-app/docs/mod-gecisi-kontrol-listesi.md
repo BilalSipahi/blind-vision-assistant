@@ -77,8 +77,13 @@ Ayarlar → Erişilebilirlik → TalkBack'i aç.
 - [ ] "Sonraki mod" / "Önceki mod" mod değiştiriyor; titreşim ve sesli onay geliyor.
 - [ ] Alt sekmelerdeki 4 mod düğmesi ve "Şimdi Oku", "Sesli Asistan", "Son anonsu
       tekrarla", "Sesi kapat / aç" düğmeleri adlarıyla okunuyor.
-- [ ] Not: TalkBack ile uygulamanın kendi sesi üst üste gelebilir. Rahatsız edici
-      mi? (Gerekirse sonraki aşamada TalkBack açıkken uygulama konuşması kısaltılır.)
+- [ ] TalkBack açıkken uygulama kendi sesiyle (TTS) konuşmuyor; mod onayı, özet,
+      engel uyarısı ve komut cevapları TalkBack'in sesiyle, TalkBack hızında okunuyor.
+      İki ses üst üste binmiyor.
+- [ ] Aynı uyarı art arda gelince TalkBack onu yeniden okuyor.
+- [ ] Acil uyarı, okunmakta olan mod onayının hemen ardından geliyor mu, yoksa geç mi
+      kalıyor? (TalkBack canlı bölgeyi sıraya alır; gecikme varsa not düş.)
+- [ ] TalkBack kapatılınca uygulama kendi sesiyle konuşmaya geri dönüyor.
 
 ## 6. Görme kalıntısı olan kullanıcı
 

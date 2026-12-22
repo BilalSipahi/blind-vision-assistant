@@ -499,4 +499,85 @@ void main() {
       );
     });
   });
+
+  group('AudioCoordinator — ekran okuyucu (TalkBack)', () {
+    late _FakeAudio audio;
+    late AudioCoordinator coordinator;
+    late List<({String text, AudioPriority priority})> screen;
+
+    setUp(() {
+      audio = _FakeAudio();
+      coordinator = audio.build();
+      screen = <({String text, AudioPriority priority})>[];
+      coordinator.screenReaderSink =
+          (text, priority) => screen.add((text: text, priority: priority));
+      coordinator.screenReaderActive = true;
+    });
+
+    test('TalkBack açıkken TTS konuşmaz, cümle ekran okuyucuya gider', () async {
+      expect(
+        await coordinator.speak('Market modu.', priority: AudioPriority.userInteraction),
+        isTrue,
+      );
+      expect(audio.spoken, isEmpty);
+      expect(screen.single.text, 'Market modu.');
+      expect(coordinator.isSpeechBusy, isTrue);
+    });
+
+    test('okuma süresi bitene kadar normal anons beklenir, sonra konuşulur', () async {
+      await coordinator.speak('Önünde masa var.', priority: AudioPriority.normalAnnouncement);
+      expect(
+        await coordinator.speak('Sağında sandalye.', priority: AudioPriority.normalAnnouncement),
+        isFalse,
+      );
+
+      final duration = AudioCoordinator.estimateScreenReaderDuration('Önünde masa var.');
+      audio.now = audio.now.add(duration + const Duration(milliseconds: 400));
+      expect(coordinator.isSpeechBusy, isFalse);
+      expect(
+        await coordinator.speak('Sağında sandalye.', priority: AudioPriority.normalAnnouncement),
+        isTrue,
+      );
+      expect(screen.map((e) => e.text), <String>['Önünde masa var.', 'Sağında sandalye.']);
+    });
+
+    test('öncelik kuralları aynen geçerli: acil uyarı kullanıcı cevabını keser', () async {
+      await coordinator.speak('Para modu devrede.', priority: AudioPriority.userInteraction);
+      expect(coordinator.isCriticalSpeechBusy, isFalse);
+      expect(
+        await coordinator.speak('Dikkat, önünde direk!', priority: AudioPriority.criticalObstacle),
+        isTrue,
+      );
+      expect(screen.last.priority, AudioPriority.criticalObstacle);
+      expect(audio.spoken, isEmpty);
+    });
+
+    test('susturma kanalı hemen boşaltır', () async {
+      await coordinator.speak('Uzun bir açıklama cümlesi.', priority: AudioPriority.userInteraction);
+      await coordinator.silenceAll();
+      audio.now = audio.now.add(const Duration(milliseconds: 400));
+      expect(coordinator.isSpeechBusy, isFalse);
+    });
+
+    test('TalkBack açılınca yarım kalan TTS durdurulur; kapanınca TTS geri gelir', () async {
+      final other = _FakeAudio();
+      final c = other.build();
+      c.screenReaderSink = (_, _) {};
+      await c.speak('Önünde masa.', priority: AudioPriority.normalAnnouncement);
+      c.screenReaderActive = true;
+      await Future<void>.delayed(Duration.zero);
+      expect(other.stopSpeechCount, 1);
+
+      c.screenReaderActive = false;
+      other.finishSpeech();
+      await c.speak('Sağında kapı.', priority: AudioPriority.normalAnnouncement);
+      expect(other.spoken.last, 'Sağında kapı.');
+    });
+
+    test('canlı bölge bağlı değilse TTS kullanılmaya devam eder', () async {
+      coordinator.screenReaderSink = null;
+      await coordinator.speak('Kayıp eşya modu.', priority: AudioPriority.userInteraction);
+      expect(audio.spoken, <String>['Kayıp eşya modu.']);
+    });
+  });
 }

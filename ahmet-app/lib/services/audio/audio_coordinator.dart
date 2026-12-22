@@ -44,7 +44,11 @@ enum AudioPriority {
 ///    `criticalInterruptCooldown` ile sınırlanır. Mikrofon dinlerken acil uyarı
 ///    konuşulmaz (titreşim ve sonar sürer).
 /// 5. Kullanıcı etkileşimi (`userInteraction`) normal anonslar tarafından bölünmez.
-/// 6. Mikrofon kilidi yalnızca [beginListening] ile kapanır ve yalnızca [endListening]
+/// 6. Ekran okuyucu (TalkBack) açıkken TTS kullanılmaz: cümle [screenReaderSink]
+///    ile ekrandaki canlı bölgeye yazılır ve ekran okuyucu onu kendi sesiyle
+///    okur; iki ses üst üste binmez. Öncelik kuralları aynen geçerlidir; ekran
+///    okuyucunun okuma süresi metin uzunluğundan tahmin edilir.
+/// 7. Mikrofon kilidi yalnızca [beginListening] ile kapanır ve yalnızca [endListening]
 ///    ile (oturum başına bir kez) açılır; emniyet zamanlayıcısı kilidin asılı
 ///    kalmasını engeller.
 class AudioCoordinator {
@@ -130,6 +134,49 @@ class AudioCoordinator {
   final DateTime Function() _clock;
 
   AudioPriority _activeSpeechPriority = AudioPriority.sonar;
+
+  /// Ekran okuyucu açıkken konuşma yerine çağrılır (ekrandaki canlı bölge).
+  void Function(String text, AudioPriority priority)? screenReaderSink;
+
+  bool _screenReaderActive = false;
+
+  /// Ekran okuyucu (TalkBack) açık mı? Açıkken ve [screenReaderSink] varsa TTS
+  /// kullanılmaz.
+  bool get screenReaderActive => _screenReaderActive;
+  set screenReaderActive(bool value) {
+    if (value == _screenReaderActive) return;
+    _screenReaderActive = value;
+    log.info(
+      'Ses',
+      value
+          ? 'Ekran okuyucu açık: TTS yerine ekran okuyucu konuşur'
+          : 'Ekran okuyucu kapandı: TTS geri açıldı',
+    );
+    _screenReaderBusyUntil = null;
+    // Ekran okuyucu yeni açıldıysa yarım kalan TTS onunla üst üste binmesin.
+    if (value) unawaited(_stopSpeechCallback());
+  }
+
+  /// Ekran okuyucunun son cümleyi okumayı bitireceği tahmini an.
+  DateTime? _screenReaderBusyUntil;
+
+  /// Ekran okuyucunun bir cümleyi okuma süresi tahmini (varsayılan hızda
+  /// saniyede ~14 harf). Bu süre boyunca kanal "konuşuyor" sayılır.
+  static Duration estimateScreenReaderDuration(String text) =>
+      Duration(milliseconds: 600 + text.length * 70);
+
+  /// TTS veya ekran okuyucu şu anda konuşuyor mu?
+  bool get _isSpeechActive {
+    if (_isSpeechActiveCallback()) return true;
+    final until = _screenReaderBusyUntil;
+    if (until == null) return false;
+    if (_clock().isBefore(until)) return true;
+    // Okuma bitti: TTS'in bitiş olayının karşılığı.
+    _screenReaderBusyUntil = null;
+    notifySpeechEnded();
+    _lastSpeechEndedAt = until;
+    return false;
+  }
   DateTime? _lastSpeechEndedAt;
   DateTime? _lastCriticalInterruptAt;
 
@@ -189,6 +236,7 @@ class AudioCoordinator {
     final session = ++_listeningSession;
     _manualListeningLock = true;
     _activeSpeechPriority = AudioPriority.sonar;
+    _screenReaderBusyUntil = null;
     _listeningSafetyTimer?.cancel();
     _listeningSafetyTimer = Timer(listeningSafetyTimeout, () {
       unawaited(endListening(session, ListeningEndReason.timeout));
@@ -269,7 +317,7 @@ class AudioCoordinator {
   bool get isSpeechBusy =>
       _outputSuspended ||
       _manualListeningLock ||
-      _isSpeechActiveCallback() ||
+      _isSpeechActive ||
       _isInPostSpeechGrace;
 
   /// Acil uyarı için ses kanalı meşgul mü?
@@ -279,7 +327,7 @@ class AudioCoordinator {
   /// cevabı sürerken `false` döner, çünkü acil uyarı onları kesebilir.
   bool get isCriticalSpeechBusy {
     if (_outputSuspended || _manualListeningLock) return true;
-    if (!_isSpeechActiveCallback()) return false;
+    if (!_isSpeechActive) return false;
     return !_canCriticalInterruptCurrentSpeech;
   }
 
@@ -306,7 +354,7 @@ class AudioCoordinator {
     }
 
     var interrupt = false;
-    if (_isSpeechActiveCallback()) {
+    if (_isSpeechActive) {
       if (priority == AudioPriority.userInteraction) {
         interrupt = true;
       } else if (priority == AudioPriority.criticalObstacle &&
@@ -325,6 +373,15 @@ class AudioCoordinator {
     // Kesin tek ses: Konuşma başlamadan önce çalan sonarı mutlaka durdur
     await _stopSonarCallback();
     _activeSpeechPriority = priority;
+
+    final sink = screenReaderSink;
+    if (_screenReaderActive && sink != null) {
+      sink(trimmed, priority);
+      _screenReaderBusyUntil = _clock().add(
+        estimateScreenReaderDuration(trimmed),
+      );
+      return true;
+    }
 
     final outcome = await _speakCallback(
       trimmed,
@@ -400,6 +457,7 @@ class AudioCoordinator {
   /// Tüm sesleri anında susturur.
   Future<void> silenceAll() async {
     _activeSpeechPriority = AudioPriority.sonar;
+    _screenReaderBusyUntil = null;
     await _stopSonarCallback();
     await _stopSpeechCallback();
   }

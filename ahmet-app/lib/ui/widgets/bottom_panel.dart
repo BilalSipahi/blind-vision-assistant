@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/app_mode.dart';
+import '../../features/home/eyes_free_actions.dart';
 import '../../features/home/home_ui_state.dart';
 import 'mode_tab_bar.dart';
 
@@ -27,6 +28,7 @@ class BottomPanel extends StatelessWidget {
     final accent = mode.accentColor;
     final isCritical = ui.isCritical;
     final borderAccent = isCritical ? const Color(0xFFFF1744) : accent;
+    final screenReader = screenReaderSpeaks(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -39,8 +41,12 @@ class BottomPanel extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           // Canlı Durum / Uyarı Kartı (Bilal Flutter stili)
+          // TalkBack açıkken canlı bölge yalnızca uygulamanın söylediği cümleyi
+          // taşır; görünen yazı değişince aynı cümle bir daha okunmaz.
           Semantics(
             liveRegion: true,
+            label: screenReader ? ui.screenReaderText : null,
+            excludeSemantics: screenReader,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
               decoration: BoxDecoration(

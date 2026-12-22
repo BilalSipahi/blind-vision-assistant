@@ -224,6 +224,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _modes = _createModes();
     _voiceCommands = _createVoiceCommands();
     _foreground = ref.read(guidanceForegroundServiceProvider);
+    _audioCoordinator.screenReaderSink = _sayWithScreenReader;
     WidgetsBinding.instance.addObserver(this);
     _audioCoordinator.onListeningEnded = _onListeningSessionEnded;
     _wireStreams();
@@ -922,6 +923,24 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
         EyesFreeAction.toggleTorch: () => unawaited(_handleTripleTapTorch()),
       };
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // TalkBack açılıp kapanınca MediaQuery değişir ve burası yeniden çalışır.
+    _audioCoordinator.screenReaderActive = screenReaderSpeaks(context);
+  }
+
+  /// TalkBack açıkken konuşma: cümle canlı bölgeye yazılır, TalkBack okur.
+  /// Aynı cümle art arda gelirse sona boşluk eklenip çıkarılır; canlı bölge
+  /// yalnızca metin değişince okunduğu için tekrar da duyulur.
+  void _sayWithScreenReader(String text, AudioPriority priority) {
+    final current = _uiState.screenReaderText;
+    final next = current.trimRight() == text
+        ? (current.endsWith(' ') ? text : '$text ')
+        : text;
+    _patchUi((s) => s.copyWith(screenReaderText: next));
+  }
+
   /// Yatay kaydırma -> Modlar arası ileri/geri geçiş.
   void _handleHorizontalSwipe(DragEndDetails details) {
     final v = details.primaryVelocity ?? 0;
@@ -1133,6 +1152,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   @override
   void dispose() {
     _tapDecisionTimer?.cancel();
+    _audioCoordinator.screenReaderSink = null;
     WidgetsBinding.instance.removeObserver(this);
     for (final sub in _subs) {
       sub.cancel();
