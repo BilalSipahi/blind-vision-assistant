@@ -15,6 +15,7 @@ import '../services/hardware/device_sensors_service.dart';
 import '../services/hardware/hardware_trigger_source.dart';
 import '../services/location/location_navigation_service.dart';
 import '../services/permissions/permission_service.dart';
+import '../services/platform/guidance_foreground_service.dart';
 import '../services/sensor/sensor_connection_manager.dart';
 import '../services/vision/vision_pipeline_service.dart';
 
@@ -127,3 +128,10 @@ final visionPipelineServiceProvider = Provider<VisionPipelineService>((ref) {
 
 final permissionServiceProvider =
     Provider<PermissionService>((ref) => PermissionService());
+
+/// Android: ekran kapalıyken rehberliği sürdüren kamera + mikrofon ön plan servisi.
+final guidanceForegroundServiceProvider = Provider<GuidanceForegroundService>((ref) {
+  final service = GuidanceForegroundService();
+  ref.onDispose(() => unawaited(service.dispose()));
+  return service;
+});

@@ -25,6 +25,7 @@ import '../services/hardware/hardware_trigger_source.dart';
 import '../services/location/location_navigation_service.dart';
 import '../services/logging/app_logger.dart';
 import '../services/permissions/permission_service.dart';
+import '../services/platform/guidance_foreground_service.dart';
 import '../services/sensor/sensor_connection_manager.dart';
 import '../services/vision/ocr_vision_service.dart';
 import '../services/vision/vision_pipeline_service.dart';
@@ -112,6 +113,13 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   late final AudioInterruptionService _audioInterruptions = ref.read(
     audioInterruptionServiceProvider,
   );
+  late final GuidanceForegroundService _foreground;
+
+  /// Uygulama arka planda mı (ekran kilitli veya başka uygulamada)?
+  bool _inBackground = false;
+
+  /// Kullanıcı bildirimden durdurduysa bu oturumda yeniden başlatılmaz.
+  bool _foregroundStoppedByUser = false;
 
   /// Moda özgü kare işleme ve özetler (`features/modes/`).
   late final ModeRegistry _modes;
@@ -214,6 +222,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     // Tüm servisler burada okunur: ekran kapandıktan sonra `ref` kullanılamaz.
     _modes = _createModes();
     _voiceCommands = _createVoiceCommands();
+    _foreground = ref.read(guidanceForegroundServiceProvider);
     WidgetsBinding.instance.addObserver(this);
     _audioCoordinator.onListeningEnded = _onListeningSessionEnded;
     _wireStreams();
@@ -264,6 +273,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _deviceSensors.start();
     _sensorManager.initialize();
     _wireAudioInterruptions();
+    _subs.add(
+      _foreground.stoppedByUser.listen(
+        (_) => unawaited(_onForegroundStoppedByUser()),
+      ),
+    );
     unawaited(_audioInterruptions.start());
 
     // Sıfır ayarlı tak-çalıştır ESP32 otomatik bağlantısı (donanım yoksa sessizce kamera modunda kalır)
@@ -321,8 +335,59 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       unawaited(_haptics.triggerError());
     }
 
+    // Ekran kilitlenince de engel uyarıları sürsün (Android ön plan servisi).
+    await _startBackgroundGuidance(permissionIssues);
+
     // Kamera veya mikrofon kalıcı olarak reddedildiyse ayarları bir kez aç.
     await _permissions.openSettingsForCriticalIfNeeded(permissionIssues);
+  }
+
+  /// Android ön plan servisini yalnızca izni verilmiş türlerle başlatır.
+  /// Uygulama görünürken çağrılmalı (Android 14+ kuralı).
+  Future<void> _startBackgroundGuidance(List<PermissionIssue> issues) async {
+    if (!widget.autoStartPlatformServices ||
+        !_foreground.isSupported ||
+        _foregroundStoppedByUser ||
+        _inBackground) {
+      return;
+    }
+    await _foreground.start(
+      camera: !issues.any((i) => i.permission == AppPermission.camera),
+      microphone: !issues.any((i) => i.permission == AppPermission.microphone),
+    );
+  }
+
+  /// Bildirimdeki "Durdur": arka plandaysak kamerayı ve sesleri hemen bırak.
+  Future<void> _onForegroundStoppedByUser() async {
+    _foregroundStoppedByUser = true;
+    if (!_inBackground) return;
+    await _audioCoordinator.speak(
+      'Arka plan rehberliği durduruldu. Devam etmek için BlindVision\'ı aç.',
+      priority: AudioPriority.userInteraction,
+    );
+    if (_inBackground) _suspendForBackground();
+  }
+
+  /// Arka plana geçiş. Ön plan servisi çalışıyorsa kamera, engel uyarıları ve
+  /// çağrı algılama sürer; çalışmıyorsa Android kamerayı geri alacağı için
+  /// kamera bırakılır ve sesler susturulur.
+  Future<void> _enterBackground() async {
+    // Ekran kapalıyken dinleme açık kalmasın; mikrofon kilidi asılı kalmasın.
+    await _voiceAssistant.cancelListening();
+    if (await _foreground.refreshRunning()) {
+      log.info(_tag, 'Arka planda rehberlik sürüyor (ön plan servisi)');
+      return;
+    }
+    if (_inBackground) _suspendForBackground();
+  }
+
+  void _suspendForBackground() {
+    _audioCoordinator.silenceAll();
+    _audioInterruptions.pausePolling();
+    // Denetleyici eşzamanlı olarak bırakılır; önizleme hemen yeniden çizilsin.
+    final suspended = _visionPipeline.suspendCamera();
+    if (mounted) setState(() {});
+    unawaited(suspended);
   }
 
   /// Çağrı / sistem kesintisi: ses hattını askıya al, bitince devam et.
@@ -415,6 +480,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       if (!issues.any((i) => i.permission == AppPermission.location)) {
         unawaited(_locationService.startTracking());
       }
+      if (ok) await _startBackgroundGuidance(issues);
     } finally {
       _isRecoveringAfterResume = false;
     }
@@ -1043,15 +1109,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!widget.autoStartPlatformServices) return;
     if (state == AppLifecycleState.paused) {
-      // Arka plana geçerken açık dinleme oturumunu kapat; kilit asılı kalmasın.
-      unawaited(_voiceAssistant.cancelListening());
-      _audioCoordinator.silenceAll();
-      _audioInterruptions.pausePolling();
-      // Denetleyici eşzamanlı olarak bırakılır; önizleme hemen yeniden çizilsin.
-      final suspended = _visionPipeline.suspendCamera();
-      if (mounted) setState(() {});
-      unawaited(suspended);
+      _inBackground = true;
+      unawaited(_enterBackground());
     } else if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
       unawaited(_recoverAfterResume());
     }
   }

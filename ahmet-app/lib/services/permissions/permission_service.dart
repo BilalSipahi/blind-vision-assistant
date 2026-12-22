@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:permission_handler/permission_handler.dart';
 
 import '../logging/app_logger.dart';
@@ -14,7 +16,11 @@ enum AppPermission {
   location(critical: false),
 
   /// ESP32 mesafe sensörü için (Android 12+ bağlan + tara).
-  bluetooth(critical: false);
+  bluetooth(critical: false),
+
+  /// Android 13+: ekran kapalıyken çalışan ön plan servisinin bildirimi ve
+  /// "Durdur" düğmesi için. iOS'ta ön plan servisi olmadığı için istenmez.
+  notifications(critical: false);
 
   const AppPermission({required this.critical});
 
@@ -30,14 +36,23 @@ enum AppPermission {
       case AppPermission.location:
         return <Permission>[Permission.locationWhenInUse];
       case AppPermission.bluetooth:
-        return <Permission>[Permission.bluetoothConnect, Permission.bluetoothScan];
+        return <Permission>[
+          Permission.bluetoothConnect,
+          Permission.bluetoothScan,
+        ];
+      case AppPermission.notifications:
+        return Platform.isAndroid
+            ? <Permission>[Permission.notification]
+            : const <Permission>[];
     }
   }
 }
 
 /// İzin işlemlerinin platform tarafı (testte sahte sürümüyle değiştirilir).
 abstract class PermissionGateway {
-  Future<Map<Permission, PermissionStatus>> request(List<Permission> permissions);
+  Future<Map<Permission, PermissionStatus>> request(
+    List<Permission> permissions,
+  );
   Future<PermissionStatus> status(Permission permission);
   Future<bool> openSettings();
 }
@@ -46,8 +61,9 @@ class PermissionHandlerGateway implements PermissionGateway {
   const PermissionHandlerGateway();
 
   @override
-  Future<Map<Permission, PermissionStatus>> request(List<Permission> permissions) =>
-      permissions.request();
+  Future<Map<Permission, PermissionStatus>> request(
+    List<Permission> permissions,
+  ) => permissions.request();
 
   @override
   Future<PermissionStatus> status(Permission permission) => permission.status;
@@ -58,10 +74,7 @@ class PermissionHandlerGateway implements PermissionGateway {
 
 /// Verilmemiş bir iznin sesli açıklaması.
 class PermissionIssue {
-  const PermissionIssue({
-    required this.permission,
-    required this.status,
-  });
+  const PermissionIssue({required this.permission, required this.status});
 
   final AppPermission permission;
   final PermissionStatus status;
@@ -82,6 +95,8 @@ class PermissionIssue {
         return 'Konum izni yok, neredeyim ve yol tarifi çalışmaz.';
       case AppPermission.bluetooth:
         return 'Bluetooth izni yok, mesafe sensörüne bağlanamam.';
+      case AppPermission.notifications:
+        return 'Bildirim izni yok. Ekran kapalıyken de çalışırım ama bunu bildirim çubuğunda göremez, oradan durduramazsın.';
     }
   }
 
@@ -102,7 +117,7 @@ class PermissionIssue {
 /// İzinleri ister, sonuçları değerlendirir ve sesli açıklama üretir.
 class PermissionService {
   PermissionService({PermissionGateway? gateway})
-      : _gateway = gateway ?? const PermissionHandlerGateway();
+    : _gateway = gateway ?? const PermissionHandlerGateway();
 
   static const String _tag = 'İzin';
 
@@ -159,10 +174,14 @@ class PermissionService {
 
   /// Kritik bir izin kalıcı olarak reddedildiyse ayarları **oturum başına bir kez**
   /// kendiliğinden açar. Açıldıysa `true` döner.
-  Future<bool> openSettingsForCriticalIfNeeded(List<PermissionIssue> issues) async {
+  Future<bool> openSettingsForCriticalIfNeeded(
+    List<PermissionIssue> issues,
+  ) async {
     if (_settingsOpenedThisSession) return false;
     final mustOpen = issues.any(
-      (i) => i.permission.critical && i.status == PermissionStatus.permanentlyDenied,
+      (i) =>
+          i.permission.critical &&
+          i.status == PermissionStatus.permanentlyDenied,
     );
     if (!mustOpen) return false;
     _settingsOpenedThisSession = true;

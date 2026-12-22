@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private val sensorStreamChannelName = "com.blindvision/sensor_stream"
     private val deviceSensorsStreamChannelName = "com.blindvision/device_sensors"
     private val deviceSensorsControlChannelName = "com.blindvision/device_sensors_control"
+    private val foregroundServiceChannelName = "com.blindvision/foreground_service"
 
     private var keyChannel: MethodChannel? = null
     private var volumeTriggerEnabled: Boolean = true
@@ -54,6 +55,29 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> result.notImplemented()
                 }
+            }
+        }
+
+        // 1b. Ekran kapalıyken rehberliği sürdüren kamera + mikrofon ön plan servisi
+        val foregroundChannel = MethodChannel(messenger, foregroundServiceChannelName)
+        GuidanceForegroundService.onStoppedByUser = {
+            mainHandler.post { foregroundChannel.invokeMethod("onStoppedByUser", null) }
+        }
+        foregroundChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> result.success(
+                    GuidanceForegroundService.start(
+                        applicationContext,
+                        camera = call.argument<Boolean>("camera") ?: false,
+                        microphone = call.argument<Boolean>("microphone") ?: false,
+                    )
+                )
+                "stop" -> {
+                    GuidanceForegroundService.stop(applicationContext)
+                    result.success(null)
+                }
+                "isRunning" -> result.success(GuidanceForegroundService.isRunning)
+                else -> result.notImplemented()
             }
         }
 
@@ -514,6 +538,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        GuidanceForegroundService.onStoppedByUser = null
+        // Etkinlik kapanıyorsa (geri tuşu) kamerayı tutan servis de kapansın.
+        if (isFinishing) GuidanceForegroundService.stop(applicationContext)
         bluetoothSppBridge?.stop()
         usbSerialBridge?.stop()
         deviceSensorsBridge?.stop()

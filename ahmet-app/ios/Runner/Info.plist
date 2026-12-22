@@ -26,6 +26,28 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- İzin açıklamaları (iOS bunlar olmadan izni hiç sormaz ve uygulamayı kapatır).
+	     permission_handler, Swift Package Manager ile derlenirken hangi izinlerin
+	     etkin olacağını bu anahtarlardan belirler. Mac ve cihaz olmadığı için TEST EDİLMEDİ. -->
+	<key>NSCameraUsageDescription</key>
+	<string>BlindVision önündeki engelleri, parayı ve yazıları tanımak için kamerayı kullanır. Görüntüler telefonda işlenir, hiçbir yere gönderilmez.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>BlindVision sesli komutlarını duymak için mikrofonu kullanır. Yalnızca sen konuşmak için bastığında dinler.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>BlindVision Türkçe sesli komutlarını yazıya çevirmek için konuşma tanımayı kullanır.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>BlindVision "neredeyim" sorusunu yanıtlamak ve yürüme rotası açmak için konumunu kullanır.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>BlindVision mesafe sensörüne ve düğmeye bağlanmak için Bluetooth kullanır.</string>
+	<!-- audio: ekran kilitlenince başlamış konuşma ve uyarı sesleri kesilmesin.
+	     bluetooth-central: BLE düğme ve sensör bağlantısı arka planda kopmasın.
+	     Not: iOS kilitliyken veya uygulama arka plandayken telefon kamerasını
+	     kullandırmaz; engel tanıma yalnızca uygulama açıkken çalışır. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>bluetooth-central</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
