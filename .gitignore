@@ -22,3 +22,9 @@ venv/
 /captures/
 .externalNativeBuild/
 .cxx/
+
+# Para ölçümü: internetten indirilen kaynaklar ve üretilen yapay set (commit edilmez)
+ai-pipeline/para_internet_kaynak/
+ai-pipeline/para_test_yapay/
+ai-pipeline/para_sonuclari/
+ai-pipeline/para_raporu*/
