@@ -51,3 +51,9 @@ app.*.map.json
 # Keep compact YOLOv8n-OIV7 TFLite model (6.76 MB) tracked in git; fetch large 63 MB MiDaS via ai_training/download_midas.py
 !assets/models/*.tflite
 assets/models/midas_v21_small_256.tflite
+
+# Kullanıcı testi verisi depoya girmez (KVKK)
+docs/kullanici-testi/**/gorevler*.csv
+docs/kullanici-testi/**/anket.csv
+docs/kullanici-testi/**/tablolar*.md
+docs/kullanici-testi/**/test_kayitlari.*
