@@ -85,15 +85,16 @@ class HapticService {
   Future<void> triggerAllergenWarning() =>
       _vibratePattern(allergenPattern, HapticFeedback.heavyImpact);
 
-  /// Gizli modda tek banknot: cümle bitsin diye kısa bekleme, bir uzun darbe,
-  /// sonra değere göre sayılabilir kısa darbeler ([MoneyPrivacy.pulses]).
-  static List<int> banknotePattern(int pulses) => <int>[
-        1800, 600, //
-        for (var i = 0; i < pulses; i++) ...<int>[modeGapMs, modePulseMs],
+  /// Banknot kodu (`.` kısa, `-` uzun). [leadMs] söylenen cümlenin bitmesi içindir.
+  static List<int> codePattern(String code, {int leadMs = 0}) => <int>[
+        for (final (i, c) in code.split('').indexed) ...<int>[
+          i == 0 ? leadMs : 300,
+          c == '-' ? 700 : modePulseMs,
+        ],
       ];
 
-  Future<void> triggerBanknote(int pulses) =>
-      _vibratePattern(banknotePattern(pulses), HapticFeedback.heavyImpact);
+  Future<void> triggerCode(String code, {int leadMs = 0}) =>
+      _vibratePattern(codePattern(code, leadMs: leadMs), HapticFeedback.heavyImpact);
 
   /// Anlaşılmayan komut, desteklenmeyen eşya veya başarısız işlem titreşimi.
   Future<void> triggerError() =>

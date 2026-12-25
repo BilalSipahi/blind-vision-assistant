@@ -96,8 +96,13 @@ class AudioCoordinator {
     required SpatialAudioService spatial,
     HapticService? haptics,
   }) {
-    final coordinator = AudioCoordinator(
-      onSpeak: (text, {required bool force}) => voice.speak(text, force: force),
+    late final AudioCoordinator coordinator;
+    coordinator = AudioCoordinator(
+      onSpeak: (text, {required bool force}) => voice.speak(
+        text,
+        force: force,
+        quiet: coordinator.quietSpeech?.call(text) ?? false,
+      ),
       onStopSpeech: voice.stopSpeaking,
       isSpeechActive: () => voice.isSpeaking,
       onPlaySonar: spatial.playForAlert,
@@ -206,6 +211,9 @@ class AudioCoordinator {
   /// Söylenmeden hemen önce cümleyi değiştirir (gizli modda tutarı çıkarır).
   /// Bütün sesler buradan geçtiği için hiçbir cümle atlanmaz.
   String Function(String text)? speechFilter;
+
+  /// Bu cümle kısık sesle mi söylensin?
+  bool Function(String text)? quietSpeech;
 
   /// Bir cümle gerçekten başladı; [speechFilter]'dan önceki hâliyle verilir.
   void Function(String text)? onSpeechStarted;

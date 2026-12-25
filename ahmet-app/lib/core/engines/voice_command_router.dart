@@ -1,6 +1,7 @@
 import '../../features/lost_item/domain/item_detector.dart';
 import '../../features/lost_item/domain/item_query_parser.dart';
 import '../../features/market/domain/market_command.dart';
+import '../../features/money/domain/change_question.dart';
 import '../../features/reminder/domain/medication_command.dart';
 import '../../features/reminder/domain/medication_command_parser.dart';
 import '../../features/reminder/domain/medication_plan.dart';
@@ -53,7 +54,19 @@ enum VoiceCommandType {
 
   /// "Gizli modu aç / kapat": tutar hoparlörden söylenmez, ekrana yazılmaz.
   moneyPrivacyOn,
+  moneyWhisper,
   moneyPrivacyOff,
+
+  /// Banknotların titreşim kodlarını sırayla çalar.
+  moneyCodePractice,
+  moneyCoinsOn,
+  moneyCoinsOff,
+
+  /// "100 verdim, tutar 65, para üstü kaç?"
+  moneyChange,
+
+  /// "Fişi oku", "POS ekranını oku".
+  moneyReceipt,
 
   /// "İnternetli konuşmayı kapat": ses yalnızca telefonda tanınır.
   onlineSpeechOff,
@@ -131,7 +144,9 @@ class VoiceCommandRouter {
       'Neredeyim veya Beni en yakın eczaneye götür. '
       'Sensöre bağlan, bağlantı durumu veya ses testi yap. '
       'Yürüyüş modu, kayıp eşya modu, para modu, market modu, hatırlatıcı modu, sonraki mod veya hangi moddayım. '
-      'Para modunda saymaya başla, sonuncuyu sil, toplam ne kadar, saymayı bitir, sıfırla veya gizli modu aç. '
+      'Para modunda saymaya başla, sonuncuyu sil, toplam ne kadar, saymayı bitir, sıfırla, 100 verdim tutar 65, fişi oku, '
+      'gizli modu aç, fısılda, sesli söyle veya titreşim kodlarını öğret. '
+      'Para modu yalnızca kupürü tanır; paranın sahte olup olmadığını anlayamaz. '
       'Hatırlatıcı modunda sabah 8 ile 10 arası aspirin; her modda ilacımı içtim veya ilaçlarımı listele. '
       'Market modunda barkodu göster, sonra son kullanma tarihi ne, içinde süt var mı, fiyat etiketini oku veya sepete ekle; '
       'her modda listeme ekmek ekle, listemde ne kaldı, sepet toplamı ne kadar veya süt alerjim var. '
@@ -264,6 +279,30 @@ class VoiceCommandRouter {
     }
     if (RegExp(r'\btest modu|\bkullanici testi|\bkatilimci testi').hasMatch(q)) {
       return ParsedVoiceCommand(type: VoiceCommandType.openStudyPanel, originalText: trimmed);
+    }
+    if (RegExp(r'titresim kod|titresim (alistirma|calisma)|kodlari ogret').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyCodePractice, originalText: trimmed);
+    }
+    if (RegExp(r'\b(fisilda|fisilti|kisik ses)').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyWhisper, originalText: trimmed);
+    }
+    if (RegExp(r'^(tutari )?(sesli|yuksek sesle) (soyle|oku)$').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyPrivacyOff, originalText: trimmed);
+    }
+    // "Bozuk para say" para moduna geçirir; ayarı "aç", "kapat", "da say" değiştirir.
+    final coins = RegExp(r'\b(?:madeni|bozuk) para\w* (ac|kapat|(?:da|de) say)$').firstMatch(q);
+    if (coins != null) {
+      return ParsedVoiceCommand(
+        type: coins[1] == 'kapat' ? VoiceCommandType.moneyCoinsOff : VoiceCommandType.moneyCoinsOn,
+        originalText: trimmed,
+      );
+    }
+    if (ChangeQuestion.asks(trimmed)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyChange, originalText: trimmed);
+    }
+    if (RegExp(r'\b(fis|fisi|fisteki|pos|adisyon)\b').hasMatch(q) &&
+        !RegExp(r'\b(nerede\w*|bul|ara|kaybet\w*)\b').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyReceipt, originalText: trimmed);
     }
     // "Gizli modu kapat", "tutarı gizle"
     final privacy = RegExp(r'\b(gizli|gizlilik|mahremiyet) mod|\btutar\w* (gizle|goster)').firstMatch(q);

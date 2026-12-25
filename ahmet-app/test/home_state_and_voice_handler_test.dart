@@ -5,6 +5,7 @@ import 'package:blindvision/core/engines/voice_command_router.dart';
 import 'package:blindvision/core/models/app_mode.dart';
 import 'package:blindvision/features/lost_item/domain/item_detector.dart';
 import 'package:blindvision/features/market/domain/market_command.dart';
+import 'package:blindvision/features/money/domain/money_privacy.dart';
 import 'package:blindvision/core/models/obstacle_alert.dart';
 import 'package:blindvision/features/home/home_ui_state.dart';
 import 'package:blindvision/features/reminder/domain/medication_command.dart';
@@ -68,9 +69,26 @@ class _FakeActions implements VoiceCommandActions {
     return 'para komutu';
   }
   @override
-  Future<String> setMoneyPrivacy(bool enabled) async {
-    calls.add('moneyPrivacy:$enabled');
+  Future<String> setAmountVoice(AmountVoice voice) async {
+    calls.add('amountVoice:${voice.name}');
     return 'gizli mod';
+  }
+  @override
+  Future<void> practiceMoneyCodes() async => calls.add('practiceMoneyCodes');
+  @override
+  Future<String> setCoinsEnabled(bool enabled) async {
+    calls.add('coins:$enabled');
+    return 'madeni';
+  }
+  @override
+  String answerChange(String question) {
+    calls.add('change');
+    return 'para üstü';
+  }
+  @override
+  Future<String> openReceiptReader() async {
+    calls.add('receipt');
+    return 'fiş';
   }
   @override
   Future<String> disallowOnlineSpeech() async {
@@ -355,15 +373,28 @@ void main() {
       expect(actions.calls, <String>['stopSearch']);
     });
 
+    test('para sözleri başka komutlarla karışmaz', () {
+      VoiceCommandType type(String s) => VoiceCommandRouter.parse(s).type;
+      expect(type('Bozuk para say'), VoiceCommandType.switchMode);
+      expect(type('Fiş nerede'), isNot(VoiceCommandType.moneyReceipt));
+      expect(type('İlacımı verdim'), isNot(VoiceCommandType.moneyChange));
+      expect(type('Sesli komut'), isNot(VoiceCommandType.moneyPrivacyOff));
+    });
+
     test('gizli mod, internetli konuşma ve test modu komutları', () async {
       for (final s in <String>[
         'Gizli modu aç', 'Gizli modu kapat', 'Mahremiyet modu', 'Tutarı gizle', 'Tutarı göster', //
+        'Fısılda', 'Tutarı sesli söyle', 'Titreşim kodlarını öğret', //
+        'Madeni paraları aç', 'Madeni paraları kapat', //
+        '100 verdim, tutar 65, para üstü kaç?', 'Para üstü doğru mu?', 'Fişi oku', 'POS ekranını oku', //
         'İnternetli konuşmayı kapat', 'Test modu', 'Kullanıcı testi',
       ]) {
         await handler.handle(s);
       }
       expect(actions.calls, <String>[
-        'moneyPrivacy:true', 'moneyPrivacy:false', 'moneyPrivacy:true', 'moneyPrivacy:true', 'moneyPrivacy:false', //
+        'amountVoice:private', 'amountVoice:aloud', 'amountVoice:private', 'amountVoice:private', 'amountVoice:aloud', //
+        'amountVoice:whisper', 'amountVoice:aloud', 'practiceMoneyCodes', //
+        'coins:true', 'coins:false', 'change', 'change', 'receipt', 'receipt', //
         'disallowOnlineSpeech', 'openStudyPanel', 'openStudyPanel',
       ]);
     });

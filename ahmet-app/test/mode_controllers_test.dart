@@ -18,6 +18,7 @@ import 'package:blindvision/features/modes/app_mode_provider.dart';
 import 'package:blindvision/features/modes/free_walk/free_walk_mode.dart';
 import 'package:blindvision/features/modes/lost_item/lost_item_mode.dart';
 import 'package:blindvision/features/modes/mode_controller.dart';
+import 'package:blindvision/features/money/domain/denomination.dart';
 import 'package:blindvision/features/modes/mode_registry.dart';
 import 'package:blindvision/features/modes/money/money_mode.dart';
 import 'package:blindvision/services/audio/audio_coordinator.dart';
@@ -404,6 +405,7 @@ void main() {
 
     test('para_tanima: madeni para dahil toplam iki karede doğrulanıp bir kez söylenir', () async {
       final h = _Harness();
+      h.registry.money.flags = const MoneyFeatureFlags(coinsEnabled: true);
       final money = h.registry.money;
       final t0 = DateTime(2026, 12, 25, 10);
       money.onMoneyResult(reading(const [note100, coin1]), t0);

@@ -176,8 +176,9 @@ final marketHttpClientProvider = Provider<http.Client>((ref) {
 /// Ek katalog adresinin ayarlar tablosundaki anahtarı.
 const String marketCatalogUrlKey = 'catalog_url';
 
-/// Aynı tablodaki uygulama ayarları: gizli mod ve internetli konuşma izni.
-const String moneyPrivacyKey = 'money_privacy';
+/// Aynı tablodaki uygulama ayarları.
+const String amountVoiceKey = 'amount_voice';
+const String coinsEnabledKey = 'coins_enabled';
 const String onlineSpeechKey = 'online_speech';
 
 final productRecognizerProvider = Provider<ProductRecognizer>((ref) {

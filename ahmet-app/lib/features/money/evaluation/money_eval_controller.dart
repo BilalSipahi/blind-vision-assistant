@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../data/banknote_detector.dart';
+import '../data/money_recognizer.dart';
+import '../data/recognizer_banknote_detector.dart';
+import '../domain/banknote_decision.dart';
 import 'money_eval.dart';
 
 class MoneyEvalState {
@@ -52,7 +55,15 @@ class MoneyEvalState {
       );
 }
 
-final banknoteDetectorProvider = Provider<BanknoteDetector>((ref) => const ChannelBanknoteDetector());
+/// Canlı uygulamadaki motorun aynısı.
+final banknoteDetectorProvider = Provider<BanknoteDetector>(
+  (ref) => RecognizerBanknoteDetector(ParaTanimaRecognizer()),
+);
+
+/// `para_tanima`'nın güveni olasılık değil, 0,60-0,99 arasında bir kanıt
+/// puanıdır; canlıda da eşik uygulanmaz, onun yerine kareler oylanır. Ölçüm
+/// aynı kuralı kullanır; puanlar CSV'ye yazıldığı için eşik sonradan seçilebilir.
+const BanknoteDecider liveEngineDecider = BanknoteDecider(acceptConfidence: 0, considerConfidence: 0);
 
 /// Ölçüm klasörünün kökü: Android'de `adb push` ile erişilebilen
 /// `/sdcard/Android/data/<paket>/files`.
@@ -107,12 +118,14 @@ class MoneyEvalController extends Notifier<MoneyEvalState> {
         done: 0,
         clearError: true,
       );
-      final runner = MoneyEvalRunner(detector: ref.read(banknoteDetectorProvider));
+      final detector = ref.read(banknoteDetectorProvider);
+      final runner = MoneyEvalRunner(detector: detector, decider: liveEngineDecider);
       final predictions = await runner.run(
         samples,
         onProgress: (done, _) => state = state.copyWith(done: done),
         cancelled: () => _cancel,
       );
+      await detector.close();
       final summary = EvalSummary(predictions);
       String? csvPath;
       if (predictions.isNotEmpty) {

@@ -24,6 +24,9 @@ class _FakeDetector implements BanknoteDetector {
   int calls = 0;
 
   @override
+  Future<void> close() async {}
+
+  @override
   Future<List<DetectionResult>> detectJpeg(Uint8List jpegBytes) async {
     calls++;
     final w = img.decodeJpg(jpegBytes)!.width;

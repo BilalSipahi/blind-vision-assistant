@@ -30,6 +30,7 @@ import '../features/market/presentation/market_settings_sheet.dart';
 import '../features/market/presentation/market_status_card.dart';
 import '../features/market/presentation/market_test_sheet.dart';
 import '../features/market/data/market_database.dart';
+import '../features/money/domain/denomination.dart' show MoneyFeatureFlags;
 import '../features/money/domain/money_privacy.dart';
 import '../features/money/presentation/money_eval_sheet.dart';
 import '../features/reminder/application/medication_reminder_controller.dart';
@@ -151,7 +152,13 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   /// Gizli mod ve internetli konuşma izninin saklandığı yer.
   late final MarketDatabase _settings;
-  bool _moneyPrivacy = false;
+  AmountVoice _amountVoice = AmountVoice.private;
+
+  /// Tutarın titreşimle bildirileceği bu açılışta söylendi mi?
+  bool _amountVoiceExplained = false;
+
+  /// Titreşim alıştırmasının numarası; değişince süren alıştırma durur.
+  int _practiceRun = 0;
 
   /// Telefonun internetsiz anlayamadığı söylendi; onay için ikinci uzun basma bekleniyor.
   DateTime? _onlineSpeechOfferedAt;
@@ -184,6 +191,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       market: ref.read(marketSessionProvider),
       selectItemModel: _visionPipeline.useItemModel,
       householdModelAvailable: () => _visionPipeline.householdModelAvailable,
+      setMoneyScanning: (enabled) => _visionPipeline.moneyScanning = enabled,
     ),
     this,
   );
@@ -289,6 +297,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _audioCoordinator.screenReaderSink = _sayWithScreenReader;
     _audioCoordinator.speechFilter = _filterSpeech;
     _audioCoordinator.onSpeechStarted = _onSpeechStarted;
+    _audioCoordinator.quietSpeech = _isWhispered;
     WidgetsBinding.instance.addObserver(this);
     _audioCoordinator.onListeningEnded = _onListeningSessionEnded;
     _wireStreams();
@@ -886,6 +895,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
     if (_isDropBeaconActive) return _stopDropBeacon(announce: true);
     if (_medicationRinging) return _silenceMedicationAlarm();
+    _practiceRun++;
     await _audioCoordinator.silenceAll();
     await _sayNow(_modes.of(_mode).stopActive() ?? 'Durdum.');
   }
@@ -1129,6 +1139,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     String? spokenOverride,
   }) async {
     final previous = _mode;
+    _practiceRun++;
     if (targetMode != previous) {
       _modes.of(previous).onExit();
       _study.modeChanged();
@@ -1146,8 +1157,13 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     if (widget.autoStartPlatformServices) {
       unawaited(_haptics.triggerModeEntered(targetMode));
       await _audioCoordinator.playCue(_modes.of(targetMode).earcon);
+      final explain = targetMode == AppMode.money &&
+          !_amountVoiceExplained &&
+          _amountVoice == AmountVoice.private &&
+          !_spatialAudio.isHeadphoneConnected;
+      if (explain) _amountVoiceExplained = true;
       await _audioCoordinator.speak(
-        announcement,
+        explain ? '$announcement ${MoneyPrivacy.intro}' : announcement,
         priority: AudioPriority.userInteraction,
       );
     }
@@ -1586,26 +1602,44 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   // --- Gizlilik: para tutarı ve konuşma tanıma -------------------------------
 
-  bool get _hidesMoney => _moneyPrivacy && mounted && _mode == AppMode.money;
+  bool get _hidesMoney =>
+      _amountVoice != AmountVoice.aloud && mounted && _mode == AppMode.money;
 
-  bool get _amountsAloud => !_hidesMoney || _spatialAudio.isHeadphoneConnected;
+  /// Tutar hoparlörden söylenmeyecek mi? Kullanıcının kendi söylediği
+  /// tutarların hesabı ("para üstü 35 lira") gizlenmez.
+  bool _keepsPrivate(String text) =>
+      _hidesMoney &&
+      _amountVoice == AmountVoice.private &&
+      !_spatialAudio.isHeadphoneConnected &&
+      text != _modes.money.publicAnswer;
+
+  bool _isWhispered(String text) =>
+      _hidesMoney &&
+      _amountVoice == AmountVoice.whisper &&
+      !_spatialAudio.isHeadphoneConnected &&
+      MoneyPrivacy.mentionsAmount(text);
 
   String _filterSpeech(String text) =>
-      _amountsAloud ? text : MoneyPrivacy.speech(text);
+      _keepsPrivate(text) ? MoneyPrivacy.speech(text) : text;
 
   void _onSpeechStarted(String text) {
     _study.responseStarted();
-    if (_amountsAloud) return;
-    final pulses = MoneyPrivacy.pulses[MoneyPrivacy.singleNote(text)];
-    if (pulses != null) unawaited(_haptics.triggerBanknote(pulses));
+    if (!_keepsPrivate(text)) return;
+    final code = MoneyPrivacy.codes[MoneyPrivacy.singleNote(text)];
+    if (code != null) unawaited(_haptics.triggerCode(code, leadMs: 1800));
   }
 
   Future<void> _loadPrivacySettings() async {
     // Takılan bir veritabanı uygulamanın açılışını bekletmesin.
     const limit = Duration(seconds: 2);
     try {
-      _moneyPrivacy =
-          await _settings.setting(moneyPrivacyKey).timeout(limit) != null;
+      _amountVoice = AmountVoice.fromName(
+        await _settings.setting(amountVoiceKey).timeout(limit),
+      );
+      _modes.money.flags = MoneyFeatureFlags(
+        coinsEnabled:
+            await _settings.setting(coinsEnabledKey).timeout(limit) != null,
+      );
       _voiceAssistant.allowOnlineSpeech =
           await _settings.setting(onlineSpeechKey).timeout(limit) != null;
     } catch (e, st) {
@@ -1613,10 +1647,13 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
   }
 
-  Future<void> _saveSetting(String key, bool enabled) async {
+  Future<void> _saveSetting(String key, bool enabled) =>
+      _saveText(key, enabled ? '1' : null);
+
+  Future<void> _saveText(String key, String? value) async {
     if (!widget.autoStartPlatformServices) return;
     try {
-      await _settings.setSetting(key, enabled ? '1' : null);
+      await _settings.setSetting(key, value);
     } catch (e, st) {
       log.warning(_tag, 'Gizlilik ayarı yazılamadı', e, st);
     }
@@ -1641,11 +1678,57 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   }
 
   @override
-  Future<String> setMoneyPrivacy(bool enabled) async {
-    _moneyPrivacy = enabled;
+  Future<String> setAmountVoice(AmountVoice voice) async {
+    _amountVoice = voice;
+    _amountVoiceExplained = true;
     if (_hidesMoney) _detections = const <DetectionResult>[];
-    await _saveSetting(moneyPrivacyKey, enabled);
-    return enabled ? MoneyPrivacy.onMessage : MoneyPrivacy.offMessage;
+    await _saveText(amountVoiceKey, voice.name);
+    return MoneyPrivacy.message(voice);
+  }
+
+  @override
+  Future<String> setCoinsEnabled(bool enabled) async {
+    _modes.money.flags = MoneyFeatureFlags(coinsEnabled: enabled);
+    await _saveSetting(coinsEnabledKey, enabled);
+    return enabled
+        ? 'Madeni paraları da sayıyorum.'
+        : 'Madeni paraları saymıyorum, yalnızca banknotlar.';
+  }
+
+  @override
+  String answerChange(String question) => _modes.money.answerChange(question);
+
+  @override
+  Future<String> openReceiptReader() async {
+    if (_mode != AppMode.money) await _switchToMode(AppMode.money);
+    return _modes.money.selectSubFunction(2);
+  }
+
+  @override
+  Future<void> practiceMoneyCodes() async {
+    final run = ++_practiceRun;
+    bool stopped() => !mounted || run != _practiceRun;
+    const intro = 'Titreşim kodları. Durdurmak için dur de ya da ses kısma tuşunu basılı tut.';
+    showStatus(intro);
+    if (!widget.autoStartPlatformServices) return;
+    Future<void> say(String text) async {
+      await _audioCoordinator.speak(text, priority: AudioPriority.userInteraction);
+      final limit = DateTime.now().add(const Duration(seconds: 10));
+      while (_audioCoordinator.isSpeechBusy && !stopped() && DateTime.now().isBefore(limit)) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+
+    await say(intro);
+    for (final MapEntry(key: lira, value: code) in MoneyPrivacy.codes.entries) {
+      if (stopped()) return;
+      await say('${MoneyPrivacy.names[lira]}, ${MoneyPrivacy.describeCode(lira)}.');
+      if (stopped()) return;
+      await _haptics.triggerCode(code);
+      final length = HapticService.codePattern(code).fold<int>(0, (a, b) => a + b);
+      await Future<void>.delayed(Duration(milliseconds: length + 700));
+    }
+    if (!stopped()) await say('Kodlar bitti. Tekrar dinlemek için titreşim kodlarını öğret de.');
   }
 
   @override
@@ -1796,7 +1879,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _audioCoordinator
       ..screenReaderSink = null
       ..speechFilter = null
-      ..onSpeechStarted = null;
+      ..onSpeechStarted = null
+      ..quietSpeech = null;
     WidgetsBinding.instance.removeObserver(this);
     for (final sub in _subs) {
       sub.cancel();

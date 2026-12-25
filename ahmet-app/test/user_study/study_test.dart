@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:blindvision/core/models/app_mode.dart';
+import 'package:blindvision/features/money/domain/money_privacy.dart';
 import 'package:blindvision/features/user_study/application/study_controller.dart';
 import 'package:blindvision/features/user_study/data/study_store.dart';
 import 'package:blindvision/features/user_study/domain/study_record.dart';
@@ -219,18 +220,17 @@ void main() {
       expect(c.read(studyProvider).active!.end, isNotNull);
     });
 
-    testWidgets('gizli modda tutar ekrana yazılmaz, kapatınca yazılır', (tester) async {
+    testWidgets('tutar varsayılan olarak ekrana yazılmaz, sesli modda yazılır', (tester) async {
       await tester.pumpWidget(const BlindVisionApp(autoStartPlatformServices: false));
       final home = tester.state(find.byType(BlindVisionHome)) as VoiceCommandActions;
       await tester.tap(find.byKey(const Key('mode_tab_money')));
       await tester.pumpAndSettle();
-      await home.setMoneyPrivacy(true);
       home.showStatus('Toplam 70 lira. 1 adet 50 lira, 1 adet 20 lira.');
       await tester.pumpAndSettle();
       expect(find.text('Tutar gizli.'), findsOneWidget);
       expect(find.textContaining('70 lira'), findsNothing);
 
-      await home.setMoneyPrivacy(false);
+      await home.setAmountVoice(AmountVoice.aloud);
       home.showStatus('Toplam 70 lira.');
       await tester.pumpAndSettle();
       expect(find.text('Toplam 70 lira.'), findsOneWidget);

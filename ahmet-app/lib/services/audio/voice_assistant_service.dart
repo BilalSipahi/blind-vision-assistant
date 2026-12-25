@@ -40,6 +40,10 @@ class VoiceAssistantService {
 
   final FlutterTts _tts;
   final SpeechToText _stt;
+
+  /// Fısıltı modunda sesin gücü; yanındaki değil, telefonu tutan duysun.
+  static const double quietVolume = 0.25;
+  bool _isQuiet = false;
   final OnDeviceSpeechChecker _onDeviceChecker;
 
   /// Son öğrenilen durum; `null` = henüz sorulmadı.
@@ -188,7 +192,9 @@ class VoiceAssistantService {
   ///
   /// TTS motoru yoksa veya metni reddederse [SpeakOutcome.unavailable] döner;
   /// çağıran taraf bu durumda bip + titreşim yedeğini çalmalıdır.
-  Future<SpeakOutcome> speak(String text, {bool force = false}) async {
+  ///
+  /// [quiet] cümleyi kısık sesle söyler (fısıltı modunda para tutarı).
+  Future<SpeakOutcome> speak(String text, {bool force = false, bool quiet = false}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return SpeakOutcome.skippedBusy;
     await _retryTtsIfNeeded();
@@ -207,6 +213,10 @@ class VoiceAssistantService {
       _speechWatchdog?.cancel();
       // Emniyet zamanlayıcısı: OEM Android TTS bitiş olayı düşerse kilidi aç.
       _speechWatchdog = Timer(estimateSpeechDuration(trimmed), _markSpeechDone);
+      if (quiet != _isQuiet) {
+        await _tts.setVolume(quiet ? quietVolume : 1.0);
+        _isQuiet = quiet;
+      }
       final result = await _tts.speak(trimmed);
       // flutter_tts başarıda 1 döner; 0 metnin motor tarafından reddedildiği anlamına gelir.
       if (result == 0) {

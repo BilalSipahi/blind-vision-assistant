@@ -1,26 +1,10 @@
 import 'dart:math' as math;
 
+import '../../../core/models/money.dart';
 import '../../../core/text/turkish_text.dart';
 import 'packaging_text.dart';
 
-/// Türk lirası tutarı, kuruş olarak (kayan nokta hatası olmasın).
-class Money {
-  const Money(this.kurus);
-  final int kurus;
-
-  String get spoken {
-    final lira = kurus ~/ 100, k = kurus % 100;
-    if (k == 0) return '$lira lira';
-    return lira == 0 ? '$k kuruş' : '$lira lira $k kuruş';
-  }
-
-  @override
-  bool operator ==(Object other) => other is Money && other.kurus == kurus;
-  @override
-  int get hashCode => kurus.hashCode;
-  @override
-  String toString() => spoken;
-}
+export '../../../core/models/money.dart';
 
 /// "49,90 TL/kg".
 class UnitPrice {

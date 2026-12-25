@@ -1,12 +1,16 @@
 # Para Modu — Banknot Ölçüm Protokolü (Aşama 2)
 
-Amaç: Mevcut iki aşamalı para hattının (YOLO11s `tr_currency_yolo11s_640.tflite`
-+ MobileNetV3 doğrulayıcı `tr_currency_verifier_224.tflite`) eğitimde
-görülmemiş fotoğraflarda ne kadar doğru olduğunu ölçmek. Sonuca göre ya
+Amaç: Uygulamanın canlıda kullandığı para motorunun (`packages/para_tanima`)
+eğitimde görülmemiş fotoğraflarda ne kadar doğru olduğunu ölçmek. Sonuca göre ya
 mevcut model korunur ya da AGENTS.md kurallarıyla Colab'da yeniden eğitilir.
 
-Ölçüm telefonda, canlı moddaki hattın aynısıyla yapılır (`detectCurrencyJpeg`);
-Kotlin motorları değiştirilmez. Madeni paralar ölçüme dahil değildir.
+**26 Aralık 2026'da düzeltildi:** Ölçüm sayfası bu tarihe kadar uygulamanın
+yalnızca yedek olarak kullandığı eski Kotlin motorunu (`detectCurrencyJpeg`)
+ölçüyordu. Önceki sonuçlar canlı uygulamayı anlatmaz. Artık canlı motor
+ölçülür. Madeni paralar ölçüme dahil değildir.
+
+**Durum: gerçek telefon fotoğraflarıyla henüz ölçülmedi.** %95 hedefinin
+tuttuğu söylenemez.
 
 ## Kabul ölçütü
 
@@ -110,7 +114,10 @@ ve sayfada sayısı gösterilir. Türkçe karakter kullanma (`buruk`, `los`).
 `dosya, set, gercek, yuz, durum, isik, sorun, karar, tahmin, guven,
 kutu_sayisi, ham_etiketler, kalite_red, gecikme_ms, hata`
 
-- `karar`: `kabul` · `dusuk_guven` (< 0,85) · `coklu` · `celiski` · `yok` · `hata`
+- `karar`: `kabul` · `coklu` · `celiski` · `yok` · `hata`. `dusuk_guven` artık
+  çıkmaz: `para_tanima`'nın güveni olasılık değil, 0,60-0,99 arasında bir kanıt
+  puanıdır. Canlıda eşik yerine art arda karelerin oyu kullanılır. Eşik
+  gerekirse bu CSV'deki `guven` sütunundan seçilir.
 - `tahmin`: en güvenli aday (kabul edilmese de; analiz için)
 - `ham_etiketler`: hattın döndürdüğü tüm adaylar ve güvenleri
 - `kalite_red`: kalite kapısı eklendikten sonra dolar
@@ -122,5 +129,7 @@ kutu_sayisi, ham_etiketler, kalite_red, gecikme_ms, hata`
   sistem bundan daha tutucudur. Canlı denemeler ayrıca kaydedilecek.
 - Fotoğraflar küçültülerek (uzun kenar 1280 px) ve EXIF yönü uygulanarak
   gönderilir.
+- Canlıda karanlık (parlaklık < 45) ve bulanık (keskinlik < 5) karedeki tutar
+  söylenmez; ölçüm bu kapıyı uygulamaz, ham doğruluğu verir.
 - Bu modül yalnızca kupür ve tutar tespiti yapar; sahte para doğrulama cihazı
   yerine geçmez.

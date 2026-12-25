@@ -7,6 +7,9 @@ import '../../../services/vision/yolo_nms.dart';
 abstract interface class BanknoteDetector {
   /// Hata olursa fırlatır; ölçümde hata "banknot yok" ile karışmasın diye.
   Future<List<DetectionResult>> detectJpeg(Uint8List jpegBytes);
+
+  /// Ölçüm bitti; tutulan modeller bırakılır.
+  Future<void> close();
 }
 
 /// Mevcut Kotlin kanalı (`detectCurrencyJpeg`). Motorlar değiştirilmedi;
@@ -24,4 +27,7 @@ class ChannelBanknoteDetector implements BanknoteDetector {
     );
     return YoloPostProcessor.parseNativePayload(raw);
   }
+
+  @override
+  Future<void> close() async {}
 }

@@ -78,6 +78,7 @@ class ModeServices {
     this.market,
     this.selectItemModel,
     this.householdModelAvailable,
+    this.setMoneyScanning,
   });
 
   final DecisionEngine decisionEngine;
@@ -112,6 +113,9 @@ class ModeServices {
 
   /// 80 sınıflı ev eşyası modeli kullanılabilir mi?
   final bool Function()? householdModelAvailable;
+
+  /// Para: fiş okunurken para motorunu durdurur.
+  final void Function(bool enabled)? setMoneyScanning;
 }
 
 /// Tek bir modun kare işleme ve özet davranışı.

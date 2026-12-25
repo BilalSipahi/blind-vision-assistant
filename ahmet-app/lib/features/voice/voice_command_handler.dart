@@ -6,6 +6,7 @@ import '../../core/models/app_mode.dart';
 import '../../core/text/turkish_text.dart';
 import '../lost_item/domain/item_detector.dart';
 import '../market/domain/market_command.dart';
+import '../money/domain/money_privacy.dart';
 import '../reminder/domain/medication_command.dart';
 import '../../services/audio/audio_coordinator.dart';
 import '../../services/audio/haptic_service.dart';
@@ -73,8 +74,20 @@ abstract interface class VoiceCommandActions {
   /// "Dur": süren konuşmayı, aramayı ya da saymayı durdurur ve bildirir.
   Future<void> stopActive();
 
-  /// Para tutarını gizlemeyi açar ya da kapatır; söylenecek cümleyi döndürür.
-  Future<String> setMoneyPrivacy(bool enabled);
+  /// Para tutarının nasıl bildirileceği; söylenecek cümleyi döndürür.
+  Future<String> setAmountVoice(AmountVoice voice);
+
+  /// Banknotların titreşim kodlarını sırayla öğretir.
+  Future<void> practiceMoneyCodes();
+
+  /// Madeni para saymayı açar ya da kapatır; söylenecek cümleyi döndürür.
+  Future<String> setCoinsEnabled(bool enabled);
+
+  /// Para üstü sorusunun cevabı.
+  String answerChange(String question);
+
+  /// Para modunda fiş / POS okumaya geçer; söylenecek cümleyi döndürür.
+  Future<String> openReceiptReader();
 
   /// İnternetli konuşma iznini geri alır; söylenecek cümleyi döndürür.
   Future<String> disallowOnlineSpeech();
@@ -330,10 +343,32 @@ class VoiceCommandHandler {
         return;
 
       case VoiceCommandType.moneyPrivacyOn:
+        await _announce(await actions.setAmountVoice(AmountVoice.private));
+        return;
+
+      case VoiceCommandType.moneyWhisper:
+        await _announce(await actions.setAmountVoice(AmountVoice.whisper));
+        return;
+
       case VoiceCommandType.moneyPrivacyOff:
-        await _announce(
-          await actions.setMoneyPrivacy(cmd.type == VoiceCommandType.moneyPrivacyOn),
-        );
+        await _announce(await actions.setAmountVoice(AmountVoice.aloud));
+        return;
+
+      case VoiceCommandType.moneyCodePractice:
+        await actions.practiceMoneyCodes();
+        return;
+
+      case VoiceCommandType.moneyCoinsOn:
+      case VoiceCommandType.moneyCoinsOff:
+        await _announce(await actions.setCoinsEnabled(cmd.type == VoiceCommandType.moneyCoinsOn));
+        return;
+
+      case VoiceCommandType.moneyChange:
+        await _announce(actions.answerChange(question));
+        return;
+
+      case VoiceCommandType.moneyReceipt:
+        await _announce(await actions.openReceiptReader());
         return;
 
       case VoiceCommandType.onlineSpeechOff:

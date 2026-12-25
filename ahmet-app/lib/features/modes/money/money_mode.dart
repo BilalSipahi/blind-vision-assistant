@@ -5,9 +5,16 @@ import 'package:para_tanima/para_tanima.dart';
 import '../../../core/engines/currency_parser.dart';
 import '../../../core/models/app_mode.dart';
 import '../../../core/models/detection_result.dart';
+import '../../../core/models/money.dart';
 import '../../../services/audio/audio_coordinator.dart';
 import '../../../services/audio/binaural_synthesizer.dart' show Earcon;
 import '../../../services/vision/ocr_vision_service.dart';
+import '../../market/domain/consensus.dart';
+import '../../market/domain/packaging_text.dart';
+import '../../money/domain/change_question.dart';
+import '../../money/domain/denomination.dart';
+import '../../money/domain/money_privacy.dart';
+import '../../money/domain/receipt_text_reader.dart';
 import '../mode_controller.dart';
 
 /// Para ve Ödeme: madeni para + banknot modelleri, OCR ile tamamlanır.
@@ -55,6 +62,62 @@ class MoneyMode extends ModeController {
 
   int _emptyFrames = 0;
 
+  /// Madeni paralar motorda duruyor ama varsayılan olarak sayılmaz.
+  MoneyFeatureFlags flags = MoneyFeatureFlags.defaults;
+  DateTime _lastCoinNoticeAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastQualityHintAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Fiş / POS ekranı okuma açık mı?
+  bool _receipt = false;
+  final ReadingConsensus<Money> _receiptTotals = ReadingConsensus<Money>();
+  Money? _spokenReceipt;
+  DateTime? _receiptSince;
+
+  /// "100 verdim, tutar 65" sorusundan beklenen para üstü; sayım bitince denetlenir.
+  Money? _expectedChange;
+
+  /// Kullanıcının kendi söylediği tutarlardan çıkan cevap; gizlenmesi gerekmez.
+  String? publicAnswer;
+
+  static const String coinNotice = 'Madeni paraları saymıyorum. Saymam için madeni paraları aç de.';
+
+  @override
+  List<String> get subFunctions => const <String>['Tek okuma', 'Toplam sayma', 'Fiş ve POS'];
+
+  @override
+  int get subFunctionIndex => _receipt ? 2 : (session.isCounting ? 1 : 0);
+
+  @override
+  Future<String> selectSubFunction(int index) async {
+    final counted = index != 1 && session.isCounting && session.steps > 0 ? '${finishCounting()} ' : '';
+    if (index != 1 && session.isCounting) session.reset();
+    _setReceipt(index == 2);
+    return switch (index) {
+      1 => startCounting(),
+      2 => '${counted}Fiş ve POS. Fişin toplam yazan yerini ya da POS ekranını kameraya tutun.',
+      _ => '${counted}Tek okuma. Banknotu kameraya gösterin.',
+    };
+  }
+
+  void _setReceipt(bool on) {
+    _receipt = on;
+    _receiptTotals.clear();
+    _spokenReceipt = null;
+    _receiptSince = null;
+    _lastSaid = null;
+    _pendingSpeech = null;
+    services.setMoneyScanning?.call(!on);
+  }
+
+  @override
+  String? stopActive() {
+    if (_receipt) {
+      _setReceipt(false);
+      return 'Fiş okuma kapandı.';
+    }
+    return session.isCounting ? finishCounting() : null;
+  }
+
   @override
   AppMode get mode => AppMode.money;
 
@@ -97,6 +160,14 @@ class MoneyMode extends ModeController {
   @override
   void onMoneyResult(MoneyResult result, DateTime now) {
     _usesParaTanima = true;
+    if (_receipt) return;
+    if (_isUnclear(result)) {
+      // Karanlık ya da bulanık karedeki tutara güvenilmez. Kare oturuma hiç
+      // verilmez: "para kaldırıldı" sanılırsa aynı banknot iki kez sayılırdı.
+      _guide(result, now);
+      return;
+    }
+    result = _withoutCoins(result, now);
     if (result.items.isNotEmpty) _lastVisionHitAt = now;
 
     host.showDetections(result.items.map(toDetection).toList());
@@ -134,6 +205,36 @@ class MoneyMode extends ModeController {
     unawaited(_speakPending());
   }
 
+  /// `para_tanima`'nın kendi yönlendirmesinde kullandığı sınırlar.
+  static bool _isUnclear(MoneyResult r) => r.items.isNotEmpty && (r.brightness < 45 || r.sharpness < 5);
+
+  void _guide(MoneyResult r, DateTime now) {
+    if (feedbackSuppressed || now.difference(_lastQualityHintAt) < const Duration(seconds: 6)) return;
+    _lastQualityHintAt = now;
+    final hint = r.brightness < 45
+        ? 'Para var ama ortam karanlık, tutarı söyleyemem. Feneri aç de ya da ışığa yaklaşın.'
+        : 'Para var ama görüntü bulanık, tutarı söyleyemem. Telefonu sabit tutun.';
+    host.showStatus(hint);
+    unawaited(services.audio.speak(hint, priority: AudioPriority.normalAnnouncement));
+  }
+
+  MoneyResult _withoutCoins(MoneyResult r, DateTime now) {
+    if (flags.coinsEnabled || !r.items.any((i) => i.isCoin)) return r;
+    if (!feedbackSuppressed && now.difference(_lastCoinNoticeAt) > const Duration(seconds: 20)) {
+      _lastCoinNoticeAt = now;
+      unawaited(services.audio.speak(coinNotice, priority: AudioPriority.normalAnnouncement));
+    }
+    return MoneyResult(
+      items: <MoneyItem>[for (final i in r.items) if (!i.isCoin) i],
+      brightness: r.brightness,
+      sharpness: r.sharpness,
+      elapsed: r.elapsed,
+      stages: r.stages,
+      stacked: r.stacked,
+      unexplained: r.unexplained,
+    );
+  }
+
   Future<void> _speakPending() async {
     final text = _pendingSpeech;
     if (text == null || _speechInFlight) return;
@@ -141,7 +242,9 @@ class MoneyMode extends ModeController {
     try {
       final spoken = await services.audio.speak(
         text,
-        priority: AudioPriority.normalAnnouncement,
+        priority: MoneyPrivacy.mentionsAmount(text)
+            ? AudioPriority.criticalResult
+            : AudioPriority.normalAnnouncement,
       );
       if (spoken && _pendingSpeech == text) _pendingSpeech = null;
     } finally {
@@ -165,10 +268,35 @@ class MoneyMode extends ModeController {
   // --- "Tek tek say" sesli komutları (Bilal'in MoneySession'ı) ---
 
   /// "Saymaya başla": her para tek tek gösterilip toplama eklenir.
-  String startCounting() => _remember(session.startCounting());
+  String startCounting() {
+    if (_receipt) _setReceipt(false);
+    return _remember(session.startCounting());
+  }
 
   /// "Saymayı bitir": toplamı söyler ve saymayı kapatır.
-  String finishCounting() => _remember(session.finishCounting());
+  String finishCounting() {
+    final counted = Money(session.sumKurus);
+    final expected = session.steps > 0 ? _expectedChange : null;
+    if (session.steps > 0) _expectedChange = null;
+    final text = session.finishCounting();
+    if (expected == null) return _remember(text);
+    final verdict = counted == expected
+        ? 'Para üstü doğru.'
+        : counted.kurus < expected.kurus
+        ? 'Dikkat, ${Money(expected.kurus - counted.kurus).spoken} eksik.'
+        : 'Dikkat, ${Money(counted.kurus - expected.kurus).spoken} fazla.';
+    return _remember('$text $verdict');
+  }
+
+  /// "100 verdim, tutar 65, para üstü kaç?"
+  String answerChange(String question) {
+    final parsed = ChangeQuestion.parse(question);
+    if (parsed == null) {
+      return publicAnswer = 'Ne verdiğinizi ve tutarı birlikte söyleyin. Örneğin, 200 verdim, tutar 130.';
+    }
+    _expectedChange = parsed.change;
+    return publicAnswer = parsed.answer;
+  }
 
   /// "Sonuncuyu sil": son eklenen parayı toplamdan çıkarır.
   String undoLast() => session.isCounting
@@ -201,6 +329,10 @@ class MoneyMode extends ModeController {
 
   @override
   void onOcrResult(OcrScanResult result, DateTime now) {
+    if (_receipt) {
+      _readReceipt(result, now);
+      return;
+    }
     if (feedbackSuppressed) return;
     // para_tanima tutarı kendi doğrular; OCR'ın doğrulanmamış tutarı karışmasın.
     if (_usesParaTanima) return;
@@ -216,8 +348,47 @@ class MoneyMode extends ModeController {
     );
   }
 
+  /// Toplam, iki ayrı karede aynı okunmadan söylenmez.
+  void _readReceipt(OcrScanResult result, DateTime now) {
+    final since = _receiptSince ??= now;
+    final reading = ReceiptTextReader.parse(
+      PackagingText(
+        lines: <PackagingLine>[
+          for (final l in result.lines)
+            PackagingLine(l.text, left: l.left, top: l.top, right: l.right, bottom: l.bottom, confidence: l.confidence),
+        ],
+      ),
+    );
+    final total = reading.total;
+    if (total != null) _receiptTotals.add(total, now);
+    final confirmed = _receiptTotals.confirmed(now);
+    if (confirmed != null) {
+      _receiptSince = now;
+      if (confirmed == _spokenReceipt) return;
+      _spokenReceipt = confirmed;
+      _lastSaid = 'Toplam tutar ${confirmed.spoken} yazıyor.';
+      host.showStatus(_lastSaid!);
+      if (feedbackSuppressed) return;
+      _pendingSpeech = _lastSaid;
+      unawaited(services.haptics.triggerModeSwitch());
+      unawaited(_speakPending());
+      return;
+    }
+    if (_pendingSpeech != null) unawaited(_speakPending());
+    if (feedbackSuppressed || _spokenReceipt != null || now.difference(since) < const Duration(seconds: 8)) return;
+    _receiptSince = now;
+    final hint = reading.problem == ReceiptProblem.ambiguous
+        ? 'Birden fazla toplam görüyorum, hangisi emin değilim. Yalnızca son toplam satırını gösterin.'
+        : 'Toplam tutarı net okuyamadım. Fişi düz tutup biraz yaklaştırın.';
+    host.showStatus(hint);
+    unawaited(services.audio.speak(hint, priority: AudioPriority.normalAnnouncement));
+  }
+
   @override
   void onExit() {
+    if (_receipt) _setReceipt(false);
+    _expectedChange = null;
+    publicAnswer = null;
     _lastEvaluation = null;
     _lastSaid = null;
     _pendingSpeech = null;
@@ -227,6 +398,7 @@ class MoneyMode extends ModeController {
 
   @override
   String buildSummary() {
+    if (_receipt) return _lastSaid ?? 'Fiş okuma açık. Toplam yazan yeri kameraya tutun.';
     if (_usesParaTanima) {
       if (session.isCounting) return describeTotal();
       return _lastSaid ??
