@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../../../core/engines/lost_item_catalog.dart';
 import '../../../core/models/app_mode.dart';
 import '../../../core/models/obstacle_alert.dart';
 import '../../../services/audio/binaural_synthesizer.dart' show Earcon;
@@ -75,7 +76,11 @@ class LostItemMode extends ModeController {
   String? get activeTarget => _search?.targetName;
 
   /// Sorgu şu an hangi katmanla aranabilir?
-  LayerPlan planFor(ItemQuery query) => detector.plan(query);
+  LayerPlan planFor(ItemQuery query) {
+    final available = services.householdModelAvailable?.call();
+    if (available != null) localDetector.cocoModelLoaded = available;
+    return detector.plan(query);
+  }
 
   /// Aranamıyorsa söylenecek cümle (aranabiliyorsa `null`).
   String? unavailableMessage(ItemQuery query) {
@@ -93,6 +98,10 @@ class LostItemMode extends ModeController {
     final start = now ?? DateTime.now();
     _search?.cancel();
     _endSearch(start, report: false);
+    // "Kutu" yalnızca yürüyüş modelinde var; geri kalan her eşya COCO'da.
+    services.selectItemModel?.call(
+      !query.inModelVocabulary && LostItemCatalog.isSupported(query.target) ? YoloModel.walking : YoloModel.household,
+    );
     detector.reset();
     _notice = null;
     _lastQuery = query;
@@ -116,6 +125,9 @@ class LostItemMode extends ModeController {
     host.clearLostItem();
     return had;
   }
+
+  @override
+  String? stopActive() => cancelSearch() ? 'Arama durduruldu.' : null;
 
   /// "Tekrar et": aramanın güncel durumu (arama yoksa `null`).
   String? repeat(DateTime now) => _search?.repeat(now).text;

@@ -18,6 +18,8 @@ class MainActivity : FlutterActivity() {
         @Volatile
         var isVisible = false
             private set
+
+        private const val LONG_PRESS_MS = 700L
     }
 
     override fun onStart() {
@@ -42,6 +44,9 @@ class MainActivity : FlutterActivity() {
 
     private var keyChannel: MethodChannel? = null
     private var volumeTriggerEnabled: Boolean = true
+
+    /** Basılı tutulan tuşun uzun basma eylemi gönderildi mi? */
+    private var longPressSent: Boolean = false
 
     private val aiExecutor = Executors.newSingleThreadExecutor()
     private val depthExecutor = Executors.newSingleThreadExecutor()
@@ -190,6 +195,8 @@ class MainActivity : FlutterActivity() {
                         ?: "assets/models/bv40_meta.json"
                     val depthModelPath = call.argument<String>("depthModelPath")
                         ?: "assets/models/midas_v21_small_256.tflite"
+                    // "none": derinlik istenmiyor, "keep": yüklüyse dokunma, "reload": baştan yükle
+                    val depthMode = call.argument<String>("depth") ?: "reload"
 
                     aiExecutor.execute {
                         try {
@@ -209,6 +216,8 @@ class MainActivity : FlutterActivity() {
                             frameCounter = 0
                             // YOLO anında hazır olur; kullanıcıyı hiç bekletmeden tespit başlar!
                             mainHandler.post { result.success(true) }
+
+                            if (depthMode == "none" || (depthMode == "keep" && depthEngine != null)) return@execute
 
                             // MiDaS ayrı paralel iş parçacığında önbellekli GPU/CPU olarak başlar
                             depthExecutor.execute {
@@ -433,6 +442,30 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                // Mod değişince: o modun kullanmadığı modeller bellekten atılır.
+                "release" -> {
+                    val vision = call.argument<Boolean>("vision") ?: false
+                    val currency = call.argument<Boolean>("currency") ?: false
+                    aiExecutor.execute {
+                        if (vision) {
+                            yoloEngine?.close()
+                            yoloEngine = null
+                            // Sıradaki kareler kapanan derinlik modelini görmesin diye
+                            // önce bağlantı kesilir, sonra kendi sırasında kapatılır.
+                            val oldDepth = depthEngine
+                            depthEngine = null
+                            depthExecutor.execute { oldDepth?.close() }
+                        }
+                        if (currency) {
+                            currencyDetectorEngine?.close()
+                            currencyDetectorEngine = null
+                            currencyVerifier?.close()
+                            currencyVerifier = null
+                        }
+                        mainHandler.post { result.success(null) }
+                    }
+                }
+
                 "dispose" -> {
                     aiExecutor.execute {
                         yoloEngine?.close()
@@ -587,8 +620,12 @@ class MainActivity : FlutterActivity() {
             if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
                 keyCode == KeyEvent.KEYCODE_HEADSETHOOK
             ) {
+                // Kısa basma bırakınca konuşmayı açar; basılı tutmak süren işi durdurur.
                 if (event?.repeatCount == 0) {
-                    keyChannel?.invokeMethod("onHardwareTrigger", "push_to_talk")
+                    longPressSent = false
+                } else if (!longPressSent && event != null && event.eventTime - event.downTime >= LONG_PRESS_MS) {
+                    longPressSent = true
+                    keyChannel?.invokeMethod("onHardwareTrigger", "stop_active")
                 }
                 return true
             }
@@ -600,6 +637,16 @@ class MainActivity : FlutterActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (volumeTriggerEnabled &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_HEADSETHOOK)
+        ) {
+            if (!longPressSent) keyChannel?.invokeMethod("onHardwareTrigger", "push_to_talk")
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     /**

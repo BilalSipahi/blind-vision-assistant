@@ -24,6 +24,10 @@ enum AudioPriority {
   /// etkileşimi cevabını keser; başka bir acil uyarıyı kesmez.
   criticalObstacle(2),
 
+  /// Kritik sonuç: "eşya bulundu", alerjen uyarısı, kesinleşmiş para tutarı.
+  /// Süren sıradan anonsu ve cevabı keser; acil engel uyarısını kesmez.
+  criticalResult(3),
+
   /// Kullanıcının doğrudan komutu (çift dokunma mod değişimi, Bas-Konuş cevabı, Harita).
   userInteraction(3);
 
@@ -383,7 +387,9 @@ class AudioCoordinator {
 
     var interrupt = false;
     if (_isSpeechActive) {
-      if (priority == AudioPriority.userInteraction) {
+      if (priority == AudioPriority.userInteraction ||
+          (priority == AudioPriority.criticalResult &&
+              _activeSpeechPriority != AudioPriority.criticalObstacle)) {
         interrupt = true;
       } else if (priority == AudioPriority.criticalObstacle &&
           _canCriticalInterruptCurrentSpeech) {

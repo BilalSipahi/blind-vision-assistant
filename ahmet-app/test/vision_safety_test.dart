@@ -10,6 +10,7 @@ import 'package:blindvision/features/market/data/zxing_barcode_scanner.dart';
 import 'package:blindvision/features/market/domain/barcode.dart';
 import 'package:blindvision/services/audio/audio_types.dart';
 import 'package:blindvision/services/audio/voice_assistant_service.dart';
+import 'package:blindvision/services/vision/frame_light.dart';
 import 'package:blindvision/services/vision/frame_source.dart';
 import 'package:blindvision/services/vision/ocr_vision_service.dart';
 import 'package:blindvision/services/vision/vision_pipeline_service.dart';
@@ -46,7 +47,19 @@ class _FakeYolo extends YoloService {
     String labelPath = '',
     String metaPath = '',
     String depthModelPath = '',
-  }) async => initResults[initCalls++];
+    DepthLoad depth = DepthLoad.reload,
+  }) async {
+    loads.add('${modelPath.split('/').last.split('_').first}:${depth.name}');
+    if (initCalls >= initResults.length) return true;
+    return initResults[initCalls++];
+  }
+
+  /// Yüklenen modeller ve bırakmalar, sırasıyla.
+  final List<String> loads = <String>[];
+
+  @override
+  Future<void> release({bool vision = false, bool currency = false}) async =>
+      loads.add('birak:${vision ? 'gorus' : ''}${currency ? 'para' : ''}');
 
   @override
   Future<FrameAnalysisResult?> detectFrame(VisionFrame frame) async => next;
@@ -267,6 +280,82 @@ void main() {
       expect(p.latestOcrRawText, isEmpty);
     });
 
+    group('aynı anda tek model', () {
+      test('mod değişince eskisi bırakılır, yalnızca yenisi yüklenir', () async {
+        final p = build();
+        await p.loadAiModels();
+        expect(p.loadedModel, YoloModel.walking);
+        p.setMode(AppMode.lostItem);
+        await p.modeSettled;
+        expect(p.loadedModel, YoloModel.household);
+        p.setMode(AppMode.market);
+        await p.modeSettled;
+        expect(p.loadedModel, isNull);
+        expect(p.isYoloReady, isFalse);
+        p.setMode(AppMode.freeWalk);
+        await p.modeSettled;
+        expect(yolo.loads, <String>['yolo11s:keep', 'yolo11n:keep', 'birak:gorus', 'yolo11s:keep']);
+      });
+
+      test('hızlı kaydırınca aradaki modların modeli yüklenmez', () async {
+        final p = build();
+        await p.loadAiModels();
+        yolo.loads.clear();
+        for (final m in <AppMode>[AppMode.lostItem, AppMode.money, AppMode.market, AppMode.freeWalk]) {
+          p.setMode(m);
+        }
+        await p.modeSettled;
+        expect(p.loadedModel, YoloModel.walking);
+        expect(yolo.loads.where((l) => l.startsWith('yolo11n')), isEmpty);
+      });
+
+      test('ev eşyası modeli açılmazsa yürüyüş modeli kalır, engel uyarısı kesilmez', () async {
+        final p = build(init: <bool>[true, false, false, false, true]);
+        await p.loadAiModels();
+        p.setMode(AppMode.lostItem);
+        await p.modeSettled;
+        expect(p.householdModelAvailable, isFalse);
+        expect((p.loadedModel, p.isYoloReady, p.aiLoadFailed), (YoloModel.walking, true, false));
+      });
+
+      test('kutu yalnızca yürüyüş modelinde: aranınca model değişir', () async {
+        final p = build();
+        await p.loadAiModels();
+        p.setMode(AppMode.lostItem);
+        await p.modeSettled;
+        p.useItemModel(YoloModel.walking);
+        await p.loadAiModels();
+        expect(p.loadedModel, YoloModel.walking);
+      });
+
+      test('"hazır" bildirimi her mod geçişinde yinelenmez', () async {
+        final p = build();
+        final events = <bool>[];
+        p.aiReadyStream.listen(events.add);
+        await p.loadAiModels();
+        p.setMode(AppMode.lostItem);
+        await p.modeSettled;
+        p.setMode(AppMode.freeWalk);
+        await p.modeSettled;
+        await Future<void>.delayed(Duration.zero);
+        expect(events, <bool>[true]);
+      });
+    });
+
+    test('engel modeli çalışmayan modda karanlık yine ölçülür', () {
+      VisionFrame frame(int luma) => VisionFrame.yuv420(
+        width: 64, height: 64, rotation: 90, //
+        planes: <FramePlane>[
+          for (final n in <int>[4096, 1024, 1024])
+            FramePlane(bytes: Uint8List(n)..fillRange(0, n, luma), bytesPerRow: 64),
+        ],
+      );
+      expect(FrameLight.measure(frame(25))!.isDarkEnvironment, isTrue);
+      expect(FrameLight.measure(frame(4))!.isLensLikelyBlocked, isTrue);
+      expect(FrameLight.measure(frame(120))!.isDarkEnvironment, isFalse);
+      expect(FrameLight.measure(VisionFrame.jpeg(bytes: Uint8List(9))), isNull);
+    });
+
     test('para modunda soru gelince engel analizi son kareden yapılır', () async {
       final p = build();
       await p.loadAiModels();
@@ -281,6 +370,7 @@ void main() {
       await p.captureFreshSnapshotForQuestion(needsText: false);
       expect(p.hasFreshScene, isTrue);
       expect(p.latestDetections.single.label, 'masa');
+      expect(yolo.loads.last, 'birak:gorus', reason: 'model cevaptan sonra bellekte kalmaz');
     });
   });
 

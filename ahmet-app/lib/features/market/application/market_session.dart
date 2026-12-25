@@ -146,6 +146,21 @@ class MarketSession {
 
   Future<void> dispose() => _liveTexts.close();
 
+  MarketTask get task => _task;
+
+  /// Dikey kaydırmayla alt işlev seçimi. Fiyat ve ambalaj seçilince soru
+  /// beklenmez: kullanıcı ne yapacağını duyar, okumayı kendisi başlatır.
+  String selectTask(MarketTask task) {
+    _task = task;
+    _report();
+    return switch (task) {
+      MarketTask.productScan => 'Ürün tarama. Barkodu kameraya tutun.',
+      MarketTask.packageReading => 'Tarih ve alerjen. Paketi tutup son kullanma tarihini veya alerjenleri sorun.',
+      MarketTask.priceLabel => 'Fiyat etiketi. Etikete tutup fiyatı ne kadar diye sorun.',
+      MarketTask.cart => 'Sepet ve liste. Sepette ne var veya listemde ne kaldı diye sorun.',
+    };
+  }
+
   Future<Set<Allergen>> _loadProfile() => _profile ??= _database.allergenProfile().onError((Object e, StackTrace st) {
         log.warning('Market', 'Alerji profili okunamadı', e, st);
         _profile = null;

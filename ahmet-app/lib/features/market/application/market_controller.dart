@@ -6,11 +6,10 @@ import '../domain/allergen.dart';
 import '../domain/market_quality.dart';
 import '../domain/product.dart';
 
-/// Market modunun alt işlevi. Yatay kaydırma mod değiştirdiği için alt işlev
-/// yalnızca sesli komutla değişir.
+/// Market modunun alt işlevi: dikey kaydırmayla ya da sorulan soruyla değişir.
 enum MarketTask {
   productScan('Ürün tarama'),
-  packageReading('Ambalaj okuma'),
+  packageReading('Tarih ve alerjen'),
   priceLabel('Fiyat etiketi'),
   cart('Sepet ve liste');
 

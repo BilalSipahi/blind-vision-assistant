@@ -16,6 +16,9 @@ enum HardwareTrigger {
 
   /// Önceki mod (sağa kaydırma karşılığı).
   previousMode,
+
+  /// Süren işi durdur (tuşu basılı tutma).
+  stopActive,
 }
 
 /// Donanım komutlarının kaynağı (telefon ses tuşu, simülasyon, BLE düğme...).
@@ -55,6 +58,8 @@ class VolumeKeyTriggerSource implements HardwareTriggerSource {
         return HardwareTrigger.nextMode;
       case 'previous_mode':
         return HardwareTrigger.previousMode;
+      case 'stop_active':
+        return HardwareTrigger.stopActive;
     }
     return null;
   }

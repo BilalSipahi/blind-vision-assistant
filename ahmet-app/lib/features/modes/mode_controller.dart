@@ -76,6 +76,8 @@ class ModeServices {
     this.trialSink,
     this.medicationSummary = _noMedication,
     this.market,
+    this.selectItemModel,
+    this.householdModelAvailable,
   });
 
   final DecisionEngine decisionEngine;
@@ -104,6 +106,12 @@ class ModeServices {
 
   /// Market: barkod, ambalaj, alerjen, fiyat, sepet oturumu.
   final MarketSession? market;
+
+  /// Kayıp Eşya: aranan eşyayı tanıyan modeli yükletir.
+  final void Function(YoloModel model)? selectItemModel;
+
+  /// 80 sınıflı ev eşyası modeli kullanılabilir mi?
+  final bool Function()? householdModelAvailable;
 }
 
 /// Tek bir modun kare işleme ve özet davranışı.
@@ -123,6 +131,16 @@ abstract class ModeController {
 
   /// Çift dokunma / "Şimdi Oku": aktif modun kısa özeti.
   String buildSummary();
+
+  /// Dikey kaydırmayla gezilen alt işlevlerin adları; yoksa boş.
+  List<String> get subFunctions => const <String>[];
+  int get subFunctionIndex => 0;
+
+  /// Alt işleve geçer ve söylenecek cümleyi verir.
+  Future<String> selectSubFunction(int index) async => subFunctions[index];
+
+  /// "Dur": süren işi bitirir. Durduracak bir şey yoksa `null`.
+  String? stopActive() => null;
 
   /// YOLO + MiDaS karesi.
   void onFrameAnalysis(FrameAnalysisResult analysis, DateTime now) {}

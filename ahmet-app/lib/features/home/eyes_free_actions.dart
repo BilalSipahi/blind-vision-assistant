@@ -21,9 +21,12 @@ enum EyesFreeAction {
   previousMode('Önceki mod'),
   modeSummary('Mod özetini oku'),
   voiceCommand('Sesli komut'),
+  nextSubFunction('Sonraki alt işlev'),
+  previousSubFunction('Önceki alt işlev'),
   whereAmI('Neredeyim'),
   toggleMute('Sustur veya devam et'),
-  toggleTorch('Feneri aç veya kapat');
+  toggleTorch('Feneri aç veya kapat'),
+  stopActive('Durdur');
 
   const EyesFreeAction(this.label);
 

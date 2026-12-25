@@ -48,6 +48,9 @@ enum VoiceCommandType {
   moneyTotal,
   moneyResetCounting,
 
+  /// "Dur": konuşmayı, aramayı ya da saymayı durdurur.
+  stopActive,
+
   /// "Gizli modu aç / kapat": tutar hoparlörden söylenmez, ekrana yazılmaz.
   moneyPrivacyOn,
   moneyPrivacyOff,
@@ -133,9 +136,11 @@ class VoiceCommandRouter {
       'Market modunda barkodu göster, sonra son kullanma tarihi ne, içinde süt var mı, fiyat etiketini oku veya sepete ekle; '
       'her modda listeme ekmek ekle, listemde ne kaldı, sepet toplamı ne kadar veya süt alerjim var. '
       'Çantamı bul, mavi kupa nerede, ne arayabiliyorum, tekrar et, aramayı durdur, aramaya devam et, '
-      'etrafımda neler var, feneri aç veya sus. '
-      'Ekrana bir kez dokunarak veya yana kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
-      'yukarı kaydırarak konumunu dinle, aşağı kaydırarak sustur.';
+      'etrafımda neler var, feneri aç, dur veya sus. '
+      'Ekrana bir kez dokunarak veya yana kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle. '
+      'Para ve market modunda yukarı veya aşağı kaydırarak alt işlev değiştir; '
+      'öteki modlarda yukarı kaydırarak konumunu dinle, aşağı kaydırarak sustur. '
+      'Ses kısma tuşuna basarak konuş, basılı tutarak durdur.';
 
   /// Tanıyıcının diğer tahminlerinden kabul edilen komutlar. Yanlış anlaşılırsa
   /// zararsız olanlar: uygulamayı susturan, bağlantı kesen, yol tarifi veya
@@ -226,6 +231,10 @@ class VoiceCommandRouter {
         type: VoiceCommandType.torchDecline,
         originalText: trimmed,
       );
+    }
+
+    if (!reminder.awaitingAnswer && RegExp(r'^(dur|durdur|iptal|iptal et|vazgec|bosver)$').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.stopActive, originalText: trimmed);
     }
 
     // 1b. Kayıp eşya aramasını durdur ("Aramayı durdur", "aramayı bitir")

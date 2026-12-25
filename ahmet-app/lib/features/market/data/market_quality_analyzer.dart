@@ -2,6 +2,7 @@ import 'dart:isolate';
 
 import 'package:image/image.dart' as img;
 
+import '../../../core/contracts/frame_quality_gate.dart';
 import '../../../services/vision/frame_source.dart';
 import '../../lost_item/data/frame_image.dart';
 import '../../lost_item/data/frame_quality.dart';
@@ -14,7 +15,7 @@ import '../domain/packaging_text.dart';
 /// Parlama: kare 16×16 bölgeye ayrılır; pikselleri neredeyse tamamen patlamış
 /// (bembeyaz) bölgeler sayılır. Beyaz ambalaj normal pozlamada bu kadar
 /// parlamaz. Eşikler gerçek ambalajlarla telefonda ayarlanmalıdır.
-class MarketQualityAnalyzer {
+class MarketQualityAnalyzer implements FrameQualityGate {
   const MarketQualityAnalyzer({
     this.base = const FrameQualityAnalyzer(),
     this.glareAbove = 0.03,
@@ -73,6 +74,7 @@ class MarketQualityAnalyzer {
   }
 
   /// Kareyi arka plan isolate'inde küçültüp ölçer; çözülemezse `null`.
+  @override
   Future<MarketQualityReport?> analyzeFrame(VisionFrame frame) => Isolate.run(() {
         final image = FrameImageConverter.toRgb(frame, maxSide: 480);
         return image == null ? null : analyze(image);

@@ -1,8 +1,7 @@
 /// Kayıp Eşya modunun şu an yüklü (BV40) modelle arayabildiği eşyalar.
 ///
-/// Geçici: COCO modeli ve VLM katmanı (Aşama 1, 2. alt modül) gelince
-/// `features/lost_item` katmanlarıyla değişecek. Eşya adlarını artık
-/// [ItemQueryParser] çıkarır; burada yalnızca "şu an aranabilir mi" kararı var.
+/// Yürüyüş modelinin (BV40) de tanıdığı eşyalar. "Kutu" yalnızca orada vardır;
+/// öteki üçü, ev eşyası modeli yüklenemezse aranabilir kalır.
 class LostItemCatalog {
   const LostItemCatalog._();
 
@@ -20,8 +19,9 @@ class LostItemCatalog {
   static bool isSupported(String item) => supportedItems.containsKey(item);
 
   /// "Ne arayabiliyorum?" cevabı.
-  static const String capabilitiesMessage =
-      'Şu an $supportedListText arayabilirim. Ev eşyalarının çoğunu tanıyan model ve '
-      'listede olmayan eşyalar için yerel akıllı tarama hazırlanıyor.';
-
+  static String capabilities({required bool household}) => household
+      ? 'İnternetsiz 80 çeşit eşyayı arayabilirim. Örneğin çanta, şişe, bardak, kutu, telefon, bilgisayar, '
+          'kumanda, kitap, şemsiye, makas, kaşık ve saat. Anahtar, gözlük veya şarj kablosu gibi eşyalar için '
+          'yerel akıllı tarama sunucusu gerekir.'
+      : 'Şu an yalnızca $supportedListText arayabilirim. Ev eşyası modeli açılamadı.';
 }

@@ -79,6 +79,8 @@ class _FakeActions implements VoiceCommandActions {
   }
   @override
   void openStudyPanel() => calls.add('openStudyPanel');
+  @override
+  Future<void> stopActive() async => calls.add('stopActive');
   String? marketAnswer;
   @override
   Future<String?> handleMarket(MarketCommand command) async {
@@ -341,6 +343,16 @@ void main() {
         'switchToMode:money',
         'money:moneyTotal',
       ]);
+    });
+
+    test('"dur" süren işi durdurur; içinde geçen cümleler durdurmaz', () async {
+      for (final s in <String>['Dur', 'Durdur', 'İptal et', 'Vazgeç']) {
+        await handler.handle(s);
+      }
+      expect(actions.calls, List<String>.filled(4, 'stopActive'));
+      actions.calls.clear();
+      await handler.handle('Aramayı durdur');
+      expect(actions.calls, <String>['stopSearch']);
     });
 
     test('gizli mod, internetli konuşma ve test modu komutları', () async {

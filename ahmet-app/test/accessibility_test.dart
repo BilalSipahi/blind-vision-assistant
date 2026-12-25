@@ -84,12 +84,26 @@ void main() {
       expect(data.hasAction(SemanticsAction.tap), isTrue);
       expect(data.hasAction(SemanticsAction.longPress), isTrue);
       expect(data.hasAction(SemanticsAction.customAction), isTrue);
+      const subFunctionActions = <EyesFreeAction>{
+        EyesFreeAction.nextSubFunction,
+        EyesFreeAction.previousSubFunction,
+      };
+      Iterable<int> idsOf(Iterable<EyesFreeAction> actions) => actions.map(
+        (a) => CustomSemanticsAction.getIdentifier(a.semanticsAction),
+      );
       expect(
         data.customSemanticsActionIds,
-        unorderedEquals(<int>[
-          for (final a in EyesFreeAction.values)
-            CustomSemanticsAction.getIdentifier(a.semanticsAction),
-        ]),
+        unorderedEquals(
+          idsOf(EyesFreeAction.values.where((a) => !subFunctionActions.contains(a))),
+        ),
+      );
+
+      // Alt işlevi olan modda iki eylem daha eklenir.
+      await tester.tap(find.byKey(const Key('mode_tab_market')));
+      await tester.pumpAndSettle();
+      expect(
+        surfaceNode(tester).getSemanticsData().customSemanticsActionIds,
+        unorderedEquals(idsOf(EyesFreeAction.values)),
       );
       handle.dispose();
     });

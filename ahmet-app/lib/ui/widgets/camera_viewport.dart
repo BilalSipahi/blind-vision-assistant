@@ -58,7 +58,7 @@ class CameraViewport extends StatelessWidget {
           : 'Mod değiştirmek için bir kez dokun veya yana kaydır, '
                 'mod özeti için iki kez dokun, fener için üç kez dokun, '
                 'sesli komut için uzun bas, '
-                'konum için yukarı, susturmak için aşağı kaydır.',
+                '${accessibilityActions.containsKey(EyesFreeAction.nextSubFunction) ? 'alt işlev için yukarı veya aşağı kaydır.' : 'konum için yukarı, susturmak için aşağı kaydır.'}',
       onTap: onModeSummary,
       onLongPress: onLongPress,
       customSemanticsActions: <CustomSemanticsAction, VoidCallback>{

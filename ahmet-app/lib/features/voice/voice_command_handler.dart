@@ -70,6 +70,9 @@ abstract interface class VoiceCommandActions {
   /// İlaç komutunu uygular; söylenecek cevabı döndürür.
   Future<String> handleMedication(MedicationCommand command);
 
+  /// "Dur": süren konuşmayı, aramayı ya da saymayı durdurur ve bildirir.
+  Future<void> stopActive();
+
   /// Para tutarını gizlemeyi açar ya da kapatır; söylenecek cümleyi döndürür.
   Future<String> setMoneyPrivacy(bool enabled);
 
@@ -320,6 +323,10 @@ class VoiceCommandHandler {
       case VoiceCommandType.moneyTotal:
       case VoiceCommandType.moneyResetCounting:
         await _announce(await actions.runMoneyCommand(cmd.type));
+        return;
+
+      case VoiceCommandType.stopActive:
+        await actions.stopActive();
         return;
 
       case VoiceCommandType.moneyPrivacyOn:

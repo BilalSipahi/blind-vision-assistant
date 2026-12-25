@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:para_tanima/para_tanima.dart' show MoneyResult;
 
 import '../app/service_providers.dart';
+import '../core/coordination/input_arbitration.dart';
 import '../core/engines/currency_parser.dart';
 import '../core/engines/decision_engine.dart';
 import '../core/engines/voice_command_router.dart';
@@ -181,6 +182,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       trialSink: ref.read(trialLogProvider.notifier),
       medicationSummary: () => _medication.summary(),
       market: ref.read(marketSessionProvider),
+      selectItemModel: _visionPipeline.useItemModel,
+      householdModelAvailable: () => _visionPipeline.householdModelAvailable,
     ),
     this,
   );
@@ -305,6 +308,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _subs.add(_visionPipeline.ocrStream.listen(_onOcrResult));
     _subs.add(_visionPipeline.barcodeStream.listen(_onBarcode));
     _subs.add(_visionPipeline.packagingStream.listen(_onPackagingText));
+    _subs.add(
+      _visionPipeline.lightStream.listen(
+        (light) => _checkCameraHealthAndLighting(light, DateTime.now()),
+      ),
+    );
     _subs.add(
       _visionPipeline.fpsStream.listen((fps) {
         if (mounted) _fps = fps;
@@ -661,7 +669,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     if (a != null && a.id != prev?.announcement?.id && !suppressed) {
       unawaited(_audioCoordinator.speak(
         a.text,
-        priority: a.important ? AudioPriority.userInteraction : AudioPriority.normalAnnouncement,
+        priority: next.bulunduDurumu == SearchStatus.found
+            ? AudioPriority.criticalResult
+            : a.important
+            ? AudioPriority.userInteraction
+            : AudioPriority.normalAnnouncement,
       ));
     }
     if (next.bulunduDurumu == SearchStatus.found && prev?.bulunduDurumu != SearchStatus.found) {
@@ -707,7 +719,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       if (attempt == 0 && a.cue == MarketCue.allergen) await _audioCoordinator.playCue(Earcon.allergen);
       final spoken = await _audioCoordinator.speak(
         a.text,
-        priority: a.important ? AudioPriority.userInteraction : AudioPriority.normalAnnouncement,
+        priority: a.cue == MarketCue.allergen
+            ? AudioPriority.criticalResult
+            : a.important
+            ? AudioPriority.userInteraction
+            : AudioPriority.normalAnnouncement,
       );
       if (spoken || !a.important) return;
       await Future<void>.delayed(const Duration(milliseconds: 1500));
@@ -819,17 +835,59 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   }
 
   /// Ses tuşu, BLE düğme veya simülasyondan gelen donanım komutu.
-  void _onHardwareTrigger(HardwareTrigger trigger) {
-    switch (trigger) {
-      case HardwareTrigger.pushToTalk:
-        unawaited(_startPushToTalk());
-      case HardwareTrigger.describeScene:
-        unawaited(_speakActiveModeSummary());
-      case HardwareTrigger.nextMode:
-        unawaited(_cycleMode());
-      case HardwareTrigger.previousMode:
-        unawaited(_cycleMode(reverse: true));
+  void _onHardwareTrigger(HardwareTrigger trigger) => _onGesture(switch (trigger) {
+    HardwareTrigger.pushToTalk => InputGesture.keyShort,
+    HardwareTrigger.stopActive => InputGesture.keyLong,
+    HardwareTrigger.describeScene => InputGesture.keySecondary,
+    HardwareTrigger.nextMode => InputGesture.swipeLeft,
+    HardwareTrigger.previousMode => InputGesture.swipeRight,
+  });
+
+  bool get _hasSubFunctions => _modes.of(_mode).subFunctions.length > 1;
+
+  /// Dokunma, kaydırma ve tuşların tek giriş noktası ([InputArbitration]).
+  void _onGesture(InputGesture gesture) => unawaited(
+    switch (InputArbitration.resolve(gesture, hasSubFunctions: _hasSubFunctions)) {
+      InputAction.nextMode => _cycleMode(),
+      InputAction.previousMode => _cycleMode(reverse: true),
+      InputAction.modeSummary => _speakActiveModeSummary(),
+      InputAction.torch => _handleTripleTapTorch(),
+      InputAction.pushToTalk => _startPushToTalk(),
+      InputAction.nextSubFunction => _cycleSubFunction(),
+      InputAction.previousSubFunction => _cycleSubFunction(reverse: true),
+      InputAction.whereAmI => _speakCurrentLocation(),
+      InputAction.toggleMute => _toggleMute(),
+      InputAction.stopActive => stopActive(),
+    },
+  );
+
+  /// Para ve Market'te dikey kaydırma: sıradaki alt işlev.
+  Future<void> _cycleSubFunction({bool reverse = false}) async {
+    final controller = _modes.of(_mode);
+    final count = controller.subFunctions.length;
+    if (count < 2) return;
+    final next = (controller.subFunctionIndex + (reverse ? -1 : 1) + count) % count;
+    await _sayNow(await controller.selectSubFunction(next));
+  }
+
+  /// Kullanıcının doğrudan isteğine verilen cevap: titreşim, ekran ve ses.
+  Future<void> _sayNow(String text) async {
+    showStatus(text);
+    if (!widget.autoStartPlatformServices) return;
+    unawaited(_haptics.triggerModeSwitch());
+    await _audioCoordinator.speak(text, priority: AudioPriority.userInteraction);
+  }
+
+  @override
+  Future<void> stopActive() async {
+    if (_isListening) {
+      await _voiceAssistant.cancelListening();
+      return;
     }
+    if (_isDropBeaconActive) return _stopDropBeacon(announce: true);
+    if (_medicationRinging) return _silenceMedicationAlarm();
+    await _audioCoordinator.silenceAll();
+    await _sayNow(_modes.of(_mode).stopActive() ?? 'Durdum.');
   }
 
   /// Fiziksel prototip olmadan donanım düğmesini taklit eder (testler ve geliştirici paneli).
@@ -940,7 +998,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
     if (_pendingTapCount >= 3) {
       _pendingTapCount = 0;
-      unawaited(_handleTripleTapTorch());
+      _onGesture(InputGesture.tripleTap);
       return;
     }
 
@@ -949,9 +1007,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       _pendingTapCount = 0;
       if (!mounted) return;
       if (taps == 1) {
-        unawaited(_cycleMode());
+        _onGesture(InputGesture.tap);
       } else if (taps == 2) {
-        unawaited(_speakActiveModeSummary());
+        _onGesture(InputGesture.doubleTap);
       }
     });
   }
@@ -1135,7 +1193,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   AppMode? get lastOpenMode => ref.read(appModeProvider.notifier).lastOpenMode;
 
   @override
-  String describeSearchCapabilities() => LostItemCatalog.capabilitiesMessage;
+  String describeSearchCapabilities() => LostItemCatalog.capabilities(
+    household: _visionPipeline.householdModelAvailable,
+  );
 
   /// "Aramayı durdur": süren kayıp eşya aramasını bitirir.
   @override
@@ -1262,15 +1322,21 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   }
 
   /// Ekran okuyucu (TalkBack / VoiceOver) eylemleri: kaydırma jestlerinin karşılığı.
-  late final Map<EyesFreeAction, VoidCallback> _accessibilityActions =
+  Map<EyesFreeAction, VoidCallback> get _accessibilityActions =>
       <EyesFreeAction, VoidCallback>{
         EyesFreeAction.nextMode: () => unawaited(_cycleMode()),
         EyesFreeAction.previousMode: () => unawaited(_cycleMode(reverse: true)),
         EyesFreeAction.modeSummary: () => unawaited(_speakActiveModeSummary()),
         EyesFreeAction.voiceCommand: () => unawaited(_startPushToTalk()),
+        if (_hasSubFunctions) ...<EyesFreeAction, VoidCallback>{
+          EyesFreeAction.nextSubFunction: () => unawaited(_cycleSubFunction()),
+          EyesFreeAction.previousSubFunction: () =>
+              unawaited(_cycleSubFunction(reverse: true)),
+        },
         EyesFreeAction.whereAmI: () => unawaited(_speakCurrentLocation()),
         EyesFreeAction.toggleMute: () => unawaited(_toggleMute()),
         EyesFreeAction.toggleTorch: () => unawaited(_handleTripleTapTorch()),
+        EyesFreeAction.stopActive: () => unawaited(stopActive()),
       };
 
   @override
@@ -1295,18 +1361,14 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   void _handleHorizontalSwipe(DragEndDetails details) {
     final v = details.primaryVelocity ?? 0;
     if (v.abs() < 350) return;
-    unawaited(_cycleMode(reverse: v > 0));
+    _onGesture(v > 0 ? InputGesture.swipeRight : InputGesture.swipeLeft);
   }
 
   /// Dikey kaydırma -> Yukarı = "Neredeyim?" konum oku; Aşağı = Sustur / Devam et.
   void _handleVerticalSwipe(DragEndDetails details) {
     final v = details.primaryVelocity ?? 0;
     if (v.abs() < 350) return;
-    if (v < 0) {
-      unawaited(_speakCurrentLocation());
-    } else {
-      unawaited(_toggleMute());
-    }
+    _onGesture(v < 0 ? InputGesture.swipeUp : InputGesture.swipeDown);
   }
 
   /// Açık Bas-Konuş oturumunun numarası (yoksa `null`).

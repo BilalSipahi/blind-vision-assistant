@@ -16,12 +16,12 @@ enum AppMode {
     accentColor: Color(0xFF00E5FF),
   ),
 
-  /// 1 — Çanta, şişe, bardak ve kutuyu bulma (iskelet).
+  /// 1 — Eşya bulma: internetsiz 80 çeşit, yerel sunucuyla her eşya.
   lostItem(
     title: 'Kayıp Eşya',
     shortLabel: 'Eşya',
     spokenAnnouncement:
-        'Kayıp eşya modu. Çanta, şişe, bardak veya kutu arayabilirim. Ne aradığını söylemek için uzun bas.',
+        'Kayıp eşya modu. Çanta, telefon, kumanda gibi ev eşyalarını arayabilirim. Ne aradığını söylemek için uzun bas.',
     icon: Icons.manage_search_rounded,
     accentColor: Color(0xFFFFAB40),
   ),
@@ -41,7 +41,8 @@ enum AppMode {
     title: 'Market',
     shortLabel: 'Market',
     spokenAnnouncement:
-        'Market modu. Ürünün barkodunu kameraya tut. Sonra adını, tarihini, içindekileri veya fiyatını sor.',
+        'Market modu. Ürünün barkodunu kameraya tut. Sonra adını, tarihini, içindekileri veya fiyatını sor. '
+        'Bu modda engel ve trafik ışığı uyarısı yok.',
     icon: Icons.shopping_cart_rounded,
     accentColor: Color(0xFFFFD600),
   ),

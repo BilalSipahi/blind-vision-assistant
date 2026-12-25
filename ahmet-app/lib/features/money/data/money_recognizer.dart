@@ -23,6 +23,7 @@ abstract interface class MoneyRecognizer {
   /// Kareyi okur. Meşgulse veya kare okunamazsa `null` döner.
   Future<MoneyResult?> read(VisionFrame frame);
 
+  /// Modelleri bellekten atar; [start] ile yeniden yüklenebilir.
   Future<void> close();
 }
 
@@ -36,6 +37,9 @@ class ParaTanimaRecognizer implements MoneyRecognizer {
   Future<bool>? _starting;
   bool _failed = false;
 
+  /// Yükleme sürerken moddan çıkılırsa biten yükleme hemen bırakılır.
+  bool _wanted = false;
+
   @override
   bool get isReady => _reader != null;
 
@@ -44,6 +48,7 @@ class ParaTanimaRecognizer implements MoneyRecognizer {
 
   @override
   Future<bool> start() {
+    _wanted = true;
     if (_reader != null) return Future<bool>.value(true);
     if (_failed) return Future<bool>.value(false);
     return _starting ??= _load();
@@ -52,7 +57,12 @@ class ParaTanimaRecognizer implements MoneyRecognizer {
   Future<bool> _load() async {
     try {
       final sw = Stopwatch()..start();
-      _reader = await MoneyReader.start();
+      final reader = await MoneyReader.start();
+      if (!_wanted) {
+        await reader.close();
+        return false;
+      }
+      _reader = reader;
       log.info(_tag, 'para_tanima modelleri yüklendi (${sw.elapsedMilliseconds} ms)');
       return true;
     } catch (e, st) {
@@ -88,6 +98,7 @@ class ParaTanimaRecognizer implements MoneyRecognizer {
 
   @override
   Future<void> close() async {
+    _wanted = false;
     final reader = _reader;
     _reader = null;
     await reader?.close();

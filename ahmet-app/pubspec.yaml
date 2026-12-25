@@ -92,6 +92,7 @@ flutter:
   assets:
     - assets/models/yolo11s_bv40_416.tflite
     - assets/models/labels_bv40.txt
+    - assets/models/yolo11n_coco_640_fp16.tflite
     - assets/models/bv40_meta.json
     - assets/models/tr_currency_yolo11s_640.tflite
     - assets/models/labels_tr_currency.txt

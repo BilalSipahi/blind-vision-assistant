@@ -12,10 +12,15 @@ değildir; kareler yalnızca ayarlanan sunucuya (varsayılan: yerel ağ) gider.
 
 Durum: VLM istemcisi, renk süzgeci, katman yöneticisi, yönlendirme
 (`LostItemGuidance`) ve Riverpod özet durumu (`lostItemControllerProvider`)
-yazıldı ve uygulamaya bağlandı; birim testleri var. Cihaz içi katman şu an
-yüklü BV40 modelinin çanta/şişe/bardak/kutu sınıflarıyla çalışıyor; COCO
-modeli (`assets/models/yolo11n_coco_640_fp16.tflite`) eklenince 80 sınıfa
-genişleyecek. **Telefonda ve gerçek sunucuyla henüz denenmedi.**
+yazıldı ve uygulamaya bağlandı; birim testleri var. Cihaz içi katman
+`assets/models/yolo11n_coco_640_fp16.tflite` modeliyle (COCO 80 sınıf, FP16,
+640) çalışır ve yalnızca bu modda belleğe alınır. "Kutu" COCO'da olmadığı için
+aranınca yürüyüş modeli yüklenir. **Telefonda ve gerçek sunucuyla henüz
+denenmedi.**
+
+Model, resmî `yolo11n.pt` ağırlığından yeniden eğitilmeden dönüştürüldü
+(`YOLO("yolo11n.pt").export(format="tflite", half=True, imgsz=640)`, ultralytics
+8.3.240, tensorflow 2.19.0). Etiket sırası `labels.txt` ile birebir denetlendi.
 
 ## Akış
 

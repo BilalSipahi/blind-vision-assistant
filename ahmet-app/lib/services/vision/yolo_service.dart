@@ -19,6 +19,23 @@ class FrameAnalysisResult {
   final DepthZoneSummary depthSummary;
 }
 
+/// Bellekte aynı anda yalnızca biri duran tespit modelleri.
+enum YoloModel {
+  /// Yürüyüş: engel, merdiven, trafik (40 sınıf).
+  walking('assets/models/yolo11s_bv40_416.tflite', 'assets/models/labels_bv40.txt', 'assets/models/bv40_meta.json'),
+
+  /// Kayıp Eşya: `yolo11n`, COCO 80 sınıf (FP16, 640).
+  household('assets/models/yolo11n_coco_640_fp16.tflite', 'assets/models/labels.txt', '');
+
+  const YoloModel(this.modelPath, this.labelPath, this.metaPath);
+  final String modelPath;
+  final String labelPath;
+  final String metaPath;
+}
+
+/// Model yüklenirken derinlik (MiDaS) motoruna ne yapılacağı.
+enum DepthLoad { none, keep, reload }
+
 /// Android Native Kotlin Çift Yapay Zeka (YOLOv8n-OIV7 416x416 + MiDaS 256x256)
 /// LiteRT + GPU Delegate köprüsü.
 class YoloService {
@@ -47,6 +64,7 @@ class YoloService {
     String labelPath = 'assets/models/labels_bv40.txt',
     String metaPath = 'assets/models/bv40_meta.json',
     String depthModelPath = 'assets/models/midas_v21_small_256.tflite',
+    DepthLoad depth = DepthLoad.reload,
   }) async {
     try {
       final ok = await _channel.invokeMethod<bool>(
@@ -56,6 +74,7 @@ class YoloService {
           'labelPath': labelPath,
           'metaPath': metaPath,
           'depthModelPath': depthModelPath,
+          'depth': depth.name,
         },
       );
       _isInitialized = ok ?? false;
@@ -196,6 +215,19 @@ class YoloService {
     } catch (e, st) {
       log.warning('YOLO', 'detectCurrencyJpeg başarısız', e, st);
       return const <DetectionResult>[];
+    }
+  }
+
+  /// Bu modun kullanmadığı modelleri bellekten atar.
+  Future<void> release({bool vision = false, bool currency = false}) async {
+    if (vision) {
+      _isInitialized = false;
+      _isBusy = false;
+    }
+    try {
+      await _channel.invokeMethod<void>('release', <String, dynamic>{'vision': vision, 'currency': currency});
+    } catch (e, st) {
+      log.warning('YOLO', 'release başarısız', e, st);
     }
   }
 

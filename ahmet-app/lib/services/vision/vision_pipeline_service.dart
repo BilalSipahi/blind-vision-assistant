@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:para_tanima/para_tanima.dart' show MoneyResult;
 
+import '../../core/coordination/mode_lifecycle_manager.dart';
 import '../../core/models/app_mode.dart';
 import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
@@ -15,6 +17,7 @@ import '../../features/market/domain/barcode.dart';
 import '../../features/market/domain/packaging_text.dart';
 import '../../features/money/data/money_recognizer.dart';
 import '../logging/app_logger.dart';
+import 'frame_light.dart';
 import 'frame_source.dart';
 import 'ocr_vision_service.dart';
 import 'yolo_service.dart';
@@ -72,13 +75,40 @@ class VisionPipelineService implements SceneData, MarketCamera {
   StreamSubscription<VisionFrame>? _frameSub;
 
   AppMode _activeMode = AppMode.freeWalk;
+
+  /// Her mod yalnızca kendi modelini bellekte tutar.
+  late final ModePipeline _walking = _VisionModelPipeline(this, () => YoloModel.walking);
+  late final ModePipeline _items = _VisionModelPipeline(this, () => _itemModel);
+  late final ModePipeline _money = _MoneyPipeline(this);
+  late final ModePipeline _noModel = const _NoModelPipeline();
+  late final ModeLifecycleManager _lifecycle = ModeLifecycleManager(
+    (mode) => switch (mode) {
+      AppMode.freeWalk => _walking,
+      AppMode.lostItem => _items,
+      AppMode.money => _money,
+      AppMode.market || AppMode.reminder => _noModel,
+    },
+    current: AppMode.freeWalk,
+    active: _walking,
+  );
+
+  /// Aktif modun istediği model; `null` = bu modda tespit modeli yok.
+  YoloModel? _wantedModel = YoloModel.walking;
+  YoloModel? _loadedModel;
+  YoloModel _itemModel = YoloModel.household;
+  (YoloModel, Future<void>)? _loading;
+  bool? _lastReported;
+  bool _householdFailed = false;
+
+  /// Bilal'in motoru yüklenemedi; eski Kotlin para motoru kullanılıyor.
+  late bool _useLegacyMoney = _moneyRecognizer == null;
+  bool _moneyScanning = true;
   bool _yoloReady = false;
   bool _isTorchOn = false;
-  bool _aiInitInFlight = false;
   bool _aiLoadFailed = false;
   bool _isDisposed = false;
   DateTime _lastAuxOcrAt = DateTime.fromMillisecondsSinceEpoch(0);
-  DateTime _lastAuxYoloAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastLightAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   List<DetectionResult> _latestDetections = const <DetectionResult>[];
   DepthZoneSummary? _latestDepthSummary;
@@ -106,6 +136,8 @@ class VisionPipelineService implements SceneData, MarketCamera {
       StreamController<double>.broadcast();
   final StreamController<bool> _aiReadyController =
       StreamController<bool>.broadcast();
+  final StreamController<DepthZoneSummary> _lightController =
+      StreamController<DepthZoneSummary>.broadcast();
 
   /// Önizleme için telefon kamerası denetleyicisi (başka kaynak takılıysa da durur).
   CameraController? get cameraController => _phoneCamera.controller;
@@ -164,10 +196,47 @@ class VisionPipelineService implements SceneData, MarketCamera {
   Stream<double> get fpsStream => _fpsController.stream;
   Stream<bool> get aiReadyStream => _aiReadyController.stream;
 
+  /// Engel modeli çalışmayan modlarda saniyede bir ölçülen ortam ışığı.
+  Stream<DepthZoneSummary> get lightStream => _lightController.stream;
+
+  /// 80 sınıflı ev eşyası modeli kullanılabilir mi (yükleme denenip başarısız olmadı)?
+  bool get householdModelAvailable => !_householdFailed;
+
+  /// Bellekteki tespit modeli.
+  YoloModel? get loadedModel => _yoloReady ? _loadedModel : null;
+
   void setMode(AppMode mode) {
     _activeMode = mode;
-    // Para modeli ~35 MB; yalnızca para moduna ilk girişte yüklenir.
-    if (mode == AppMode.money) unawaited(_moneyRecognizer?.start());
+    unawaited(_lifecycle.switchTo(mode));
+  }
+
+  /// Süren mod geçişi (model bırakma ve yükleme) bitene kadar bekler.
+  @visibleForTesting
+  Future<void> get modeSettled => _lifecycle.switchTo(_activeMode);
+
+  /// Kayıp Eşya'da aranan eşyayı tanıyan modeli seçer; ikisi birden yüklenmez.
+  void useItemModel(YoloModel model) {
+    _itemModel = model;
+    if (_lifecycle.current == AppMode.lostItem) unawaited(_useModel(model));
+  }
+
+  /// Fiş okunurken para motoru aynı kâğıdı para sanmasın ve işlemciyi yormasın.
+  set moneyScanning(bool value) => _moneyScanning = value;
+
+  Future<void> _useModel(YoloModel model) {
+    _wantedModel = model;
+    return loadAiModels();
+  }
+
+  Future<void> _releaseModel() async {
+    _wantedModel = null;
+    await _loading?.$2;
+    // Beklerken başka bir moda geçilip yeni model istenmiş olabilir.
+    if (_wantedModel != null) return;
+    _loadedModel = null;
+    _yoloReady = false;
+    _aiLoadFailed = false;
+    await _yoloService.release(vision: true);
   }
 
   /// Arka kamera fenerini (flaş/torch) açar veya kapatır.
@@ -228,24 +297,60 @@ class VisionPipelineService implements SceneData, MarketCamera {
   /// Modelleri yükler; başarısızsa [aiInitAttempts] kez dener ve sonucu
   /// [aiReadyStream]'e yazar. Hazırsa veya yükleme sürüyorsa bir şey yapmaz.
   /// [reload] `true` ise hazır görünen motor da baştan kurulur (analiz durduysa).
-  Future<void> loadAiModels({bool reload = false}) async {
-    if (_aiInitInFlight || (_yoloReady && !reload)) return;
-    _aiInitInFlight = true;
-    try {
-      var ready = false;
-      for (var attempt = 0; attempt < aiInitAttempts && !ready; attempt++) {
-        if (attempt > 0) await Future<void>.delayed(aiRetryDelay);
-        if (_isDisposed) return;
-        ready = await _yoloService.initialize();
-      }
-      _yoloReady = ready;
-      _aiLoadFailed = !ready;
-      if (!ready) log.error(_tag, 'Yapay zeka modeli yüklenemedi');
-      if (!_aiReadyController.isClosed) _aiReadyController.add(ready);
-    } finally {
-      _aiInitInFlight = false;
+  ///
+  /// Hangi model olduğunu aktif mod belirler. Ev eşyası modeli yüklenemezse
+  /// yürüyüş modeli kalır: birkaç eşya yine aranabilir, engel uyarısı kesilmez.
+  Future<void> loadAiModels({bool reload = false}) {
+    final wanted = _wantedModel;
+    if (wanted == null || (_yoloReady && _loadedModel == wanted && !reload)) {
+      return Future<void>.value();
+    }
+    final running = _loading;
+    if (running != null && running.$1 == wanted) return running.$2;
+    late final Future<void> load;
+    load = () async {
+      await running?.$2;
+      if (_wantedModel == wanted) await _load(wanted, reload: reload);
+    }().whenComplete(() {
+      if (identical(_loading?.$2, load)) _loading = null;
+    });
+    _loading = (wanted, load);
+    return load;
+  }
+
+  Future<void> _load(YoloModel wanted, {required bool reload}) async {
+    // Yeni model yüklenene kadar eskisinin sonucu yenisinin sanılmasın.
+    _yoloReady = false;
+    var model = wanted;
+    var ready = false;
+    for (var attempt = 0; attempt < aiInitAttempts && !ready; attempt++) {
+      if (attempt > 0) await Future<void>.delayed(aiRetryDelay);
+      if (_isDisposed || _wantedModel != wanted) return;
+      ready = await _initialize(wanted, reload ? DepthLoad.reload : DepthLoad.keep);
+    }
+    if (!ready && wanted == YoloModel.household) {
+      log.warning(_tag, 'Ev eşyası modeli yüklenemedi, yürüyüş modeli kullanılacak');
+      _householdFailed = true;
+      model = YoloModel.walking;
+      ready = await _initialize(model, DepthLoad.keep);
+    }
+    _loadedModel = ready ? model : null;
+    _yoloReady = ready;
+    _aiLoadFailed = !ready;
+    if (!ready) log.error(_tag, 'Yapay zeka modeli yüklenemedi');
+    // Her mod geçişinde "hazır" denmez; yalnızca durum değişince bildirilir.
+    if (_lastReported != ready && !_aiReadyController.isClosed) {
+      _lastReported = ready;
+      _aiReadyController.add(ready);
     }
   }
+
+  Future<bool> _initialize(YoloModel model, DepthLoad depth) => _yoloService.initialize(
+        modelPath: model.modelPath,
+        labelPath: model.labelPath,
+        metaPath: model.metaPath,
+        depth: depth,
+      );
 
   /// Kare akışı durduğunda kamerayı bırakıp sıfırdan açar; fener açıksa geri yakar.
   Future<bool> restartCamera() async {
@@ -314,8 +419,11 @@ class VisionPipelineService implements SceneData, MarketCamera {
         });
       }
     } else if (_activeMode == AppMode.money) {
+      _measureLight(frame, now);
       final money = _moneyRecognizer;
-      if (money != null && money.isReady) {
+      if (!_moneyScanning) {
+        // Fiş okuma: yalnızca aşağıdaki yazı okuyucu çalışır.
+      } else if (money != null && money.isReady) {
         // Bilal'in para_tanima motoru: kare başına 1,5–3,5 sn; meşgulken kare atlanır.
         if (!money.isBusy) {
           money.read(frame).then((result) {
@@ -324,9 +432,8 @@ class VisionPipelineService implements SceneData, MarketCamera {
             if (!_moneyController.isClosed) _moneyController.add(result);
           });
         }
-      } else {
-        // Yedek: Kotlin çift aşamalı para motoru (Bilal'in motoru yüklenene
-        // kadar veya yüklenemezse).
+      } else if (_useLegacyMoney) {
+        // Yedek: Kotlin çift aşamalı para motoru (Bilal'in motoru yüklenemezse).
         _yoloService
             .detectCurrencyFrame(frame)
             .then((currencyDets) {
@@ -355,6 +462,7 @@ class VisionPipelineService implements SceneData, MarketCamera {
     } else {
       // Market modu: barkod ve ambalaj yazısı aynı karede ayrı ayrı aranır;
       // ikisi de meşgulken kare atlar.
+      _measureLight(frame, now);
       _barcodeScanner?.scan(frame).then((code) {
         if (code == null || _activeMode != AppMode.market) return;
         if (!_barcodeController.isClosed) _barcodeController.add(code);
@@ -365,23 +473,14 @@ class VisionPipelineService implements SceneData, MarketCamera {
         _recordFpsTick();
         if (!_packagingController.isClosed) _packagingController.add(text);
       });
-
-      // Metin/OCR kamerasında ek mod açmadan trafik ışığı rengi ve yaya geçidi
-      // kontrolünü doğrudan yürüt (~700 ms aralıkla).
-      if (_activeMode == AppMode.market &&
-          now.difference(_lastAuxYoloAt) >= const Duration(milliseconds: 700)) {
-        _lastAuxYoloAt = now;
-        _yoloService
-            .detectFrame(frame)
-            .then((analysis) {
-          if (analysis == null) return;
-          _storeAnalysis(analysis);
-          if (!_analysisController.isClosed) {
-            _analysisController.add(analysis);
-          }
-        });
-      }
     }
+  }
+
+  void _measureLight(VisionFrame frame, DateTime now) {
+    if (now.difference(_lastLightAt) < const Duration(seconds: 1)) return;
+    _lastLightAt = now;
+    final light = FrameLight.measure(frame);
+    if (light != null && !_lightController.isClosed) _lightController.add(light);
   }
 
   /// Bas-Konuş sorusu için güncel sahne verisi hazırlar.
@@ -391,15 +490,20 @@ class VisionPipelineService implements SceneData, MarketCamera {
   /// ise yazıyı net okumak için ayrıca fotoğraf çekilir; bu sırada akış durduğu
   /// için gerekmedikçe çekilmez.
   Future<void> captureFreshSnapshotForQuestion({bool needsText = true}) async {
-    // Para modunda engel analizi çalışmaz; soru geldiyse son kareyi çözümle.
+    // Para ve Market'te engel modeli bellekte değildir; soru geldiyse kısa
+    // süreliğine yüklenir, son kare çözümlenir ve bırakılır.
     final frame = _latestFrame;
-    if (!hasFreshScene && _yoloReady && frame != null) {
-      if (_isWithin(_lastFrameAt, _clock(), sceneMaxAge)) {
+    if (!hasFreshScene && frame != null && _isWithin(_lastFrameAt, _clock(), sceneMaxAge)) {
+      final borrowed = _wantedModel == null &&
+          _loadedModel == null &&
+          await _initialize(YoloModel.walking, DepthLoad.none);
+      if (_yoloReady || borrowed) {
         final analysis = await _yoloService
             .detectFrame(frame)
             .timeout(const Duration(seconds: 3), onTimeout: () => null);
         if (analysis != null) _storeAnalysis(analysis);
       }
+      if (borrowed && _wantedModel == null) await _yoloService.release(vision: true);
     }
     if (!needsText) return;
     final text = await _withPhoto((path) async => (await _ocrService.processImageFilePath(path))?.rawFullText);
@@ -489,5 +593,49 @@ class VisionPipelineService implements SceneData, MarketCamera {
     await _packagingController.close();
     await _fpsController.close();
     await _aiReadyController.close();
+    await _lightController.close();
   }
+}
+
+/// Yürüyüş ya da Kayıp Eşya modeli. İkisi arasında geçerken yeni model
+/// eskisinin yerine yüklenir ve derinlik motoru korunur.
+class _VisionModelPipeline implements ModePipeline {
+  const _VisionModelPipeline(this._service, this._model);
+  final VisionPipelineService _service;
+  final YoloModel Function() _model;
+
+  @override
+  Future<void> onActivate() => _service._useModel(_model());
+
+  @override
+  Future<void> onDeactivate() async {
+    if (!_service._activeMode.usesObstacleDetection) await _service._releaseModel();
+  }
+}
+
+class _MoneyPipeline implements ModePipeline {
+  const _MoneyPipeline(this._service);
+  final VisionPipelineService _service;
+
+  @override
+  Future<void> onActivate() async {
+    // Yükleme birkaç saniye sürebilir; bu sırada yürüyüşe dönen beklemesin.
+    unawaited(_service._moneyRecognizer?.start().then((ready) {
+      if (!ready && _service._activeMode == AppMode.money) _service._useLegacyMoney = true;
+    }));
+  }
+
+  @override
+  Future<void> onDeactivate() async {
+    unawaited(_service._moneyRecognizer?.close());
+    if (_service._useLegacyMoney) await _service._yoloService.release(currency: true);
+  }
+}
+
+class _NoModelPipeline implements ModePipeline {
+  const _NoModelPipeline();
+  @override
+  Future<void> onActivate() async {}
+  @override
+  Future<void> onDeactivate() async {}
 }

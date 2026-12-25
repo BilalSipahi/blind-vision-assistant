@@ -495,14 +495,16 @@ void main() {
       expect(h.registry.market.buildSummary(), 'Ürün görünmüyor. Barkodu kameraya tutun.');
     });
 
-    test('trafik ışığı veya yaya geçidi yoksa hiçbir şey yapmaz', () {
+    test('engel modeli bu modda kapalıdır ve giriş cümlesi bunu söyler', () {
+      expect(AppMode.market.usesObstacleDetection, isFalse);
+      expect(AppMode.market.spokenAnnouncement, contains('engel ve trafik ışığı uyarısı yok'));
+    });
+
+    test('dört alt işlev var; öteki kamera modlarında dikey kaydırma boş', () {
       final h = _Harness();
-      h.registry.market.onFrameAnalysis(
-        const FrameAnalysisResult(detections: <DetectionResult>[], depthSummary: _clearDepth),
-        DateTime(2026, 12, 22, 10),
-      );
-      expect(h.host.statuses, isEmpty);
-      expect(h.host.dispatched, isEmpty);
+      expect(h.registry.market.subFunctions, hasLength(4));
+      expect(h.registry.freeWalk.subFunctions, isEmpty);
+      expect(h.registry.lostItem.subFunctions, isEmpty);
     });
   });
 
