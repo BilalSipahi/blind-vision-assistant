@@ -13,12 +13,30 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        /** Uygulama ekranda mı? (ilaç alarmının ne söyleyeceğini belirler) */
+        @Volatile
+        var isVisible = false
+            private set
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isVisible = true
+    }
+
+    override fun onStop() {
+        isVisible = false
+        super.onStop()
+    }
+
     private val hardwareKeyChannel = "com.blindvision/hardware_keys"
     private val yoloChannelName = "com.blindvision/yolo"
     private val sensorControlChannelName = "com.blindvision/sensor_control"
     private val sensorStreamChannelName = "com.blindvision/sensor_stream"
     private val deviceSensorsStreamChannelName = "com.blindvision/device_sensors"
     private val deviceSensorsControlChannelName = "com.blindvision/device_sensors_control"
+    private val medicationChannelName = "com.blindvision/medication"
     private val foregroundServiceChannelName = "com.blindvision/foreground_service"
 
     private var keyChannel: MethodChannel? = null
@@ -86,6 +104,63 @@ class MainActivity : FlutterActivity() {
                 }
                 "isRunning" -> result.success(GuidanceForegroundService.isRunning)
                 else -> result.notImplemented()
+            }
+        }
+
+        // 1c. İlaç hatırlatıcı: kayıt ve alarm Android tarafında tutulur
+        val medicationChannel = MethodChannel(messenger, medicationChannelName)
+        MedicationAlarmService.onRingingChanged = { ringing ->
+            mainHandler.post { medicationChannel.invokeMethod("onRinging", ringing) }
+        }
+        // Uygulama "zorla durdur" ile kapatıldıysa alarmlar silinmiştir; yeniden kur.
+        MedicationAlarms.rescheduleAll(applicationContext)
+        medicationChannel.setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "load" -> {
+                        val ringing = MedicationAlarmService.ringingSlot
+                        result.success(
+                            mapOf(
+                                "plan" to MedicationAlarms.planJson(applicationContext),
+                                "ringingSlot" to ringing,
+                            )
+                        )
+                    }
+                    "save" -> {
+                        val plan = call.argument<String>("plan") ?: error("plan gerekli")
+                        check(MedicationAlarms.savePlan(applicationContext, plan)) { "Kayıt yazılamadı" }
+                        MedicationAlarmService.stopIfNothingDue(applicationContext)
+                        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+                        val stream = android.media.AudioManager.STREAM_ALARM
+                        val notifications =
+                            getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+                        result.success(
+                            mapOf(
+                                "volumePercent" to audio.getStreamVolume(stream) * 100 /
+                                    maxOf(1, audio.getStreamMaxVolume(stream)),
+                                "exactAlarms" to MedicationAlarms.canUseExact(applicationContext),
+                                "notifications" to notifications.areNotificationsEnabled(),
+                            )
+                        )
+                    }
+                    "silence" -> {
+                        MedicationAlarmService.silence()
+                        result.success(null)
+                    }
+                    "defer" -> {
+                        MedicationAlarmService.ringingSlot?.let { key ->
+                            MedicationAlarms.deferRing(
+                                applicationContext, key, System.currentTimeMillis(), 60_000L
+                            )
+                        }
+                        MedicationAlarmService.silence()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) {
+                Log.e("IlacAlarmi", "Kanal hatası: ${call.method}", e)
+                result.error("MEDICATION_ERROR", e.message, null)
             }
         }
 
@@ -557,6 +632,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         GuidanceForegroundService.onStoppedByUser = null
         GuidanceForegroundService.onRunningChanged = null
+        MedicationAlarmService.onRingingChanged = null
         // Etkinlik kapanıyorsa (geri tuşu) kamerayı tutan servis de kapansın.
         if (isFinishing) GuidanceForegroundService.stop(applicationContext)
         bluetoothSppBridge?.stop()

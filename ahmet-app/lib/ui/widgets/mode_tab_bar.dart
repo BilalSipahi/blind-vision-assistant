@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/app_mode.dart';
 import '../theme/app_theme.dart';
 
-/// Alttaki 4 büyük mod sekmesi (Yürüyüş | Eşya | Para | Market).
+/// Alttaki 5 büyük mod sekmesi (Yürüyüş | Eşya | Para | Market | İlaç).
 class ModeTabBar extends StatelessWidget {
   const ModeTabBar({
     super.key,

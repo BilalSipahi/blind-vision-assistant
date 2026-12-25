@@ -225,6 +225,8 @@ class VisionPipelineService implements SceneData {
           }
         });
       }
+    } else if (_activeMode == AppMode.reminder) {
+      // Hatırlatıcı modu kamera kullanmaz.
     } else {
       // Market modunda ML Kit On-Device OCR çalışır (etiket, metin, ilaç SKT).
       _ocrService

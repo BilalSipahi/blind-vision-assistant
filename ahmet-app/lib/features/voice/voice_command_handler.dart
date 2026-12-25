@@ -4,6 +4,7 @@ import '../../core/engines/local_assistant_engine.dart';
 import '../../core/engines/voice_command_router.dart';
 import '../../core/models/app_mode.dart';
 import '../lost_item/domain/item_detector.dart';
+import '../reminder/domain/medication_command.dart';
 import '../../services/audio/audio_coordinator.dart';
 import '../../services/audio/haptic_service.dart';
 import '../../services/audio/spatial_audio_service.dart';
@@ -53,6 +54,15 @@ abstract interface class VoiceCommandActions {
 
   /// Açık olan mod ("Hangi moddayım?").
   AppMode get currentMode;
+
+  /// Şu anki moddan önce açık olan mod (henüz mod değişmediyse `null`).
+  AppMode? get lastOpenMode;
+
+  /// Hatırlatıcı modu açık mı, uygulama bir cevap bekliyor mu?
+  ReminderVoiceContext get reminderContext;
+
+  /// İlaç komutunu uygular; söylenecek cevabı döndürür.
+  Future<String> handleMedication(MedicationCommand command);
 
   /// Serbest Yürüyüş'ün detaylı çevre tarifi.
   String describeScene();
@@ -106,6 +116,7 @@ class VoiceCommandHandler {
     final cmd = VoiceCommandRouter.parse(
       question,
       awaitingTorchConsent: actions.awaitingTorchConsent,
+      reminder: actions.reminderContext,
     );
 
     switch (cmd.type) {
@@ -216,6 +227,20 @@ class VoiceCommandHandler {
         if (cmd.targetMode != null) await actions.switchToMode(cmd.targetMode!);
         return;
 
+      case VoiceCommandType.nextMode:
+        await actions.switchToMode(actions.currentMode.next);
+        return;
+
+      case VoiceCommandType.previousMode:
+        // Sıradaki değil, gerçekten en son açık olan moda dönülür.
+        final last = actions.lastOpenMode;
+        if (last == null) {
+          await _announce('Daha önce başka bir mod açmadın.');
+        } else {
+          await actions.switchToMode(last);
+        }
+        return;
+
       case VoiceCommandType.describeScene:
         await _announce(actions.describeScene());
         return;
@@ -287,6 +312,13 @@ class VoiceCommandHandler {
 
       case VoiceCommandType.openMapPanel:
         actions.openMapPanel();
+        return;
+
+      case VoiceCommandType.medication:
+        final medication = cmd.medication;
+        if (medication != null) {
+          await _announce(await actions.handleMedication(medication));
+        }
         return;
 
       case VoiceCommandType.askSceneAssistant:

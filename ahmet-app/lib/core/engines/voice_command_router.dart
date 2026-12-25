@@ -1,5 +1,8 @@
 import '../../features/lost_item/domain/item_detector.dart';
 import '../../features/lost_item/domain/item_query_parser.dart';
+import '../../features/reminder/domain/medication_command.dart';
+import '../../features/reminder/domain/medication_command_parser.dart';
+import '../../features/reminder/domain/medication_plan.dart';
 import '../../services/location/location_navigation_service.dart';
 import '../models/app_mode.dart';
 import '../text/turkish_text.dart';
@@ -23,6 +26,8 @@ enum VoiceCommandType {
   pauseAssistant,
   resumeAssistant,
   switchMode,
+  nextMode,
+  previousMode,
   describeScene,
   findLostItem,
   stopLostItemSearch,
@@ -42,7 +47,25 @@ enum VoiceCommandType {
   openAppSettings,
   openMapPanel,
   readHelp,
+  medication,
   askSceneAssistant,
+}
+
+/// Hatırlatıcının cümleyi yorumlamayı etkileyen durumu.
+class ReminderVoiceContext {
+  const ReminderVoiceContext({
+    this.modeActive = false,
+    this.awaitingAnswer = false,
+    this.awaitedSlot,
+  });
+
+  /// Hatırlatıcı modu veya ilaç listesi açık: "sabah aspirin", "ikinciyi sil"
+  /// gibi kısa cümleler yeter.
+  final bool modeActive;
+
+  /// "Hangi ilaç?" / "Hangi vakit?" sorusunun cevabı bekleniyor.
+  final bool awaitingAnswer;
+  final DaySlot? awaitedSlot;
 }
 
 /// Ayrıştırılmış Türkçe sesli komut çıktısı.
@@ -53,6 +76,7 @@ class ParsedVoiceCommand {
     this.targetMode,
     this.lostItem,
     this.itemQuery,
+    this.medication,
     this.originalText = '',
   });
 
@@ -65,6 +89,9 @@ class ParsedVoiceCommand {
 
   /// [VoiceCommandType.findLostItem] için tam sorgu (renk, nitelik, sınıflar).
   final ItemQuery? itemQuery;
+
+  /// [VoiceCommandType.medication] için ilaç komutu.
+  final MedicationCommand? medication;
   final String originalText;
 }
 
@@ -79,15 +106,58 @@ class VoiceCommandRouter {
       'Şunları söyleyebilirsin: '
       'Neredeyim veya Beni en yakın eczaneye götür. '
       'Sensöre bağlan, bağlantı durumu veya ses testi yap. '
-      'Yürüyüş modu, kayıp eşya modu, para modu, market modu veya hangi moddayım. '
+      'Yürüyüş modu, kayıp eşya modu, para sayma, market modu, hatırlatıcı modu, sonraki mod veya hangi moddayım. '
+      'Sabah 8 ile 10 arası aspirin, ilacımı içtim veya ilaçlarımı listele. '
       'Çantamı bul, mavi kupa nerede, ne arayabiliyorum, tekrar et, aramayı durdur, aramaya devam et, '
       'etrafımda neler var, feneri aç veya sus. '
       'Ekrana bir kez dokunarak veya yana kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
       'yukarı kaydırarak konumunu dinle, aşağı kaydırarak sustur.';
 
+  /// Tanıyıcının diğer tahminlerinden kabul edilen komutlar. Yanlış anlaşılırsa
+  /// zararsız olanlar: uygulamayı susturan, bağlantı kesen, yol tarifi veya
+  /// arama başlatan komutlar yalnızca ilk tahminden çalışır.
+  static const Set<VoiceCommandType> _acceptedFromAlternatives =
+      <VoiceCommandType>{
+        VoiceCommandType.switchMode,
+        VoiceCommandType.nextMode,
+        VoiceCommandType.previousMode,
+        VoiceCommandType.whichMode,
+        VoiceCommandType.torchOn,
+        VoiceCommandType.torchOff,
+        VoiceCommandType.readHelp,
+        VoiceCommandType.repeatLast,
+        VoiceCommandType.readLocation,
+        VoiceCommandType.describeScene,
+        VoiceCommandType.stopLostItemSearch,
+      };
+
+  /// İlk tahmin hiçbir komuta uymuyorsa, komuta uyan ilk diğer tahmini seçer
+  /// ("yürüyüş modül" yerine "yürüyüş modu"). Uyan yoksa [heard] döner.
+  static String chooseBest(
+    String heard,
+    List<String> alternatives, {
+    bool awaitingTorchConsent = false,
+    ReminderVoiceContext reminder = const ReminderVoiceContext(),
+  }) {
+    VoiceCommandType typeOf(String text) => parse(
+      text,
+      awaitingTorchConsent: awaitingTorchConsent,
+      reminder: reminder,
+    ).type;
+
+    if (typeOf(heard) != VoiceCommandType.askSceneAssistant) return heard;
+    for (final candidate in alternatives) {
+      if (_acceptedFromAlternatives.contains(typeOf(candidate))) {
+        return candidate;
+      }
+    }
+    return heard;
+  }
+
   static ParsedVoiceCommand parse(
     String rawSpoken, {
     bool awaitingTorchConsent = false,
+    ReminderVoiceContext reminder = const ReminderVoiceContext(),
   }) {
     final trimmed = rawSpoken.trim();
     if (trimmed.isEmpty) {
@@ -329,6 +399,20 @@ class VoiceCommandRouter {
       );
     }
 
+    // 6b. İlaç hatırlatıcı ("Sabah 8 ile 10 arası aspirin", "ilacımı içtim")
+    ParsedVoiceCommand medicationCommand(MedicationCommand command) =>
+        ParsedVoiceCommand(
+          type: VoiceCommandType.medication,
+          medication: command,
+          originalText: trimmed,
+        );
+    final inReminder = reminder.modeActive || reminder.awaitingAnswer;
+    final medication = MedicationCommandParser.parse(
+      trimmed,
+      inReminderMode: inReminder,
+    );
+    if (medication != null) return medicationCommand(medication);
+
     // 7. Doğrudan Mod Değiştirme Komutları (eski mod adları yeni modlara yönlenir)
     final targetMode = _parseTargetMode(q);
     if (targetMode != null) {
@@ -337,6 +421,30 @@ class VoiceCommandRouter {
         targetMode: targetMode,
         originalText: trimmed,
       );
+    }
+    if (RegExp(r'\bonceki mod').hasMatch(q)) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.previousMode,
+        originalText: trimmed,
+      );
+    }
+    if (RegExp(r'\b(sonraki|siradaki|diger|baska) mod|\bmodu? degis').hasMatch(q)) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.nextMode,
+        originalText: trimmed,
+      );
+    }
+
+    // 7b. Hatırlatıcının sorusuna kısa cevap: "aspirin", "tansiyon ilacı"
+    final answer = inReminder
+        ? MedicationCommandParser.parseAnswer(trimmed, slot: reminder.awaitedSlot)
+        : null;
+    if (answer != null &&
+        (reminder.awaitingAnswer ||
+            (answer is SetMedication &&
+                (answer.edit || answer.window != null)) ||
+            MedicationCommandParser.mentionsMedicine(trimmed))) {
+      return medicationCommand(answer);
     }
 
     // 8. Kayıp Eşya araması ("Çantamı bul", "Mavi kupa nerede?", "Şarj
@@ -416,6 +524,9 @@ class VoiceCommandRouter {
       );
     }
 
+    // 10b. Hatırlatıcı modunda başka komuta uymayan kısa cümle ilaç adıdır.
+    if (answer != null) return medicationCommand(answer);
+
     // 11. Varsayılan: Çevrimdışı sahne / OCR / SKT / TL Para / Nesne sorusu
     return ParsedVoiceCommand(
       type: VoiceCommandType.askSceneAssistant,
@@ -423,7 +534,48 @@ class VoiceCommandRouter {
     );
   }
 
+  // Gündelik ifadeler. Yalnızca mod adı veya mod işiyle başlayan cümleler
+  // sayılır; "bu kaç para" gibi sorular sahne asistanına gider.
+  static final RegExp _freeWalkPhrase = RegExp(
+    r'^(yuruyus|yuruyuse|yurume)( (yap|gec|basla|ac|mod).*)?$|^yurumek ist|^engel (tani|uyari)',
+  );
+  static final RegExp _lostItemPhrase = RegExp(
+    r'^(esya|esyaya|esyalari)( (bul|ara|gec|mod).*)?$|^arama mod',
+  );
+  static final RegExp _moneyPhrase = RegExp(
+    r'^(para|paraya|banknot|banknota)( (tani|gec|oku|mod).*)?$|\b(parami|paralarimi|banknot|banknotu|banknotlari) say',
+  );
+  static final RegExp _marketPhrase = RegExp(
+    r'^(metin|yazi|etiket|ilac) (oku|okuma|okut|okumak)( |$)',
+  );
+
+  /// "Modu para yap", "modu yürüyüş olarak değiştir".
+  static final RegExp _setModePhrase = RegExp(
+    r'^modu (yuruyus|esya|para|odeme|market|alisveris|metin|ilac|hatirlatici)\b',
+  );
+
   static AppMode? _parseTargetMode(String q) {
+    final set = _setModePhrase.firstMatch(q)?.group(1);
+    if (set != null) {
+      return switch (set) {
+        'yuruyus' => AppMode.freeWalk,
+        'esya' => AppMode.lostItem,
+        'para' || 'odeme' => AppMode.money,
+        'hatirlatici' => AppMode.reminder,
+        _ => AppMode.market,
+      };
+    }
+    if (RegExp(r'\bhatirlatici|\bhatirlatma mod|^(ilac )?hatirlatma$').hasMatch(q)) {
+      return AppMode.reminder;
+    }
+    // "Yürüyüş yapmak için parka götür" yol tarifidir, mod değil.
+    final isRouteRequest = RegExp(r'gotur|\bgit|rota|yol tarif|en yakin').hasMatch(q);
+    if (!isRouteRequest) {
+      if (_freeWalkPhrase.hasMatch(q)) return AppMode.freeWalk;
+      if (_lostItemPhrase.hasMatch(q)) return AppMode.lostItem;
+      if (_moneyPhrase.hasMatch(q)) return AppMode.money;
+      if (_marketPhrase.hasMatch(q)) return AppMode.market;
+    }
     if (q.contains('yuruyus mod') ||
         q.contains('serbest yuruyus') ||
         q.contains('nesne modu') ||
@@ -453,7 +605,6 @@ class VoiceCommandRouter {
     // "Markete geç", "alışveriş": cümle market/alışveriş ile başlıyorsa mod.
     // "Beni en yakın markete götür" / "markete git" yol tarifidir, mod değil.
     final first = q.split(' ').first;
-    final isRouteRequest = RegExp(r'gotur|\bgit|rota|yol tarif|en yakin').hasMatch(q);
     if ((!isRouteRequest &&
             (first.startsWith('market') || first.startsWith('alisveris'))) ||
         q.contains('market mod') ||

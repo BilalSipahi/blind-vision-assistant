@@ -282,4 +282,59 @@ void main() {
       }
     });
   });
+
+  group('Sesle mod değiştirme: gündelik ifadeler', () {
+    const byMode = <AppMode, List<String>>{
+      AppMode.freeWalk: <String>[
+        'Yürüyüş modu', 'yürüyüş', 'yürüyüşe geç', 'yürüyüşe başla', 'yürümek istiyorum',
+        'yürüyüş yapmak istiyorum', 'yürüme modu', 'yürüyüş moduna geçer misin', 'yürüyüş modunu aç',
+        'modu yürüyüş yap', 'engel tanıma',
+      ],
+      AppMode.lostItem: <String>[
+        'kayıp eşya', 'eşya', 'eşya bul', 'eşya arama', 'eşya bulma modu', 'eşya aramak istiyorum',
+        'arama modu', 'eşya moduna geç',
+      ],
+      AppMode.money: <String>[
+        'para sayma', 'Para sayma modu', 'para sayma moduna geç', 'para saymak istiyorum', 'para say',
+        'paramı say', 'paralarımı say', 'bozuk para say', 'banknot say', 'banknot', 'para tanıma',
+        'para tanı', 'paraya geç', 'para modunu aç', 'modu para yap',
+      ],
+      AppMode.market: <String>[
+        'market', 'alışveriş modu', 'metin okuma', 'metin oku', 'yazı oku', 'yazı okuma modu',
+        'etiket oku', 'ilaç oku', 'market modunu aç',
+      ],
+    };
+
+    for (final entry in byMode.entries) {
+      for (final spoken in entry.value) {
+        test('"$spoken" → ${entry.key.title}', () {
+          final cmd = VoiceCommandRouter.parse(spoken);
+          expect(cmd.type, VoiceCommandType.switchMode);
+          expect(cmd.targetMode, entry.key);
+        });
+      }
+    }
+
+    test('soru, yol tarifi ve eşya araması mod komutu sanılmaz', () {
+      const others = <String, VoiceCommandType>{
+        'bu kaç para': VoiceCommandType.askSceneAssistant,
+        'elimdeki para kaç lira': VoiceCommandType.askSceneAssistant,
+        'paragraf oku': VoiceCommandType.askSceneAssistant,
+        'ilacın son kullanma tarihi ne': VoiceCommandType.askSceneAssistant,
+        'beni yürüyerek eczaneye götür': VoiceCommandType.navigateToDestination,
+        'para çantamı bul': VoiceCommandType.findLostItem,
+        'hangi moddayım': VoiceCommandType.whichMode,
+        'para testi': VoiceCommandType.openMoneyEvalPanel,
+        'yürüyüş yapmak için parka götür': VoiceCommandType.navigateToDestination,
+        'sonraki mod': VoiceCommandType.nextMode,
+        'sıradaki moda geç': VoiceCommandType.nextMode,
+        'modu değiştir': VoiceCommandType.nextMode,
+        'mod değiştir': VoiceCommandType.nextMode,
+        'önceki moda dön': VoiceCommandType.previousMode,
+      };
+      others.forEach((spoken, type) {
+        expect(VoiceCommandRouter.parse(spoken).type, type, reason: spoken);
+      });
+    });
+  });
 }

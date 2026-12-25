@@ -52,6 +52,7 @@ abstract interface class ModeHost {
 }
 
 VisionFrame? _noFrame() => null;
+String _noMedication() => 'İlaç kaydı yok.';
 
 /// Mod denetleyicilerinin paylaştığı motorlar ve servisler.
 class ModeServices {
@@ -68,6 +69,7 @@ class ModeServices {
     this.vlmDetector,
     this.tofSensor,
     this.trialSink,
+    this.medicationSummary = _noMedication,
   });
 
   final DecisionEngine decisionEngine;
@@ -90,6 +92,9 @@ class ModeServices {
 
   /// Kayıp eşya deneme kaydı (test ayarlarından açılır).
   final LostItemTrialSink? trialSink;
+
+  /// Hatırlatıcı: üç vaktin bugünkü durumu.
+  final String Function() medicationSummary;
 }
 
 /// Tek bir modun kare işleme ve özet davranışı.

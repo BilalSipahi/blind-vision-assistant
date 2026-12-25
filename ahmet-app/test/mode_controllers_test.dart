@@ -454,4 +454,24 @@ void main() {
     container.read(appModeProvider.notifier).select(AppMode.market);
     expect(container.read(appModeProvider), AppMode.market);
   });
+
+  test('lastOpenMode sıradaki değil, gerçekten son açık olan moddur', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final modes = container.read(appModeProvider.notifier);
+    expect(modes.lastOpenMode, isNull);
+
+    modes.select(AppMode.market);
+    expect(modes.lastOpenMode, AppMode.freeWalk);
+    modes.select(AppMode.lostItem);
+    expect(modes.lastOpenMode, AppMode.market);
+    // Aynı modu yeniden seçmek geçmişi değiştirmez.
+    modes.select(AppMode.lostItem);
+    expect(modes.lastOpenMode, AppMode.market);
+
+    // "Önceki mod" iki kez: iki mod arasında gidip gelir.
+    modes.select(modes.lastOpenMode!);
+    expect(container.read(appModeProvider), AppMode.market);
+    expect(modes.lastOpenMode, AppMode.lostItem);
+  });
 }
