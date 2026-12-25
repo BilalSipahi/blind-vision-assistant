@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+venv/
+.env
+
+# Sunucunun kendi ürettiği anahtarlar ve kişisel para kayıtları
+certs/
+para_kayitlari*.xlsx
+para_kayitlari*.csv
+sonuclar/
+
+# Lisansı belirtilmemiş veri setleri: yeniden yayımlanmaz, README'deki adreslerden indirilir
+veri/madeni/
+veri/banknot/
+
+# Flutter / Android derleme çıktıları
+build/
+.dart_tool/
+.gradle/
+local.properties
+key.properties
+*.jks
+*.keystore

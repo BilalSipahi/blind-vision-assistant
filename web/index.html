@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#131a27" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>TL Para &amp; Banknot Sayacı</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/static/style.css?v=ses2" />
+</head>
+<body>
+  <div id="liveRegion" class="sr-only" role="status" aria-live="assertive"></div>
+  <div class="app-shell">
+    <!-- Üst Durum Çubuğu -->
+    <header class="top-bar">
+      <div class="status-group">
+        <span id="connDot" class="conn-dot" aria-hidden="true"></span>
+        <span id="calStatus" class="cal-text">Sunucuya bağlanılıyor...</span>
+      </div>
+      <div class="top-actions">
+        <span id="fpsBadge" class="pill-badge" aria-hidden="true">0 FPS</span>
+        <button id="teachBtn" class="icon-btn" type="button" style="display:none;">Öğret</button>
+        <button id="torchBtn" class="icon-btn" type="button" style="display:none;">Fener</button>
+        <button id="cameraToggleBtn" class="icon-btn" type="button">Başlat</button>
+      </div>
+    </header>
+
+    <!-- Canlı Kamera + AR Katmanı -->
+    <main class="stage" id="stage">
+      <video id="cameraVideo" aria-hidden="true" autoplay playsinline muted></video>
+      <canvas id="overlayCanvas" aria-hidden="true"></canvas>
+      <img id="serverPreviewImg" alt="Sunucu görünümü" />
+
+      <div id="toast" class="toast"></div>
+
+      <!-- İlk Açılış / Kamera Başlatma Ekranı -->
+      <div id="startOverlay" class="start-overlay">
+        <h2>TL Para &amp; Banknot Sayacı</h2>
+        <p>
+          Başlattıktan sonra telefonu paranın yaklaşık 30 santim üstünde, düz tutun.
+          Uygulama sizi sesle yönlendirir, toplamı söyler ve Excel'e kaydeder.
+        </p>
+        <button id="startCamBtn" class="primary-btn" type="button">Sesli Saymayı Başlat</button>
+        <button id="photoBtn" class="secondary-btn" type="button">Tek Fotoğraf Çek veya Seç</button>
+        <input id="photoInput" type="file" accept="image/*" capture="environment" hidden />
+        <p id="camErrorHint" role="alert" style="color:#fca5a5; display:none;"></p>
+      </div>
+    </main>
+
+    <!-- Alt Telemetri ve Dokunmatik Kontrol Paneli -->
+    <section class="bottom-sheet">
+      <div id="excelErrBanner" class="excel-error-banner"></div>
+
+      <div class="summary-row">
+        <div class="total-block">
+          <span id="totalLabel" class="total-label">ANLIK TOPLAM TUTAR</span>
+          <span id="totalValue" class="total-value">0.00 TL</span>
+        </div>
+        <div class="count-meta">
+          <div id="itemBreakdown">0 banknot · 0 madeni</div>
+          <div id="lastSavedMeta">Henüz kayıt yok</div>
+        </div>
+      </div>
+
+      <div id="chipsRow" class="chips-row">
+        <span class="denom-chip empty">Düzlemde para bekleniyor (5 kr – 200 TL)</span>
+      </div>
+
+      <div class="stability-box">
+        <div class="stability-header">
+          <span id="stabMessage" class="stability-msg">Kalibrasyon bekleniyor...</span>
+          <span id="excelCountMeta">Excel: 0 kayıt</span>
+        </div>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div class="voice-grid">
+        <button id="repeatBtn" class="voice-btn main" type="button">Tekrar oku</button>
+        <button id="sumBtn" class="voice-btn" type="button">Tek tek say</button>
+        <button id="undoBtn" class="voice-btn hidden" type="button">Son ekleneni geri al</button>
+      </div>
+      <div class="voice-small">
+        <button id="voiceBtn" class="icon-btn" type="button">Sesi kapat</button>
+        <button id="moreBtn" class="icon-btn" type="button" aria-expanded="false" aria-controls="controlsGrid">Diğer ayarlar</button>
+      </div>
+
+      <div id="controlsGrid" class="controls-grid hidden">
+        <button id="modeBtn" class="ctrl-btn accent" type="button">
+          <span id="modeBtnTitle">Mod: AI</span>
+          <span class="ctrl-sub">Değiştir</span>
+        </button>
+
+        <button id="calibBtn" class="ctrl-btn" type="button">
+          <span>1 TL Kalibre</span>
+          <span id="calibBtnSub" class="ctrl-sub">A4 İnce Ayar</span>
+        </button>
+
+        <button id="viewBtn" class="ctrl-btn" type="button">
+          <span id="viewBtnTitle">AR Kamera</span>
+          <span class="ctrl-sub">Görünüm</span>
+        </button>
+
+        <button id="historyBtn" class="ctrl-btn green" type="button">
+          <span id="historyBtnTitle">Excel (0)</span>
+          <span class="ctrl-sub">Geçmiş / İndir</span>
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Excel Geçmişi ve İndirme Çekmecesi -->
+  <div id="historyDrawer" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-label="Excel geçmişi">
+    <div class="drawer">
+      <div class="drawer-head">
+        <h3>Kaydedilen Excel Geçmişi</h3>
+        <button id="closeDrawerBtn" class="icon-btn" type="button">Kapat</button>
+      </div>
+      <div class="drawer-actions">
+        <a id="downloadExcelLink" class="download-link" href="/api/excel/download" download>
+          Excel Dosyasını İndir (.xlsx)
+        </a>
+        <button id="resetSessionBtn" class="secondary-btn" type="button">Oturumu Sıfırla</button>
+      </div>
+      <div id="recordsList" class="drawer-list"></div>
+    </div>
+  </div>
+
+  <!-- Gerçek Para Öğretme / Düzeltme Çekmecesi (Eski 1 TL vb.) -->
+  <div id="teachDrawer" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-label="Para öğretme">
+    <div class="drawer">
+      <div class="drawer-head">
+        <h3>Gerçek Para Öğret / Düzelt</h3>
+        <button id="closeTeachBtn" class="icon-btn" type="button">Kapat</button>
+      </div>
+      <div class="teach-body">
+        <p id="teachInfo" class="teach-info">
+          Düzlemdeki paraya dokunun veya tek parayı koyup gerçek değerini seçin.
+          Eski / kararmış 1 TL'nin hem yazı hem tura yüzünü 1 kez öğretmeniz yeterlidir.
+        </p>
+        <div id="teachButtonsGrid" class="teach-grid"></div>
+        <div class="teach-footer">
+          <span id="teachProfileCount" class="teach-meta">Öğretilmiş profil: 0</span>
+          <button id="clearProfilesBtn" class="secondary-btn danger-btn" type="button">Profilleri Sıfırla</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/ses.js?v=ses2"></script>
+  <script src="/static/app.js?v=ses2"></script>
+</body>
+</html>
