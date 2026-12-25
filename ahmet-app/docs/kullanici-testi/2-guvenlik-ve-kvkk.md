@@ -133,7 +133,7 @@ Bu protokol yazılırken bulunan altı eksik giderildi:
 1. Konuşma yalnızca telefonda tanınıyor. İnternet ancak açık izinle kullanılıyor, "internetli konuşmayı kapat" ile geri alınıyor.
 2. Alerji profili, sepet, deneme kayıtları ve günlük Google yedeklemesinin dışında.
 3. Test Modu tarih yerine oturum başından beri geçen saniyeyi yazıyor.
-4. Kulaklık yokken para tutarı hoparlörden söylenmiyor, titreşimle bildiriliyor (Görev 2D).
+4. Para modunda gizli mod var: kulaklık yokken tutar hoparlörden söylenmiyor, titreşimle bildiriliyor (Görev 2D). Varsayılan olarak kapalı.
 5. Market modunun giriş cümlesi yaptığı işi anlatıyor.
 6. "Gramajı ne kadar?", "Adı ne?", "Süt var mı?", "Yiyebilir miyim?", "Tekrar ara", "Paraları say" ve "Hepsi ne kadar?" doğru yere gidiyor.
 

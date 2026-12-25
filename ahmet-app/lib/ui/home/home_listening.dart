@@ -138,11 +138,13 @@ extension _HomeListening on _BlindVisionHomeState {
       );
       _modes.money.flags = MoneyFeatureFlags(
         coinsEnabled:
-            await _settings.setting(coinsEnabledKey).timeout(limit) != null,
+            await _settings.setting(coinsEnabledKey).timeout(limit) != coinsOff,
       );
       _voiceAssistant.allowOnlineSpeech =
           await _settings.setting(onlineSpeechKey).timeout(limit) != null;
     } catch (e, st) {
+      // Gizliyi seçmiş biri olabilir; bilinmiyorsa tutar yüksek sesle söylenmez.
+      _amountVoice = AmountVoice.private;
       log.warning(_tag, 'Gizlilik ayarları okunamadı', e, st);
     }
   }

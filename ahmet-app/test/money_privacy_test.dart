@@ -52,8 +52,8 @@ void main() {
     expect(HapticService.codePattern('-.', leadMs: 1800), <int>[1800, 700, 300, 200]);
   });
 
-  test('ayar bilinmiyorsa en gizli seçenek kullanılır', () {
-    expect(AmountVoice.fromName(null), AmountVoice.private);
+  test('varsayılan seslidir; bozuk kayıtta en gizli seçenek kullanılır', () {
+    expect(AmountVoice.fromName(null), AmountVoice.aloud);
     expect(AmountVoice.fromName('bozuk'), AmountVoice.private);
     expect(AmountVoice.fromName('whisper'), AmountVoice.whisper);
   });

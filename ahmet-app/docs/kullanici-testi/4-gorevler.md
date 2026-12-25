@@ -109,7 +109,7 @@ Uygulama internetsiz 80 çeşit eşya tanıyor. Burada herkeste aynı üç eşya
 
 > Katılımcı kafasından hesaplayabilir ya da uygulamaya "200 verdim, tutar 130" diyebilir. Uygulama olması gereken para üstünü söyler; sonra paraları sayınca eksik mi fazla mı olduğunu bildirir. Hangi yolu seçtiğini not edin, bunu ona siz önermeyin.
 
-**2D (`G2D`): gizli tutar.** Kulaklık **çıkarılır.** Uygulama kulaklık yokken tutarı hoparlörden söylemez, titreşimle bildirir. Yönetici önce "Titreşim kodlarını öğret" der ve kodlar birlikte bir kez dinlenir. Sonra düz 20 TL ve düz 200 TL sırayla verilir.
+**2D (`G2D`): gizli tutar.** Yönetici "Gizli modu aç" der ve kulaklık **çıkarılır.** Bu modda uygulama tutarı hoparlörden söylemez, titreşimle bildirir. Yönetici sonra "Titreşim kodlarını öğret" der ve kodlar birlikte bir kez dinlenir. Sonra düz 20 TL ve düz 200 TL sırayla verilir.
 
 "Şimdi tutarı kimse duymayacak, telefon titreşimle anlatacak. Bu kaç lira?"
 
@@ -117,7 +117,7 @@ Uygulama internetsiz 80 çeşit eşya tanıyor. Burada herkeste aynı üç eşya
 |---|---|---|---|---|---|---|
 | Titreşim | bir kısa | iki kısa | üç kısa | bir uzun, bir kısa | bir uzun | iki uzun |
 
-Bitince kulaklığı geri takın. Birden çok paranın toplamı titreşimle verilmez, uygulama kulaklık ister.
+Bitince "Sesli söyle" deyin ve kulaklığı geri takın. Birden çok paranın toplamı titreşimle verilmez, uygulama kulaklık ister.
 
 - **Başarılı:** 2A'da dört, 2D'de iki paradan her biri ayrı işaretlenir. 2B ve 2C'de son cevabı doğru.
 - **Kritik hata:** uygulama yanlış bir tutar söyledi. Söyleneni ve doğrusunu yazın.

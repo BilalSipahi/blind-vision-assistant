@@ -1,16 +1,19 @@
 /// Para tutarı çevredekilerin de duyacağı hoparlörden nasıl bildirilsin?
 enum AmountVoice {
-  /// Varsayılan: kulaklıkta sesli, kulaklık yoksa titreşim kodu.
+  /// Kulaklıkta sesli, kulaklık yoksa titreşim kodu.
   private,
 
   /// Kulaklık yoksa kısık sesle.
   whisper,
 
-  /// Her zaman sesli.
+  /// Varsayılan: her zaman sesli.
   aloud;
 
-  static AmountVoice fromName(String? name) =>
-      values.where((v) => v.name == name).firstOrNull ?? AmountVoice.private;
+  /// Hiç ayarlanmadıysa sesli. Kayıt bozuksa kullanıcının gizliyi seçmiş
+  /// olabileceği varsayılır.
+  static AmountVoice fromName(String? name) => name == null
+      ? AmountVoice.aloud
+      : values.where((v) => v.name == name).firstOrNull ?? AmountVoice.private;
 }
 
 /// Tutarı gizleme kuralları.

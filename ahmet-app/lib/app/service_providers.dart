@@ -179,6 +179,9 @@ const String marketCatalogUrlKey = 'catalog_url';
 /// Aynı tablodaki uygulama ayarları.
 const String amountVoiceKey = 'amount_voice';
 const String coinsEnabledKey = 'coins_enabled';
+
+/// Madeni para varsayılan olarak sayılır; yalnızca kapatılınca yazılır.
+const String coinsOff = 'off';
 const String onlineSpeechKey = 'online_speech';
 
 final productRecognizerProvider = Provider<ProductRecognizer>((ref) {

@@ -23,9 +23,10 @@ Bütünleşik şartnamedeki adların koddaki karşılıkları, girdi haritası v
 | Market | model yok: barkod okuyucu + yazı okuyucu; istenirse yerel VLM |
 | Hatırlatıcı | model yok |
 
-Şartnameden iki bilinçli ayrılık:
+Şartnameden bilinçli ayrılıklar:
 - **MiDaS, Kayıp Eşya'da da açık.** Eşya ararken yürünür; kapatılırsa merdiven ve boşluk uyarısı tamamen kesilirdi.
 - **Hatırlatıcı beşinci mod olarak duruyor.** Ekip arkadaşının çalışan modu, şartnamede geçmese de silinmedi.
+- **Madeni para açık, tutar sesli.** Şartname ikisini de kapalı istiyordu; proje sahibi 26 Aralık 2026'da varsayılanı böyle seçti. "Madeni paraları kapat" ve "gizli modu aç" ile değişir.
 
 Para ve Market'te "önümde ne var" gibi bir soru gelirse yürüyüş modeli kısa süreliğine yüklenir, son kare çözümlenir ve bırakılır.
 
@@ -62,7 +63,7 @@ Sesli komutta önce fener, "dur", arama ve tekrar komutları; sonra gizlilik ve 
 - [ ] Beş mod arasında iki tur: her geçişte ses ve titreşim var, kamera görüntüsü donmuyor.
 - [ ] Yürüyüş'e dönünce uyarılar yeniden başlıyor.
 - [ ] Kayıp Eşya: "Kumandayı bul" ve "Kutuyu bul" ikisi de aranıyor.
-- [ ] Para: 50 TL kulaklıkla sesli, kulaklıksız "bir uzun bir kısa" titreşimle bildiriliyor.
+- [ ] Para: 50 TL ve bir madeni para sesli söyleniyor. "Gizli modu aç" deyince 50 TL, kulaklık yokken "bir uzun bir kısa" titreşimle bildiriliyor; "sesli söyle" ile geri dönülüyor.
 - [ ] Para: yukarı kaydırınca sayma, bir daha kaydırınca fiş okuma açılıyor.
 - [ ] Market: barkod okunuyor, yukarı kaydırma alt işlevi söylüyor.
 - [ ] Ekran kilitlenip açılınca ve telefon çağrısından sonra ses ve kamera geri geliyor.

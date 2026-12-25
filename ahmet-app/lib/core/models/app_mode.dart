@@ -26,12 +26,12 @@ enum AppMode {
     accentColor: Color(0xFFFFAB40),
   ),
 
-  /// 2 — Türk lirası banknot (istenirse madeni para), sayma, fiş toplamı.
+  /// 2 — Türk lirası banknot ve madeni para, sayma, fiş toplamı.
   money(
     title: 'Para ve Ödeme',
     shortLabel: 'Para',
     spokenAnnouncement:
-        'Para ve ödeme modu. Banknotu kameraya göster.',
+        'Para ve ödeme modu. Banknot veya madeni parayı kameraya göster.',
     icon: Icons.payments_rounded,
     accentColor: Color(0xFF00E676),
   ),

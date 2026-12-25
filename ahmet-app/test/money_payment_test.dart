@@ -187,14 +187,14 @@ void main() {
       expect(money.session.sumKurus, 2000);
     });
 
-    test('madeni para varsayılan olarak sayılmaz ve bu söylenir; açılınca sayılır', () async {
+    test('madeni para varsayılan olarak sayılır; kapatılınca sayılmaz ve bu söylenir', () async {
+      await see(<MoneyItem>[_note('50TL'), _coin('5TL')], frames: 5);
+      expect(spoken.last, startsWith('Toplam 55 lira.'));
+      money.onExit();
+      money.flags = const MoneyFeatureFlags();
       await see(<MoneyItem>[_note('50TL'), _coin('5TL')]);
       expect(spoken, contains(MoneyMode.coinNotice));
       expect(spoken.last, 'Toplam 50 lira. 1 adet 50 lira.');
-      money.onExit();
-      money.flags = const MoneyFeatureFlags(coinsEnabled: true);
-      await see(<MoneyItem>[_note('50TL'), _coin('5TL')], frames: 5);
-      expect(spoken.last, startsWith('Toplam 55 lira.'));
     });
 
     test('para üstü sayılınca beklenenle karşılaştırılır', () async {

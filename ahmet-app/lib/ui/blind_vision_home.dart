@@ -161,7 +161,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   /// Gizli mod ve internetli konuşma izninin saklandığı yer.
   late final MarketDatabase _settings;
-  AmountVoice _amountVoice = AmountVoice.private;
+  AmountVoice _amountVoice = AmountVoice.aloud;
 
   /// Tutarın titreşimle bildirileceği bu açılışta söylendi mi?
   bool _amountVoiceExplained = false;
@@ -702,7 +702,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   @override
   Future<String> setCoinsEnabled(bool enabled) async {
     _modes.money.flags = MoneyFeatureFlags(coinsEnabled: enabled);
-    await _saveSetting(coinsEnabledKey, enabled);
+    await _saveText(coinsEnabledKey, enabled ? null : coinsOff);
     return enabled
         ? 'Madeni paraları da sayıyorum.'
         : 'Madeni paraları saymıyorum, yalnızca banknotlar.';

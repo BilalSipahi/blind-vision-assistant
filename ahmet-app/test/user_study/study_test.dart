@@ -220,11 +220,16 @@ void main() {
       expect(c.read(studyProvider).active!.end, isNotNull);
     });
 
-    testWidgets('tutar varsayılan olarak ekrana yazılmaz, sesli modda yazılır', (tester) async {
+    testWidgets('tutar varsayılan olarak yazılır, gizli modda ekrana yazılmaz', (tester) async {
       await tester.pumpWidget(const BlindVisionApp(autoStartPlatformServices: false));
       final home = tester.state(find.byType(BlindVisionHome)) as VoiceCommandActions;
       await tester.tap(find.byKey(const Key('mode_tab_money')));
       await tester.pumpAndSettle();
+      home.showStatus('Toplam 60 lira.');
+      await tester.pumpAndSettle();
+      expect(find.text('Toplam 60 lira.'), findsOneWidget);
+
+      await home.setAmountVoice(AmountVoice.private);
       home.showStatus('Toplam 70 lira. 1 adet 50 lira, 1 adet 20 lira.');
       await tester.pumpAndSettle();
       expect(find.text('Tutar gizli.'), findsOneWidget);

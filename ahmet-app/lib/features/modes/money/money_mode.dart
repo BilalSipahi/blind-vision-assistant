@@ -62,8 +62,9 @@ class MoneyMode extends ModeController {
 
   int _emptyFrames = 0;
 
-  /// Madeni paralar motorda duruyor ama varsayılan olarak sayılmaz.
-  MoneyFeatureFlags flags = MoneyFeatureFlags.defaults;
+  /// Canlıda madeni paralar da sayılır; "madeni paraları kapat" ile kapanır.
+  /// (Ölçüm yalnızca banknotları sayar: [MoneyFeatureFlags.defaults].)
+  MoneyFeatureFlags flags = const MoneyFeatureFlags(coinsEnabled: true);
   DateTime _lastCoinNoticeAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastQualityHintAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -95,7 +96,7 @@ class MoneyMode extends ModeController {
     return switch (index) {
       1 => startCounting(),
       2 => '${counted}Fiş ve POS. Fişin toplam yazan yerini ya da POS ekranını kameraya tutun.',
-      _ => '${counted}Tek okuma. Banknotu kameraya gösterin.',
+      _ => '${counted}Tek okuma. Parayı kameraya gösterin.',
     };
   }
 
