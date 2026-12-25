@@ -8,10 +8,15 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
   - Ana ekranda görme engelli kullanıcının arayıp basması gereken hiçbir küçük buton, harita menüsü, metin kutusu veya ayar anahtarı yoktur; **ekranın tamamı tek etkileşim yüzeyidir**.
   - **Uzun Basma (ekranın herhangi bir yeri) / Ses Kısma Tuşu / Kulaklık Tuşu:** Merkezi Türkçe **Sesli Komut Motorunu (`VoiceCommandRouter`)** açar (*"Neredeyim?"*, *"En yakın eczaneye götür"*, *"Beni Taksim'e götür"*, *"Sensöre bağlan"*, *"Bağlantı durumu"*, *"Ses testi yap"*, *"Detaylı anlat"*, *"Feneri aç"*, *"Sus"*, *"Yardım"*).
   - **Ses Açma Tuşu:** Tek basışta *"Etrafımda ne var?"* çevrimdışı çevre özetini okur.
-  - **Tek Dokunma veya Sağa/Sola Kaydırma:** 4 mod arasında geçer (`Serbest Yürüyüş` → `Kayıp Eşya` → `Para ve Ödeme` → `Market`); her geçişte modun adı sesli söylenir.
+  - **Tek Dokunma veya Sağa/Sola Kaydırma:** 5 mod arasında geçer (`Serbest Yürüyüş` → `Kayıp Eşya` → `Para ve Ödeme` → `Market` → `Hatırlatıcı`); her geçişte modun adı sesli söylenir.
   - **İki Kez Dokunma:** Aktif modun özetini okur.
   - **Üç Kez Dokunma:** Sesli onaylı fener kontrolü.
   - **Yukarı / Aşağı Kaydırma:** Yukarı = anında *"Neredeyim?"* konum okuma; Aşağı = anında Sustur / Devam Et.
+- **İlaç Hatırlatıcı (sabah, öğle, akşam):**
+  - Sesle kayıt: *"Sabah 8 ile 10 arası aspirin"*. *"İçtim"*, *"İlaçlarım neler"*, *"Sabah aspirini sil"*.
+  - *"İlaçlarımı listele"*: vakit sorulur, ilaçlar numarayla okunur; ardından *"parol 9 ile 10 arası"*, *"ikinciyi sil"*, *"parolü akşama al"*. Her ilacın kendi saati olabilir.
+  - Aralık bitene kadar *"içtim"* denmezse sesli alarm çalar; 10 dakika arayla en çok 3 kez tekrarlanır. Uygulama kapalıyken ve telefon yeniden başlatıldıktan sonra da çalışır (yalnızca Android).
+  - Kayıt telefonda kalır. Uygulama ilaç veya doz önermez.
 - **Sıfır Ayarlı Otomatik ESP32 Bağlantısı:**
   - Takılı USB-OTG sensör veya önceden eşli `BlindVision_ESP32` Bluetooth cihazı açılışta otomatik bağlanır ve sesle bildirir; tüm kontrol sesli komutlarla yapılır.
 - **Kamera Netliği ve Sıfır Kayma:**

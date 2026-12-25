@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Uygulamanın 4 ana modu. Tek dokunma, kaydırma, alt sekmeler veya sesli komutla
-/// geçilir; sıra (0–3) kaydırma döngüsünü ve titreşim darbe sayısını belirler.
+/// Uygulamanın 5 ana modu. Tek dokunma, kaydırma, alt sekmeler veya sesli komutla
+/// geçilir; sıra (0–4) kaydırma döngüsünü ve titreşim darbe sayısını belirler.
 ///
 /// Eski modlardan eşleme: Nesne + Detaylı Tarif → [freeWalk],
 /// Para → [money], Metin/İlaç → [market], yeni → [lostItem].
@@ -44,6 +44,16 @@ enum AppMode {
         'Market modu. Etiket, metin ve ilaç son kullanma tarihini okuyorum. Özet için iki kez dokun.',
     icon: Icons.shopping_cart_rounded,
     accentColor: Color(0xFFFFD600),
+  ),
+
+  /// 4 — Sabah, öğle ve akşam ilaçları; içilmezse sesli alarm.
+  reminder(
+    title: 'Hatırlatıcı',
+    shortLabel: 'İlaç',
+    spokenAnnouncement:
+        'Hatırlatıcı modu. İlacını eklemek için uzun bas ve söyle. Örneğin: sabah 8 ile 10 arası aspirin. İlaçlarını dinlemek veya değiştirmek için ilaçlarımı listele de.',
+    icon: Icons.medication_rounded,
+    accentColor: Color(0xFFEA80FC),
   );
 
   const AppMode({

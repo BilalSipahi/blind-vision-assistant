@@ -7,9 +7,9 @@ import 'package:para_tanima/para_tanima.dart' show MoneyResult;
 import '../app/service_providers.dart';
 import '../core/engines/currency_parser.dart';
 import '../core/engines/decision_engine.dart';
+import '../core/engines/voice_command_router.dart';
 import '../core/engines/local_assistant_engine.dart';
 import '../core/engines/lost_item_catalog.dart';
-import '../core/engines/voice_command_router.dart' show VoiceCommandType;
 import '../core/engines/object_finder_engine.dart';
 import '../core/models/app_mode.dart';
 import '../core/models/depth_zone_summary.dart';
@@ -22,6 +22,8 @@ import '../features/lost_item/domain/lost_item_guidance.dart';
 import '../features/lost_item/evaluation/trial_log_controller.dart';
 import '../features/lost_item/presentation/lost_item_test_sheet.dart';
 import '../features/money/presentation/money_eval_sheet.dart';
+import '../features/reminder/application/medication_reminder_controller.dart';
+import '../features/reminder/domain/medication_command.dart';
 import '../services/audio/audio_coordinator.dart';
 import '../services/audio/audio_interruption_service.dart';
 import '../services/audio/binaural_synthesizer.dart' show Earcon;
@@ -34,6 +36,7 @@ import '../services/location/location_navigation_service.dart';
 import '../services/logging/app_logger.dart';
 import '../services/permissions/permission_service.dart';
 import '../services/platform/guidance_foreground_service.dart';
+import '../services/platform/medication_alarm_platform.dart';
 import '../services/sensor/sensor_connection_manager.dart';
 import '../services/vision/ocr_vision_service.dart';
 import '../services/vision/vision_pipeline_service.dart';
@@ -120,6 +123,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   late final PermissionService _permissions = ref.read(
     permissionServiceProvider,
   );
+  late final MedicationReminderController _medication;
+  late final MedicationAlarmPlatform _medicationAlarm;
+
+  /// İlaç alarmı şu an çalıyor (Android tarafında).
+  bool _medicationRinging = false;
   late final AudioInterruptionService _audioInterruptions = ref.read(
     audioInterruptionServiceProvider,
   );
@@ -149,6 +157,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       latestFrame: () => _visionPipeline.latestFrame,
       vlmDetector: ref.read(vlmDetectorProvider),
       trialSink: ref.read(trialLogProvider.notifier),
+      medicationSummary: () => _medication.summary(),
     ),
     this,
   );
@@ -243,6 +252,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _uiNotifier = ref.read(homeUiProvider.notifier);
     _uiState = ref.read(homeUiProvider);
     // Tüm servisler burada okunur: ekran kapandıktan sonra `ref` kullanılamaz.
+    _medication = ref.read(medicationReminderProvider);
+    _medicationAlarm = ref.read(medicationAlarmProvider);
     _modes = _createModes();
     _voiceCommands = _createVoiceCommands();
     _foreground = ref.read(guidanceForegroundServiceProvider);
@@ -260,6 +271,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   void _wireStreams() {
     _subs.add(_visionPipeline.analysisStream.listen(_onFrameAnalysis));
+    _subs.add(_medicationAlarm.ringing.listen(_onMedicationRinging));
     _subs.add(_visionPipeline.currencyStream.listen(_onCurrencyDetections));
     _subs.add(_visionPipeline.moneyStream.listen(_onMoneyResult));
     _subs.add(_visionPipeline.ocrStream.listen(_onOcrResult));
@@ -290,7 +302,46 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _subs.add(_deviceSensors.events.listen(_onDeviceSensorEvent));
   }
 
+  void _onMedicationRinging(bool ringing) {
+    _medicationRinging = ringing;
+    _audioCoordinator.externalAlarmActive = ringing;
+    if (ringing) {
+      showStatus('İLAÇ ALARMI. İçtiysen uzun bas ve içtim de. Susturmak için bir kez dokun.');
+    } else {
+      // Alarm ekranından "içtim" denmiş olabilir.
+      unawaited(_medication.refresh());
+    }
+  }
+
+  /// Uygulama alarm çalarken açıldıysa çalma olayı kaçmıştır; durumu okur.
+  Future<void> _refreshMedication() async {
+    await _medication.refresh();
+    if (mounted && _medication.isRinging && !_medicationRinging) {
+      _onMedicationRinging(true);
+    }
+  }
+
+  Future<void> _silenceMedicationAlarm() async {
+    await _medicationAlarm.silence();
+    await _audioCoordinator.speak(
+      'Alarm sustu. İçtim demezsen 10 dakika sonra tekrar hatırlatırım.',
+      priority: AudioPriority.userInteraction,
+    );
+  }
+
+  @override
+  ReminderVoiceContext get reminderContext => ReminderVoiceContext(
+    modeActive: _mode == AppMode.reminder || _medication.hasSelection,
+    awaitingAnswer: _medication.isAwaitingAnswer,
+    awaitedSlot: _medication.awaitedSlot,
+  );
+
+  @override
+  Future<String> handleMedication(MedicationCommand command) =>
+      _medication.handle(command);
+
   Future<void> _bootstrapAllSystems() async {
+    unawaited(_refreshMedication());
     final permissionIssues = await _permissions.requestAll();
 
     await _spatialAudio.initialize();
@@ -600,7 +651,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
         _cameraSuspended ||
         _isRecoveringAfterResume ||
         _isRestartingCamera ||
-        _visionPipeline.isCapturingPhoto) {
+        _visionPipeline.isCapturingPhoto ||
+        _mode == AppMode.reminder) { // hatırlatıcı kamera kullanmaz
       _visionWatchdog.pause();
       return;
     }
@@ -632,6 +684,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
     // Sessiz modda titreşim ve ekran yazısı yeter; susturma ayarı bozulmaz.
     if (_isMuted) return;
+    // İlaç alarmı çalarken anlaşılmaz; alarm susunca söylenir.
+    if (_medicationRinging) {
+      if (!recovered) _visionWatchdog.postpone();
+      return;
+    }
     final spoken = await _audioCoordinator.speak(
       report.message,
       priority: recovered
@@ -771,6 +828,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   }
 
   /// 1 / 2 / 3 dokunma ayrıştırıcısı:
+  /// Mikrofon açıkken dokunma, dinlemeyi bitirir (mod değişmez).
   /// - 1 dokunma: Düşme bulucu aktifse yalnızca onu durdurur; değilse sıradaki
   ///   moda geçer ve yeni modu sesli söyler.
   /// - 2 dokunma: Aktif modun kısa özetini okur (Yürüyüşte detaylı çevre tarifi).
@@ -780,6 +838,21 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       _pendingTapCount = 0;
       _tapDecisionTimer?.cancel();
       unawaited(_stopDropBeacon(announce: true));
+      return;
+    }
+
+    if (_medicationRinging) {
+      _pendingTapCount = 0;
+      _tapDecisionTimer?.cancel();
+      unawaited(_silenceMedicationAlarm());
+      return;
+    }
+
+    // Dinlerken mod değiştirmek anonsu mikrofona karıştırır: dokunma "bitti" sayılır.
+    if (_isListening) {
+      _pendingTapCount = 0;
+      _tapDecisionTimer?.cancel();
+      unawaited(_startPushToTalk());
       return;
     }
 
@@ -894,6 +967,12 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     if (alert.shouldVibrate) {
       unawaited(_haptics.triggerCriticalObstacle());
     }
+    // Yakın engel ilaç alarmından önce gelir; alarm 1 dakika sonra yine çalar.
+    if (_medicationRinging &&
+        alert.urgency == AlertUrgency.critical &&
+        alert.shouldSpeak) {
+      await _medicationAlarm.defer();
+    }
     // Kesin Tek Ses Hakemi: Konuşma ve 3B sonar asla aynı anda çakışmaz.
     // Eğer konuşma meşguliyetten elendiyse cooldown'ı geri al ki kanal açılınca hemen konuşsun.
     final spoke = await _audioCoordinator.handleObstacleAlert(alert);
@@ -902,7 +981,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
   }
 
-  /// Tek dokunma veya sağa/sola kaydırma ile 4 mod arasında döngüsel geçer.
+  /// Tek dokunma veya sağa/sola kaydırma ile 5 mod arasında döngüsel geçer.
   Future<void> _cycleMode({bool reverse = false}) async {
     await _switchToMode(reverse ? _mode.previous : _mode.next);
   }
@@ -969,6 +1048,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   @override
   AppMode get currentMode => _mode;
+
+  @override
+  AppMode? get lastOpenMode => ref.read(appModeProvider.notifier).lastOpenMode;
 
   @override
   String describeSearchCapabilities() => LostItemCatalog.capabilitiesMessage;
@@ -1183,6 +1265,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       return;
     }
 
+    // Alarm sesi mikrofona karışmasın; içilmediyse 10 dakika sonra yine çalar.
+    if (_medicationRinging) await _medicationAlarm.silence();
+
     final session = await _audioCoordinator.beginListening();
     _listeningSession = session;
     unawaited(_haptics.triggerListeningStart());
@@ -1193,8 +1278,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       onPartialResult: (partial) {
         if (mounted) _lastTranscript = partial;
       },
-      onEnded: (reason, words) =>
-          unawaited(_onSttEnded(session, reason, words)),
+      onEnded: (reason, words, alternatives) =>
+          unawaited(_onSttEnded(session, reason, words, alternatives)),
     );
 
     if (!started) {
@@ -1210,10 +1295,22 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   Future<void> _onSttEnded(
     int session,
     ListeningEndReason reason,
-    String words,
+    String heard,
+    List<String> alternatives,
   ) async {
     final accepted = await _audioCoordinator.endListening(session, reason);
+    // Söylenen metin kayda yazılmaz; yalnızca oturumun nasıl bittiği yazılır.
+    log.info(
+      _tag,
+      'Dinleme bitti: ${reason.name}, ${alternatives.length} başka tahmin',
+    );
     if (!accepted || reason != ListeningEndReason.result) return;
+    final words = VoiceCommandRouter.chooseBest(
+      heard,
+      alternatives,
+      awaitingTorchConsent: awaitingTorchConsent,
+      reminder: reminderContext,
+    );
     if (mounted) {
       _lastTranscript = words;
       _statusBanner = 'Analiz ediliyor: "$words"';
@@ -1394,6 +1491,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       unawaited(_enterBackground());
     } else if (state == AppLifecycleState.resumed) {
       _inBackground = false;
+      unawaited(_refreshMedication());
       unawaited(_recoverAfterResume());
     }
   }
@@ -1450,7 +1548,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
               ),
             ),
 
-            // 3. ALT PANEL: Canlı Durum Kartı + 'Şimdi Oku' & 'Sesli Asistan' + 4 Mod Sekmesi
+            // 3. ALT PANEL: Canlı Durum Kartı + 'Şimdi Oku' & 'Sesli Asistan' + 5 Mod Sekmesi
             BottomPanel(
               mode: mode,
               ui: ui,

@@ -1,7 +1,7 @@
 # Mod geçişi ve erişilebilirlik — doğrulama kontrol listesi (Aşama 0, Adım 7)
 
 Amaç (devir notundaki kabul ölçütü): kullanıcı **ekrana bakmadan** uygulamayı
-açabilmeli; 4 mod arasında **kaydırma, sesli komut ve donanım** ile geçebilmeli;
+açabilmeli; 5 mod arasında **kaydırma, sesli komut ve donanım** ile geçebilmeli;
 her geçişte **farklı titreşim ve sesli onay** almalı. Kamera ve mikrofon
 kilitlenmemeli, hiçbir hata sessiz kalmamalı.
 
@@ -18,8 +18,9 @@ Cihaz: ______  Android sürümü: ______  Tarih: ______  Deneyen: ______
 | 1 | Kayıp Eşya | 2 darbe | "Kayıp eşya modu…" |
 | 2 | Para ve Ödeme | 3 darbe | "Para ve ödeme modu…" |
 | 3 | Market | 4 darbe | "Market modu…" |
+| 4 | Hatırlatıcı | 5 darbe | "Hatırlatıcı modu…" |
 
-Her darbe 0,2 sn, aralar 0,35 sn: darbeler ekrana bakmadan 1, 2, 3, 4 diye
+Her darbe 0,2 sn, aralar 0,35 sn: darbeler ekrana bakmadan 1, 2, 3, 4, 5 diye
 sayılabilmeli. Hata titreşimi (iki çok kısa + bir uzun) mod titreşimlerinden
 ayırt edilebilmeli.
 
@@ -39,15 +40,18 @@ ayırt edilebilmeli.
 
 ## 2. Dokunma ve kaydırma ile geçiş (TalkBack kapalı)
 
-- [ ] Kamera ekranına bir kez dokunma: sonraki mod (0 → 1 → 2 → 3 → 0); titreşim ve
+- [ ] Kamera ekranına bir kez dokunma: sonraki mod (0 → 1 → 2 → 3 → 4 → 0); titreşim ve
       modun adı geliyor.
-- [ ] Sola kaydırma: sonraki mod (0 → 1 → 2 → 3 → 0). Her geçişte tablodaki titreşim
+- [ ] Sola kaydırma: sonraki mod (0 → 1 → 2 → 3 → 4 → 0). Her geçişte tablodaki titreşim
       ve sesli onay geliyor.
-- [ ] Sağa kaydırma: önceki mod (0 → 3 → 2 → 1 → 0).
+- [ ] Sağa kaydırma: önceki mod (0 → 4 → 3 → 2 → 1 → 0).
 - [ ] Yavaş/kısa kaydırma mod değiştirmiyor (yanlışlıkla geçiş yok).
 - [ ] İki kez dokunma: aktif modun kısa özeti okunuyor, mod değişmiyor.
 - [ ] Üç kez dokunma: fener soruluyor / açılıyor / kapanıyor.
-- [ ] Uzun basma: dinleme açılıyor; ikinci basışta veya sessizlikte kapanıyor.
+- [ ] Uzun basma: yükselen iki notalı "dinliyorum" sesi **hemen** duyuluyor ve
+      dinleme açılıyor; ikinci basışta, bir kez dokununca veya sessizlikte kapanıyor.
+- [ ] Sesi duyduktan 3-4 saniye sonra konuşmaya başlayınca da komut anlaşılıyor.
+- [ ] Mod değişince moda özgü kısa ses duyuluyor, mod adı gecikmeden söyleniyor.
 - [ ] Yukarı kaydırma: konum okunuyor. Aşağı kaydırma: sustur / devam.
 - [ ] Hızlı art arda 4 kaydırma: sesler üst üste binmiyor, son modun onayı duyuluyor.
 
@@ -59,7 +63,12 @@ Uzun bas, sonra söyle:
 - [ ] "Kayıp eşya modu" → Kayıp Eşya
 - [ ] "Para moduna geç" / "Ödeme modu" → Para ve Ödeme
 - [ ] "Market modu" / "Metin modu" / "İlaç modu" → Market
-- [ ] Tek kelime yetiyor: "Para", "Ödeme", "Alışveriş", "Markete geç".
+- [ ] "Hatırlatıcı" / "Hatırlatma modu" → Hatırlatıcı
+- [ ] Tek kelime yetiyor: "Yürüyüş", "Eşya", "Para", "Ödeme", "Alışveriş", "Markete geç".
+- [ ] Gündelik ifadeler: "Para sayma", "paramı say", "yürümek istiyorum", "eşya bul", "yazı oku".
+- [ ] "Sonraki mod" / "mod değiştir" sıradaki moda geçiyor.
+- [ ] "Önceki mod" sıraya bakmadan en son açık olan moda dönüyor; tekrar söyleyince
+      iki mod arasında gidip geliyor. (Sağa kaydırma sırayla gezmeye devam ediyor.)
 - [ ] "Beni en yakın markete götür" mod değiştirmiyor, yol tarifi açıyor.
 - [ ] "Hangi moddayım?" → "Şu an … modundasın."
 - [ ] "Paragraf", "paraşüt" gibi kelimeler para modunu açmıyor.
@@ -91,7 +100,7 @@ Ayarlar → Erişilebilirlik → TalkBack'i aç.
       şunları gösteriyor: Sonraki mod, Önceki mod, Mod özetini oku, Sesli komut,
       Neredeyim, Sustur veya devam et, Feneri aç veya kapat.
 - [ ] "Sonraki mod" / "Önceki mod" mod değiştiriyor; titreşim ve sesli onay geliyor.
-- [ ] Alt sekmelerdeki 4 mod düğmesi ve "Şimdi Oku", "Sesli Asistan", "Son anonsu
+- [ ] Alt sekmelerdeki 5 mod düğmesi ve "Şimdi Oku", "Sesli Asistan", "Son anonsu
       tekrarla", "Sesi kapat / aç" düğmeleri adlarıyla okunuyor.
 - [ ] TalkBack açıkken uygulama kendi sesiyle (TTS) konuşmuyor; mod onayı, özet,
       engel uyarısı ve komut cevapları TalkBack'in sesiyle, TalkBack hızında okunuyor.
@@ -154,6 +163,31 @@ gözlük, şarj aleti, ilaç kutusu, kulaklık da aynı maddelerle denenir.
       arama bip ve titreşimi o anda susuyor.
 - [ ] 10 denemelik karma setin sonucunu test kayıt modülüyle tut (hedef: 10'da 8).
 
+## 9. İlaç hatırlatıcı
+
+Gerçek ilaç yerine deneme adı kullan. Alarmı beklememek için birkaç dakika sonra
+biten bir aralık söyle (ör. saat 15:03 iken "öğle 14:00 ile 15:06 arası deneme").
+
+- [ ] "Sabah 8 ile 10 arası aspirin": vakit, ilaç ve saat geri okunuyor.
+- [ ] "Akşam" → "Hangi ilacı?" soruluyor; ilaç adı söylenince kaydediliyor.
+- [ ] "İlaçlarım neler" ve iki kez dokunma: üç vaktin durumu okunuyor.
+- [ ] "İlaçlarımı listele" → sabah, öğle, akşam soruluyor; "sabah" deyince ilaçlar
+      numarayla okunuyor.
+- [ ] Listeden sonra "deneme 8 ile 10 arası": yalnızca o ilacın saati değişiyor.
+- [ ] Listeden sonra "ikinciyi sil": yalnızca listelenen vaktin ikinci ilacı siliniyor.
+- [ ] "Denemeyi akşama al": ilaç sabahtan çıkıp akşama geçiyor.
+- [ ] Aynı vakitte saatleri farklı iki ilaç: alarm her biri için kendi saatinde çalıyor.
+- [ ] Aralık bitince "içtim" denmediyse alarm çalıyor: **uygulama açıkken**.
+- [ ] Aynısı uygulama son uygulamalardan kaydırılıp kapatılmışken ve ekran kilitliyken.
+- [ ] Aynısı telefon yeniden başlatılıp uygulama hiç açılmadan.
+- [ ] Telefon sessizdeyken de duyuluyor (alarm ses düzeyi açıksa).
+- [ ] Kilitli ekranda bir kez dokunma susturuyor, 10 dakika sonra tekrar çalıyor (toplam 3 kez).
+- [ ] Kilitli ekranda 2 saniye basılı tutma içildi olarak kaydediyor ve bunu söylüyor.
+- [ ] Alarm çalarken uzun basınca ses kesiliyor, "içtim" anlaşılıyor.
+- [ ] "İçtim" dendiyse o gün alarm çalmıyor; ertesi gün yeniden çalıyor.
+- [ ] "Sabah ilacımı içtim mi?" yalnızca durumu söylüyor, işaretlemiyor.
+- [ ] Yürüyüş modunda alarm çalarken yakın engel uyarısı duyuluyor.
+
 ## Otomatik testlerin kapsadıkları
 
 `flutter test` şunları her çalıştırmada doğrular (cihaz gerekmez):
@@ -161,7 +195,7 @@ gözlük, şarj aleti, ilaç kutusu, kulaklık da aynı maddelerle denenir.
 - Ekran okuyucu eylemleri ve Türkçe adları, eylemle mod değişimi, ekran okuyucuda
   tek dokunuşla özet (`test/accessibility_test.dart`).
 - Android dokunma hedefi (48 dp), etiketli hedef ve metin kontrastı kuralları.
-- 1,3x ve 2x yazı büyütmede 4 modda taşma olmaması.
+- 1,3x ve 2x yazı büyütmede 5 modda taşma olmaması.
 - Tema renklerinin kontrast oranları (metin 7:1, kenarlık 3:1).
 - Mod titreşim örüntüleri, sesli komut eşlemesi, donanım benzetimi
   (`test/mode_feedback_test.dart`, `test/sources_and_cues_test.dart`).

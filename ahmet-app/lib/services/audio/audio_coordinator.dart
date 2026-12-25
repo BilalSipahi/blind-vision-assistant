@@ -67,6 +67,7 @@ class AudioCoordinator {
     this.postSpeechGrace = const Duration(milliseconds: 350),
     this.criticalInterruptCooldown = const Duration(milliseconds: 2000),
     this.listeningSafetyTimeout = const Duration(seconds: 15),
+    this.earconTimeout = const Duration(seconds: 2),
     this.noResultMessage = 'Seni duyamadım, tekrar sorar mısın?',
     this.startFailedMessage =
         'Mikrofon başlatılamadı. Lütfen mikrofon iznini kontrol edin.',
@@ -129,6 +130,10 @@ class AudioCoordinator {
   final Duration postSpeechGrace;
   final Duration criticalInterruptCooldown;
   final Duration listeningSafetyTimeout;
+
+  /// Kısa ses bu sürede bitmezse beklenmez: çalınamayan bir bip mikrofonun
+  /// açılmasını veya konuşmayı engellememeli.
+  final Duration earconTimeout;
   final String noResultMessage;
   final String startFailedMessage;
   final DateTime Function() _clock;
@@ -190,6 +195,10 @@ class AudioCoordinator {
   void Function(int session, ListeningEndReason reason)? onListeningEnded;
 
   AudioPriority get activeSpeechPriority => _activeSpeechPriority;
+
+  /// İlaç alarmı (Android tarafında) çalıyor mu? Çalarken normal anons ve sonar
+  /// beklenir; acil engel uyarısı ve kullanıcıya cevap beklemez.
+  bool externalAlarmActive = false;
 
   /// Telefon çağrısı / sistem kesintisi nedeniyle tüm ses çıkışı askıda mı?
   bool get isOutputSuspended => _outputSuspended;
@@ -289,7 +298,7 @@ class AudioCoordinator {
     final play = _playEarconCallback;
     if (play == null) return;
     try {
-      await play(earcon);
+      await play(earcon).timeout(earconTimeout);
     } catch (e) {
       log.warning('Ses', 'Earcon çalınamadı (${earcon.name})', e);
     }
@@ -316,6 +325,7 @@ class AudioCoordinator {
   /// bir uyarının bekleme süresini (cooldown) boşa yakmaz.
   bool get isSpeechBusy =>
       _outputSuspended ||
+      externalAlarmActive ||
       _manualListeningLock ||
       _isSpeechActive ||
       _isInPostSpeechGrace;
@@ -350,6 +360,10 @@ class AudioCoordinator {
 
     // Mikrofon dinlerken sadece doğrudan kullanıcı geri bildirimi izinli
     if (_manualListeningLock && priority != AudioPriority.userInteraction) {
+      return false;
+    }
+
+    if (externalAlarmActive && priority == AudioPriority.normalAnnouncement) {
       return false;
     }
 

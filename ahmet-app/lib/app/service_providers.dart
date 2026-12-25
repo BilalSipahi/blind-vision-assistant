@@ -8,6 +8,7 @@ import '../core/engines/local_assistant_engine.dart';
 import '../core/engines/object_finder_engine.dart';
 import '../features/lost_item/data/openai_compatible_vlm_detector.dart';
 import '../features/lost_item/data/vlm_config.dart';
+import '../features/reminder/application/medication_reminder_controller.dart';
 import '../services/audio/audio_coordinator.dart';
 import '../services/audio/audio_interruption_service.dart';
 import '../services/audio/haptic_service.dart';
@@ -18,6 +19,7 @@ import '../services/hardware/hardware_trigger_source.dart';
 import '../services/location/location_navigation_service.dart';
 import '../services/permissions/permission_service.dart';
 import '../services/platform/guidance_foreground_service.dart';
+import '../services/platform/medication_alarm_platform.dart';
 import '../services/sensor/sensor_connection_manager.dart';
 import '../features/money/data/money_recognizer.dart';
 import '../services/vision/vision_pipeline_service.dart';
@@ -146,6 +148,21 @@ final visionPipelineServiceProvider = Provider<VisionPipelineService>((ref) {
 
 final permissionServiceProvider =
     Provider<PermissionService>((ref) => PermissionService());
+
+/// İlaç alarmı: kayıt ve alarm Android tarafında, kurallar denetleyicide.
+final medicationAlarmProvider = Provider<MedicationAlarmPlatform>((ref) {
+  final platform = MethodChannelMedicationAlarm(
+    supported: ref.watch(platformServicesEnabledProvider) ? null : false,
+  );
+  ref.onDispose(() => unawaited(platform.dispose()));
+  return platform;
+});
+
+final medicationReminderProvider = Provider<MedicationReminderController>(
+  (ref) => MedicationReminderController(
+    platform: ref.watch(medicationAlarmProvider),
+  ),
+);
 
 /// Android: ekran kapalıyken rehberliği sürdüren kamera + mikrofon ön plan servisi.
 final guidanceForegroundServiceProvider = Provider<GuidanceForegroundService>((ref) {

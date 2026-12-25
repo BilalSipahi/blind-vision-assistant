@@ -8,6 +8,15 @@ import 'package:speech_to_text/speech_to_text.dart';
 import '../logging/app_logger.dart';
 import 'audio_types.dart';
 
+/// Dinleme bitti: [words] en olası metin, [alternatives] tanıyıcının diğer
+/// tahminleri (olasılık sırasıyla).
+typedef ListeningEndedCallback =
+    void Function(
+      ListeningEndReason reason,
+      String words,
+      List<String> alternatives,
+    );
+
 /// Türkçe Metinden Sese (TTS) ve Bas-Konuş Sesten Metne (STT) servisi.
 ///
 /// Tek-ses güvenilirliği için:
@@ -31,11 +40,17 @@ class VoiceAssistantService {
   final SpeechToText _stt;
 
   /// STT motorunun bir oturumda en fazla dinleyeceği süre.
-  static const Duration listenFor = Duration(seconds: 8);
-  static const Duration _pauseFor = Duration(seconds: 2);
+  static const Duration listenFor = Duration(seconds: 9);
+
+  /// Kullanıcı konuşmaya başlayana kadar tanınan süre. Eklenti sessizliği
+  /// dinleme başından saydığı için kısa tutulursa geç başlayan kesilir.
+  static const Duration pauseBeforeSpeech = Duration(seconds: 5);
+
+  /// Konuşma başladıktan sonra cümlenin bittiği sayılan sessizlik.
+  static const Duration pauseAfterSpeech = Duration(seconds: 2);
 
   /// Motor hiçbir bitiş olayı göndermezse oturumu kapatan emniyet payı.
-  static const Duration _listenWatchdogMargin = Duration(seconds: 4);
+  static const Duration _listenWatchdogMargin = Duration(seconds: 3);
 
   /// `notListening` veya kullanıcı durdurması sonrası nihai sonucu bekleme süresi.
   static const Duration _finalResultGrace = Duration(milliseconds: 2000);
@@ -53,8 +68,9 @@ class VoiceAssistantService {
   bool _listenSessionOpen = false;
   bool _userStoppedListening = false;
   String _lastHeardWords = '';
+  List<String> _lastAlternatives = const <String>[];
   Timer? _listenWatchdog;
-  void Function(ListeningEndReason reason, String words)? _onListeningEnded;
+  ListeningEndedCallback? _onListeningEnded;
 
   bool get isSpeaking => _isSpeaking;
   bool get isListening => _isListening;
@@ -208,7 +224,7 @@ class VoiceAssistantService {
   /// çağrılacaktır. `false` dönerse oturum hiç açılmamıştır ve [onEnded]
   /// çağrılmaz; çağıran taraf bunu [ListeningEndReason.startFailed] olarak ele alır.
   Future<bool> startListening({
-    required void Function(ListeningEndReason reason, String words) onEnded,
+    required ListeningEndedCallback onEnded,
     void Function(String partialText)? onPartialResult,
   }) async {
     if (_listenSessionOpen) {
@@ -230,6 +246,7 @@ class VoiceAssistantService {
     _listenSessionOpen = true;
     _userStoppedListening = false;
     _lastHeardWords = '';
+    _lastAlternatives = const <String>[];
     _onListeningEnded = onEnded;
     _armListenWatchdog(listenFor + _listenWatchdogMargin);
 
@@ -244,11 +261,21 @@ class VoiceAssistantService {
         // ignore: deprecated_member_use
         listenFor: listenFor,
         // ignore: deprecated_member_use
-        pauseFor: _pauseFor,
+        pauseFor: pauseBeforeSpeech,
         onResult: (result) {
           if (!_listenSessionOpen) return;
           final words = result.recognizedWords.trim();
-          if (words.isNotEmpty) _lastHeardWords = words;
+          if (words.isNotEmpty) {
+            if (_lastHeardWords.isEmpty && !result.finalResult) {
+              _shortenPauseAfterSpeechStarted();
+            }
+            _lastHeardWords = words;
+            _lastAlternatives = <String>[
+              for (final a in result.alternates.skip(1))
+                if (a.recognizedWords.trim().isNotEmpty)
+                  a.recognizedWords.trim(),
+            ];
+          }
           if (result.finalResult) {
             _finishListening(_reasonForWords(_lastHeardWords));
           } else if (onPartialResult != null && words.isNotEmpty) {
@@ -261,6 +288,14 @@ class VoiceAssistantService {
       log.warning(_tag, 'Dinleme başlatılamadı', e);
       _closeListeningSession();
       return false;
+    }
+  }
+
+  void _shortenPauseAfterSpeechStarted() {
+    try {
+      _stt.changePauseFor(pauseAfterSpeech);
+    } catch (e) {
+      log.warning(_tag, 'Sessizlik süresi değiştirilemedi', e);
     }
   }
 
@@ -349,10 +384,12 @@ class VoiceAssistantService {
   /// [_onListeningEnded] yalnızca ilk çağrıda tetiklenir.
   void _finishListening(ListeningEndReason reason) {
     if (!_listenSessionOpen) return;
-    final words = reason == ListeningEndReason.result ? _lastHeardWords : '';
+    final hasResult = reason == ListeningEndReason.result;
+    final words = hasResult ? _lastHeardWords : '';
+    final alternatives = hasResult ? _lastAlternatives : const <String>[];
     final callback = _onListeningEnded;
     _closeListeningSession();
-    callback?.call(reason, words);
+    callback?.call(reason, words, alternatives);
   }
 
   void _closeListeningSession() {

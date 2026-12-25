@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:audio_session/audio_session.dart' as audio_session;
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/models/obstacle_alert.dart';
 import '../logging/app_logger.dart';
@@ -58,6 +59,11 @@ class SpatialAudioService {
   final BinauralSynthesizer _synthesizer;
   final AudioPlayer _player;
 
+  /// Ses çalar bu sürede başlamazsa vazgeçilir. audioplayers kaynağı
+  /// hazırlayamadığında hatayı 30 saniye sonra döndürür; mikrofon açılışı ve
+  /// mod anonsu bu sesi beklediği için o kadar bekletilemez.
+  static const Duration playStartTimeout = Duration(milliseconds: 800);
+
   final StreamController<AudioOutputMode> _outputModeController =
       StreamController<AudioOutputMode>.broadcast();
 
@@ -113,7 +119,21 @@ class SpatialAudioService {
 
     try {
       await _player.setReleaseMode(ReleaseMode.stop);
-      await _player.setPlayerMode(PlayerMode.lowLatency);
+      // lowLatency (SoundPool) bellekteki WAV'ı (BytesSource) çalamaz: her ses
+      // hata verir. Bu yüzden mediaPlayer kullanılır.
+      await _player.setPlayerMode(PlayerMode.mediaPlayer);
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        // Kısa bipler ses odağı istemez; müzik, TTS ve mikrofon kesilmesin.
+        await _player.setAudioContext(
+          AudioContext(
+            android: const AudioContextAndroid(
+              contentType: AndroidContentType.sonification,
+              usageType: AndroidUsageType.assistanceNavigationGuidance,
+              audioFocus: AndroidAudioFocus.none,
+            ),
+          ),
+        );
+      }
       _playerCompleteSub = _player.onPlayerComplete.listen((_) {
         _isPlaying = false;
       });
@@ -185,8 +205,8 @@ class SpatialAudioService {
 
     try {
       _isPlaying = true;
-      await _player.play(BytesSource(wavBytes));
-      // Bazı Android cihazlarda lowLatency onPlayerComplete tetiklenmeyebilir;
+      await _playWav(wavBytes);
+      // Bazı Android cihazlarda onPlayerComplete tetiklenmeyebilir;
       // kısa güvenlik sıfırlaması ekle.
       Future<void>.delayed(const Duration(milliseconds: 160), () {
         _isPlaying = false;
@@ -196,6 +216,10 @@ class SpatialAudioService {
       _isPlaying = false;
     }
   }
+
+  Future<void> _playWav(Uint8List wav, {double? volume}) => _player
+      .play(BytesSource(wav), volume: volume)
+      .timeout(playStartTimeout);
 
   /// Çalan herhangi bir sonar darbesini anında keser (TTS başlamadan önce çağrılır).
   Future<void> stop() async {
@@ -220,7 +244,7 @@ class SpatialAudioService {
         _synthesizer.earconDuration(earcon) + const Duration(milliseconds: 40);
     try {
       _isPlaying = true;
-      await _player.play(BytesSource(wav), volume: 1.0);
+      await _playWav(wav, volume: 1.0);
       await Future<void>.delayed(waitFor);
     } catch (e) {
       log.warning('3BSes', 'Earcon çalınamadı (${earcon.name})', e);
@@ -256,7 +280,7 @@ class SpatialAudioService {
           );
     try {
       _isPlaying = true;
-      await _player.play(BytesSource(wav));
+      await _playWav(wav);
       Future<void>.delayed(const Duration(milliseconds: 160), () {
         _isPlaying = false;
       });
@@ -281,7 +305,7 @@ class SpatialAudioService {
     );
     try {
       _isPlaying = true;
-      await _player.play(BytesSource(wav));
+      await _playWav(wav);
       Future<void>.delayed(const Duration(milliseconds: 220), () {
         _isPlaying = false;
       });
@@ -302,7 +326,7 @@ class SpatialAudioService {
     Future<void> playPulse() async {
       if (_isDisposed || !_isDropBeaconActive) return;
       try {
-        await _player.play(BytesSource(beaconWav), volume: 1.0);
+        await _playWav(beaconWav, volume: 1.0);
       } catch (e, st) {
         log.warning('3BSes', 'playPulse başarısız', e, st);
       }

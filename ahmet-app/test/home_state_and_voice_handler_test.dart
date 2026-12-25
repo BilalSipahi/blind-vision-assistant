@@ -6,6 +6,7 @@ import 'package:blindvision/core/models/app_mode.dart';
 import 'package:blindvision/features/lost_item/domain/item_detector.dart';
 import 'package:blindvision/core/models/obstacle_alert.dart';
 import 'package:blindvision/features/home/home_ui_state.dart';
+import 'package:blindvision/features/reminder/domain/medication_command.dart';
 import 'package:blindvision/features/voice/voice_command_handler.dart';
 import 'package:blindvision/services/audio/audio_coordinator.dart';
 import 'package:blindvision/services/audio/haptic_service.dart';
@@ -19,6 +20,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeActions implements VoiceCommandActions {
+  @override
+  ReminderVoiceContext reminderContext = const ReminderVoiceContext();
+  @override
+  Future<String> handleMedication(MedicationCommand command) async {
+    calls.add('medication:${command.runtimeType}');
+    return 'ilaç cevabı';
+  }
+
   @override
   bool awaitingTorchConsent = false;
   final List<String> calls = <String>[];
@@ -67,6 +76,8 @@ class _FakeActions implements VoiceCommandActions {
   Future<void> stopLostItemSearch() async => calls.add('stopSearch');
   @override
   AppMode currentMode = AppMode.freeWalk;
+  @override
+  AppMode? lastOpenMode;
   @override
   String describeSearchCapabilities() => 'yetenekler';
   @override
@@ -232,6 +243,35 @@ void main() {
         'repeat',
         'runAudioTest',
       ]);
+    });
+
+    test('gündelik mod cümleleri ile "sonraki / önceki mod" ekran eylemine gider', () async {
+      await handler.handle('Para sayma');
+      await handler.handle('Yürüyüş modu');
+      actions.currentMode = AppMode.market;
+      await handler.handle('Sonraki mod');
+      // Sıradaki önceki mod Market olurdu; en son açık olan Para'ya dönülür.
+      actions.currentMode = AppMode.freeWalk;
+      actions.lastOpenMode = AppMode.money;
+      await handler.handle('Önceki moda geç');
+      expect(actions.calls, <String>[
+        'switchToMode:money',
+        'switchToMode:freeWalk',
+        'switchToMode:reminder',
+        'switchToMode:money',
+      ]);
+    });
+
+    test('ilaç komutu hatırlatıcıya gider ve cevabı söylenir', () async {
+      await handler.handle('Sabah ilacımı içtim');
+      expect(actions.calls, <String>['medication:MarkTaken']);
+      expect(spoken.single, 'ilaç cevabı');
+    });
+
+    test('"önceki mod": daha önce mod açılmadıysa mod değişmez, söylenir', () async {
+      await handler.handle('Önceki mod');
+      expect(actions.calls, isEmpty);
+      expect(spoken.single, 'Daha önce başka bir mod açmadın.');
     });
 
     test('"ne arayabiliyorum" yetenekleri söyler', () async {

@@ -29,6 +29,9 @@ enum Earcon {
   /// Market moduna geçildi: 4 nota.
   modeMarket,
 
+  /// Hatırlatıcı moduna geçildi: 5 nota.
+  modeReminder,
+
   /// Hata / anlaşılmayan komut: alçalan pes iki nota.
   error,
 }
@@ -245,19 +248,24 @@ class BinauralSynthesizer {
         return _modeMotif(3);
       case Earcon.modeMarket:
         return _modeMotif(4);
+      case Earcon.modeReminder:
+        return _modeMotif(5);
       case Earcon.error:
         return const [(hz: 440.0, ms: 110), (hz: 0.0, ms: 30), (hz: 311.0, ms: 170)];
     }
   }
 
-  // Mod motifi: nota sayısı = mod sırası + 1, her nota bir öncekinden tiz (do-mi-sol-do).
-  static const List<double> _modeScale = <double>[523.25, 659.25, 783.99, 1046.5];
+  // Mod motifi: nota sayısı = mod sırası + 1, her nota bir öncekinden tiz (do-mi-sol-do-mi).
+  static const List<double> _modeScale = <double>[
+    523.25, 659.25, 783.99, 1046.5, 1318.51,
+  ];
 
   List<({double hz, int ms})> _modeMotif(int notes) {
     final tones = <({double hz, int ms})>[];
     for (var i = 0; i < notes; i++) {
-      if (i > 0) tones.add((hz: 0.0, ms: 30));
-      tones.add((hz: _modeScale[i], ms: 70));
+      // 5 notalı motif de 0,4 saniyeyi geçmesin diye notaları kısadır.
+      if (i > 0) tones.add((hz: 0.0, ms: notes > 4 ? 25 : 30));
+      tones.add((hz: _modeScale[i], ms: notes > 4 ? 55 : 70));
     }
     return tones;
   }

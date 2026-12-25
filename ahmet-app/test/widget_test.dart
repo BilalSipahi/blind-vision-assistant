@@ -63,7 +63,7 @@ void main() {
   });
 
   group('BlindVision Hibrit Bilal UI + Gözsüz Hareket Arayüz Testleri', () {
-    testWidgets('Bilal hibrit üst HUD, telemetri kartı, Şimdi Oku, Sesli Asistan ve 4 mod sekmesi mevcuttur',
+    testWidgets('Bilal hibrit üst HUD, telemetri kartı, Şimdi Oku, Sesli Asistan ve 5 mod sekmesi mevcuttur',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const BlindVisionApp(autoStartPlatformServices: false),
@@ -80,7 +80,7 @@ void main() {
         expect(find.byKey(Key('mode_tab_${mode.name}')), findsOneWidget);
       }
 
-      // Alt 4 mod sekmesine dokunarak doğrudan mod seçimi
+      // Alt 5 mod sekmesine dokunarak doğrudan mod seçimi
       await tester.tap(find.byKey(const Key('mode_tab_money')));
       await tester.pumpAndSettle();
       expect(find.text('Para ve Ödeme'), findsOneWidget);
@@ -103,7 +103,7 @@ void main() {
       expect(find.text('DİNLENİYOR...'), findsOneWidget);
     });
 
-    testWidgets('tek dokunma sıradaki moda geçip adını söyler; 2 dokunma aktif modun özetini okur; kaydırma 4 modu döndürür; 3 dokunma fener onayı ister',
+    testWidgets('tek dokunma sıradaki moda geçip adını söyler; 2 dokunma aktif modun özetini okur; kaydırma 5 modu döndürür; 3 dokunma fener onayı ister',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const BlindVisionApp(autoStartPlatformServices: false),
@@ -115,6 +115,7 @@ void main() {
         AppMode.lostItem,
         AppMode.money,
         AppMode.market,
+        AppMode.reminder,
         AppMode.freeWalk,
       ]) {
         await tester.tapAt(const Offset(200, 300));
@@ -139,11 +140,12 @@ void main() {
       await tester.tap(find.byKey(const Key('mode_tab_freeWalk')));
       await tester.pumpAndSettle();
 
-      // Sola kaydırma -> sıradaki mod: Yürüyüş -> Eşya -> Para -> Market -> Yürüyüş
+      // Sola kaydırma -> sıradaki mod: Yürüyüş -> Eşya -> Para -> Market -> Hatırlatıcı -> Yürüyüş
       for (final expected in <String>[
         'Kayıp Eşya',
         'Para ve Ödeme',
         'Market',
+        'Hatırlatıcı',
         'Serbest Yürüyüş',
       ]) {
         await tester.fling(surface, const Offset(-300, 0), 1000);
@@ -151,10 +153,10 @@ void main() {
         expect(find.text(expected), findsWidgets, reason: expected);
       }
 
-      // Sağa kaydırma -> önceki mod (Market)
+      // Sağa kaydırma -> önceki mod (Hatırlatıcı)
       await tester.fling(surface, const Offset(300, 0), 1000);
       await tester.pumpAndSettle();
-      expect(find.text('Market'), findsWidgets);
+      expect(find.text('Hatırlatıcı'), findsWidgets);
 
       // 3 dokunma -> Önce fener açılsın mı diye sorar, ikinci 3 dokunmada açar
       for (var i = 0; i < 3; i++) {
@@ -173,8 +175,25 @@ void main() {
 
       // Üçlü dokunmalar modu değiştirmedi.
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Market'), findsWidgets);
+      expect(find.text('Hatırlatıcı'), findsWidgets);
       expect(find.text(AppMode.freeWalk.title), findsNothing);
+    });
+
+    testWidgets('mikrofon açıkken dokunma dinlemeyi bitirir, modu değiştirmez',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const BlindVisionApp(autoStartPlatformServices: false),
+      );
+      await tester.longPress(find.byKey(const Key('eyes_free_surface')));
+      await tester.pump();
+      expect(find.text('DİNLENİYOR...'), findsOneWidget);
+
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('DİNLENİYOR...'), findsNothing);
+      expect(find.text(AppMode.freeWalk.title), findsWidgets);
+      expect(find.text(AppMode.lostItem.spokenAnnouncement), findsNothing);
     });
 
     testWidgets('tam ekranda uzun basma dinlemeyi açar; yukarı kaydırma konum, aşağı kaydırma susturma yapar',

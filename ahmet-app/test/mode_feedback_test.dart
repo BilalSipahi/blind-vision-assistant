@@ -7,23 +7,25 @@ import 'package:blindvision/services/audio/haptic_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('4 mod: sıra, titreşim ve ses ayırt edilebilirliği', () {
-    test('modlar 0–3 sırasında ve kaydırma döngüseldir', () {
+  group('5 mod: sıra, titreşim ve ses ayırt edilebilirliği', () {
+    test('modlar 0–4 sırasında ve kaydırma döngüseldir', () {
       expect(AppMode.values, <AppMode>[
         AppMode.freeWalk,
         AppMode.lostItem,
         AppMode.money,
         AppMode.market,
+        AppMode.reminder,
       ]);
       for (final mode in AppMode.values) {
         expect(mode.next.previous, mode);
       }
-      expect(AppMode.market.next, AppMode.freeWalk);
-      expect(AppMode.freeWalk.previous, AppMode.market);
+      expect(AppMode.reminder.next, AppMode.freeWalk);
+      expect(AppMode.freeWalk.previous, AppMode.reminder);
       expect(AppMode.freeWalk.usesObstacleDetection, isTrue);
       expect(AppMode.lostItem.usesObstacleDetection, isTrue);
       expect(AppMode.money.usesObstacleDetection, isFalse);
       expect(AppMode.market.usesObstacleDetection, isFalse);
+      expect(AppMode.reminder.usesObstacleDetection, isFalse);
     });
 
     test('her modun titreşim örüntüsü farklıdır; darbe sayısı = sıra + 1; hata ayrıdır', () {
@@ -50,10 +52,10 @@ void main() {
           }
         }
       }
-      // En uzun mod (Market, 4 darbe) 2 saniyeyi geçmez.
-      final longest = HapticService.patternForMode(AppMode.market)
+      // En uzun mod (Hatırlatıcı, 5 darbe) 2,5 saniyeyi geçmez.
+      final longest = HapticService.patternForMode(AppMode.reminder)
           .fold<int>(0, (a, b) => a + b);
-      expect(longest, lessThanOrEqualTo(2000));
+      expect(longest, lessThanOrEqualTo(2500));
       // Hata titreşimi kısa darbelerle başlar; mod titreşimiyle karışmaz.
       expect(HapticService.errorPattern[1], lessThan(HapticService.modePulseMs));
     });
@@ -65,6 +67,7 @@ void main() {
         Earcon.modeLostItem,
         Earcon.modeMoney,
         Earcon.modeMarket,
+        Earcon.modeReminder,
       ];
       final motifs = <String>{};
       for (var i = 0; i < modeEarcons.length; i++) {
@@ -73,7 +76,7 @@ void main() {
         expect(synth.earconDuration(modeEarcons[i]).inMilliseconds, lessThan(400));
         motifs.add(tones.map((t) => t.hz).join(','));
       }
-      expect(motifs.length, 4);
+      expect(motifs.length, 5);
 
       final error = synth.earconTones(Earcon.error).where((t) => t.hz > 0).toList();
       expect(error.first.hz, greaterThan(error.last.hz));
