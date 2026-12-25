@@ -4,6 +4,7 @@ import '../../core/engines/local_assistant_engine.dart';
 import '../../core/engines/voice_command_router.dart';
 import '../../core/models/app_mode.dart';
 import '../lost_item/domain/item_detector.dart';
+import '../market/domain/market_command.dart';
 import '../reminder/domain/medication_command.dart';
 import '../../services/audio/audio_coordinator.dart';
 import '../../services/audio/haptic_service.dart';
@@ -68,6 +69,10 @@ abstract interface class VoiceCommandActions {
   /// İlaç komutunu uygular; söylenecek cevabı döndürür.
   Future<String> handleMedication(MedicationCommand command);
 
+  /// Market komutunu uygular; söylenecek cevabı döndürür. Soru ürünle ilgili
+  /// değilse `null`, cevap zaten söylendiyse boş metin.
+  Future<String?> handleMarket(MarketCommand command);
+
   /// Serbest Yürüyüş'ün detaylı çevre tarifi.
   String describeScene();
 
@@ -108,6 +113,13 @@ class VoiceCommandHandler {
     await audio.speak(text, priority: AudioPriority.userInteraction);
   }
 
+  Future<bool> _answerMarket(MarketCommand command) async {
+    final answer = await actions.handleMarket(command);
+    if (answer == null) return false;
+    if (answer.isNotEmpty) await _announce(answer);
+    return true;
+  }
+
   static const String _mapsFailedMessage =
       'Google Haritalar açılamadı. Telefonda yüklü olduğundan emin ol.';
 
@@ -129,6 +141,7 @@ class VoiceCommandHandler {
       question,
       awaitingTorchConsent: actions.awaitingTorchConsent,
       reminder: actions.reminderContext,
+      marketActive: actions.currentMode == AppMode.market,
     );
 
     switch (cmd.type) {
@@ -347,12 +360,23 @@ class VoiceCommandHandler {
         }
         return;
 
+      case VoiceCommandType.market:
+        final market = cmd.market;
+        if (market != null) await _answerMarket(market);
+        return;
+
       case VoiceCommandType.askSceneAssistant:
         break;
     }
 
+    // Market modunda kalıba uymayan soru önce eldeki ürüne sorulur.
+    if (actions.currentMode == AppMode.market &&
+        await _answerMarket(MarketCommand(MarketCommandType.question, text: question))) {
+      return;
+    }
+
     // "Bu kaç lira?" para motoruna gider: tutar yalnızca doğrulanınca söylenir.
-    // (Markette bu soru etiketteki yazıyla ilgilidir.)
+    // (Markette bu soru fiyat etiketiyle ilgilidir.)
     if (actions.currentMode != AppMode.market &&
         LocalAssistantEngine.isMoneyQuestion(question)) {
       await _announce(await actions.runMoneyCommand(VoiceCommandType.moneyTotal));

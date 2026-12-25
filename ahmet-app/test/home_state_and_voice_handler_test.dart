@@ -4,6 +4,7 @@ import 'package:blindvision/core/engines/local_assistant_engine.dart';
 import 'package:blindvision/core/engines/voice_command_router.dart';
 import 'package:blindvision/core/models/app_mode.dart';
 import 'package:blindvision/features/lost_item/domain/item_detector.dart';
+import 'package:blindvision/features/market/domain/market_command.dart';
 import 'package:blindvision/core/models/obstacle_alert.dart';
 import 'package:blindvision/features/home/home_ui_state.dart';
 import 'package:blindvision/features/reminder/domain/medication_command.dart';
@@ -65,6 +66,12 @@ class _FakeActions implements VoiceCommandActions {
   Future<String> runMoneyCommand(VoiceCommandType command) async {
     calls.add('money:${command.name}');
     return 'para komutu';
+  }
+  String? marketAnswer;
+  @override
+  Future<String?> handleMarket(MarketCommand command) async {
+    calls.add('market:$command');
+    return marketAnswer;
   }
   @override
   String markTrialFalseAlarm() => 'yanlış';
@@ -304,8 +311,27 @@ void main() {
 
       actions.calls.clear();
       actions.currentMode = AppMode.market;
+      actions.marketAnswer = 'Fiyatı 24 lira 90 kuruş.';
       await handler.handle('Bu kaç lira?');
-      expect(actions.calls, isEmpty);
+      expect(actions.calls, <String>['market:readPrice']);
+      expect(spoken.last, 'Fiyatı 24 lira 90 kuruş.');
+    });
+
+    test('market modunda kalıp dışı soru önce ürüne, sonra genel asistana gider', () async {
+      actions.currentMode = AppMode.market;
+      actions.marketAnswer = 'Çilek aromalı.';
+      await handler.handle('Aroması ne?');
+      expect(actions.calls, <String>['market:question']);
+      expect(spoken, <String>['Çilek aromalı.']);
+
+      // Cevap uyarı olarak zaten söylendiyse ikinci kez konuşulmaz.
+      actions.marketAnswer = '';
+      await handler.handle('İçinde süt var mı?');
+      expect(spoken, hasLength(1));
+
+      actions.marketAnswer = null;
+      await handler.handle('Önümde ne var?');
+      expect(spoken, hasLength(2));
     });
 
     test('detaylı anlat Serbest Yürüyüş tarifini okur', () async {

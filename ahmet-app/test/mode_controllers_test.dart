@@ -13,10 +13,10 @@ import 'package:blindvision/features/lost_item/application/lost_item_controller.
 import 'package:blindvision/features/lost_item/domain/item_detector.dart';
 import 'package:blindvision/features/lost_item/domain/item_query_parser.dart';
 import 'package:blindvision/features/lost_item/domain/lost_item_guidance.dart';
+import 'package:blindvision/features/market/domain/packaging_text.dart';
 import 'package:blindvision/features/modes/app_mode_provider.dart';
 import 'package:blindvision/features/modes/free_walk/free_walk_mode.dart';
 import 'package:blindvision/features/modes/lost_item/lost_item_mode.dart';
-import 'package:blindvision/features/modes/market/market_mode.dart';
 import 'package:blindvision/features/modes/mode_controller.dart';
 import 'package:blindvision/features/modes/mode_registry.dart';
 import 'package:blindvision/features/modes/money/money_mode.dart';
@@ -483,53 +483,16 @@ void main() {
   });
 
   group('Market', () {
-    test('son kullanma tarihi metinden önce söylenir', () {
-      expect(
-        MarketMode.spokenTextFor(
-          const OcrScanResult(
-            rawFullText: 'x',
-            centralCleanText: 'Parol',
-            expirationDate: '03.2027',
-          ),
-        ),
-        'Son kullanma tarihi 03.2027. Parol',
-      );
-      expect(
-        MarketMode.spokenTextFor(const OcrScanResult(rawFullText: '', centralCleanText: '  ')),
-        isNull,
-      );
-    });
-
-    test('aynı etiketi sürekli okumaz; yeni etiketi hemen, eskisini 12 sn sonra okur', () async {
+    // Ürün tarama, tarih, alerjen ve sepet: test/market/.
+    test('okunan yazı kendiliğinden konuşulmaz; oturum yoksa özet yönlendirir', () async {
       final h = _Harness();
-      final t0 = DateTime(2026, 12, 25, 10);
-      Future<void> see(String text, int seconds) async {
-        h.registry.market.onOcrResult(
-          OcrScanResult(rawFullText: text, centralCleanText: text),
-          t0.add(Duration(seconds: seconds)),
-        );
-        await Future<void>.delayed(Duration.zero);
-      }
-
-      h.speechBusy = true;
-      await see('Pınar tam yağlı süt', 0);
+      h.registry.market.onPackagingText(
+        const PackagingText(lines: <PackagingLine>[PackagingLine('Pınar tam yağlı süt')]),
+        DateTime(2026, 12, 25, 10),
+      );
+      await Future<void>.delayed(Duration.zero);
       expect(h.spoken, isEmpty);
-      h.speechBusy = false; // kanal boşalınca aynı etiket kaybolmadan okunur
-      await see('Pınar tam yağlı süt', 1);
-      await see('Pınar tam yağlı süt', 2);
-      await see('Pınar tam yağlı sut 1', 3); // OCR titremesi
-      expect(h.spoken, <String>['Pınar tam yağlı süt']);
-      await see('Ülker çikolatalı gofret', 4);
-      expect(h.spoken.last, 'Ülker çikolatalı gofret');
-      await see('Ülker çikolatalı gofret', 17);
-      expect(h.spoken, hasLength(3));
-    });
-
-    test('özet son okunan metni verir', () {
-      final h = _Harness();
-      expect(h.registry.market.buildSummary(), 'Henüz okunabilir metin algılanmadı.');
-      h.scene.latestOcrRawText = 'Süt 1 L ';
-      expect(h.registry.market.buildSummary(), 'Okunan metin: Süt 1 L');
+      expect(h.registry.market.buildSummary(), 'Ürün görünmüyor. Barkodu kameraya tutun.');
     });
 
     test('trafik ışığı veya yaya geçidi yoksa hiçbir şey yapmaz', () {

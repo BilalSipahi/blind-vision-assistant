@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -40,6 +42,18 @@ class VlmAnswer {
   final String? description;
 
   bool get hasLocation => left != null && top != null && right != null && bottom != null;
+}
+
+/// Serbest metin sorusunun ham sonucu ([OpenAiCompatibleVlmDetector.ask]).
+class VlmTextResult {
+  const VlmTextResult({this.content, this.qualityIssue, this.error});
+
+  /// Modelin yazdığı metin (ayrıştırma ve doğrulama soran tarafındadır).
+  final String? content;
+  final FrameQualityIssue? qualityIssue;
+
+  /// `not_configured` · `backoff` · `busy` · `timeout` · `http_…` · `network: …`.
+  final String? error;
 }
 
 /// Sağlayıcıdan bağımsız, OpenAI uyumlu `/v1/chat/completions` istemcisi.
@@ -198,6 +212,55 @@ class OpenAiCompatibleVlmDetector implements ItemDetector {
     }
   }
 
+  /// Bir kare hakkında serbest soru (Market Modu). Eşya aramasıyla aynı
+  /// sunucu ayarını, tek istek kuralını ve hata beklemesini kullanır.
+  Future<VlmTextResult> ask({
+    required String system,
+    required String user,
+    required VisionFrame frame,
+    int maxImageSide = 1024,
+    int maxTokens = 300,
+  }) async {
+    if (!_config.isConfigured) return const VlmTextResult(error: 'not_configured');
+    if (availability == DetectorAvailability.unreachable) return const VlmTextResult(error: 'backoff');
+    if (_busy) return const VlmTextResult(error: 'busy');
+    _busy = true;
+    try {
+      final image = await _imageLoader(frame, maxImageSide);
+      if (image == null) return const VlmTextResult(error: 'frame_decode');
+      // Büyük görüntünün ölçümü ve sıkıştırması arayüzü dondurmasın.
+      final analyzer = quality;
+      final (issue, jpeg) = await Isolate.run(() {
+        // Netlik eşikleri 512 piksellik kareler içindir.
+        final longest = math.max(image.width, image.height);
+        final small = longest <= 512 ? image : img.copyResize(image, width: image.width * 512 ~/ longest);
+        return (analyzer.analyze(small).issue, FrameImageConverter.encodeJpeg(image, quality: 85));
+      });
+      if (issue != null) return VlmTextResult(qualityIssue: issue);
+      final content = await _post((withFormat) => _chatBody(
+            model: _config.model,
+            system: system,
+            user: user,
+            jpeg: jpeg,
+            maxTokens: maxTokens,
+            jsonResponseFormat: withFormat,
+          ));
+      _consecutiveFailures = 0;
+      return VlmTextResult(content: content);
+    } on _VlmHttpError catch (e) {
+      _recordFailure();
+      return VlmTextResult(error: e.message);
+    } on TimeoutException {
+      _recordFailure();
+      return const VlmTextResult(error: 'timeout');
+    } catch (e) {
+      _recordFailure();
+      return VlmTextResult(error: 'network: ${e.runtimeType}');
+    } finally {
+      _busy = false;
+    }
+  }
+
   void _recordFailure() {
     _consecutiveFailures++;
     if (_consecutiveFailures >= failuresBeforeBackoff) {
@@ -211,18 +274,16 @@ class OpenAiCompatibleVlmDetector implements ItemDetector {
         if (_config.hasApiKey) 'Authorization': 'Bearer ${_config.apiKey}',
       };
 
-  Future<String> _send(ItemQuery query, Uint8List jpeg) async {
+  Future<String> _send(ItemQuery query, Uint8List jpeg) => _post((withFormat) => buildRequestBody(
+        model: _config.model,
+        query: query,
+        jpeg: jpeg,
+        jsonResponseFormat: withFormat,
+      ));
+
+  Future<String> _post(Map<String, dynamic> Function(bool withFormat) body) async {
     Future<http.Response> post(bool withFormat) => _client
-        .post(
-          _config.chatCompletionsUri,
-          headers: _headers(),
-          body: jsonEncode(buildRequestBody(
-            model: _config.model,
-            query: query,
-            jpeg: jpeg,
-            jsonResponseFormat: withFormat,
-          )),
-        )
+        .post(_config.chatCompletionsUri, headers: _headers(), body: jsonEncode(body(withFormat)))
         .timeout(_config.timeout);
 
     var res = await post(_supportsResponseFormat);
@@ -275,17 +336,35 @@ class OpenAiCompatibleVlmDetector implements ItemDetector {
         '"horizontal": "sol"|"orta-sol"|"orta"|"orta-sag"|"sag", '
         '"image_quality": "ok"|"blurry"|"dark"|"occluded", '
         '"description": "short location in Turkish, max 8 words"}';
+    return _chatBody(
+      model: model,
+      system: systemPrompt,
+      user: userText,
+      jpeg: jpeg,
+      maxTokens: 200,
+      jsonResponseFormat: jsonResponseFormat,
+    );
+  }
+
+  static Map<String, dynamic> _chatBody({
+    required String model,
+    required String system,
+    required String user,
+    required Uint8List jpeg,
+    required int maxTokens,
+    required bool jsonResponseFormat,
+  }) {
     return <String, dynamic>{
       'model': model,
       'temperature': 0,
-      'max_tokens': 200,
+      'max_tokens': maxTokens,
       if (jsonResponseFormat) 'response_format': <String, String>{'type': 'json_object'},
       'messages': <Map<String, dynamic>>[
-        <String, dynamic>{'role': 'system', 'content': systemPrompt},
+        <String, dynamic>{'role': 'system', 'content': system},
         <String, dynamic>{
           'role': 'user',
           'content': <Map<String, dynamic>>[
-            <String, dynamic>{'type': 'text', 'text': userText},
+            <String, dynamic>{'type': 'text', 'text': user},
             <String, dynamic>{
               'type': 'image_url',
               'image_url': <String, String>{'url': 'data:image/jpeg;base64,${base64Encode(jpeg)}'},

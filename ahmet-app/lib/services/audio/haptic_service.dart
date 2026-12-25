@@ -79,6 +79,12 @@ class HapticService {
   Future<void> triggerFound() =>
       _vibratePattern(foundPattern, HapticFeedback.heavyImpact);
 
+  /// Alerjen uyarısı: art arda üç uzun darbe (başka hiçbir bildirimde yok).
+  static const List<int> allergenPattern = <int>[0, 500, 150, 500, 150, 500];
+
+  Future<void> triggerAllergenWarning() =>
+      _vibratePattern(allergenPattern, HapticFeedback.heavyImpact);
+
   /// Anlaşılmayan komut, desteklenmeyen eşya veya başarısız işlem titreşimi.
   Future<void> triggerError() =>
       _vibratePattern(errorPattern, HapticFeedback.heavyImpact);

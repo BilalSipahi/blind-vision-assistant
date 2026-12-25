@@ -45,7 +45,7 @@ dependencies:
 
   # Aşama 3: Canlı Kamera, Cihaz İçi ML Kit OCR ve İzinler
   camera: ^0.11.1
-  google_mlkit_text_recognition: ^0.15.0
+  google_mlkit_text_recognition: ^1.0.3
   permission_handler: ^11.4.0
 
   # Aşama 5: GPS Konum, API Key'siz Canlı Harita ve Google Maps Yürüme Navigasyonu
@@ -61,6 +61,8 @@ dependencies:
     path: packages/para_tanima
   http: ^1.7.0
   image: ^4.13.1
+  flutter_zxing: ^4.2.0
+  sqflite: ^2.4.8
 
 dev_dependencies:
   flutter_test:
@@ -74,6 +76,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.4.8
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

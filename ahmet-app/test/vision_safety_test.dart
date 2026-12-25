@@ -6,6 +6,8 @@ import 'package:blindvision/core/models/app_mode.dart';
 import 'package:blindvision/core/models/depth_zone_summary.dart';
 import 'package:blindvision/core/models/detection_result.dart';
 import 'package:blindvision/features/camera/vision_watchdog.dart';
+import 'package:blindvision/features/market/data/zxing_barcode_scanner.dart';
+import 'package:blindvision/features/market/domain/barcode.dart';
 import 'package:blindvision/services/audio/audio_types.dart';
 import 'package:blindvision/services/audio/voice_assistant_service.dart';
 import 'package:blindvision/services/vision/frame_source.dart';
@@ -56,6 +58,11 @@ class _FakeOcr extends OcrVisionService {
   @override
   Future<OcrScanResult?> processFrame(VisionFrame frame, {bool force = false}) async =>
       text == null ? null : OcrScanResult(rawFullText: text!);
+}
+
+class _FakeScanner implements BarcodeScanner {
+  @override
+  Future<ProductBarcode?> scan(VisionFrame frame) async => ProductBarcode.tryParse('8690504158912');
 }
 
 class _FakeSource implements FrameSource {
@@ -178,7 +185,7 @@ void main() {
     late _FakeOcr ocr;
     late _FakeSource source;
 
-    VisionPipelineService build({List<bool> init = const <bool>[true]}) {
+    VisionPipelineService build({List<bool> init = const <bool>[true], BarcodeScanner? scanner}) {
       now = DateTime(2026, 12, 25, 10);
       yolo = _FakeYolo(init);
       ocr = _FakeOcr();
@@ -186,6 +193,7 @@ void main() {
       return VisionPipelineService(
         yoloService: yolo,
         ocrService: ocr,
+        barcodeScanner: scanner,
         aiRetryDelay: Duration.zero,
         clock: () => now,
       );
@@ -207,6 +215,34 @@ void main() {
       expect((bad.isYoloReady, bad.aiLoadFailed), (true, false));
       await Future<void>.delayed(Duration.zero);
       expect(events, <bool>[false, true]);
+    });
+
+    test('market modunda kareden barkod ve ambalaj yazısı ayrı akışlarla gelir', () async {
+      final p = build(scanner: _FakeScanner());
+      addTearDown(p.dispose);
+      final codes = <String>[];
+      final texts = <String>[];
+      p.barcodeStream.listen((c) => codes.add(c.value));
+      p.packagingStream.listen((t) => texts.add(t.fullText));
+      await p.useFrameSource(source);
+      ocr.text = 'Net 500 g';
+
+      source.emit();
+      await Future<void>.delayed(Duration.zero);
+      expect(codes, isEmpty, reason: 'başka modda barkod aranmaz');
+
+      p.setMode(AppMode.market);
+      source.emit();
+      await Future<void>.delayed(Duration.zero);
+      expect(codes, <String>['8690504158912']);
+      expect(texts, <String>['Net 500 g']);
+
+      // Okuma sürerken moddan çıkılırsa sonucu artık kimse beklemiyor.
+      source.emit();
+      p.setMode(AppMode.freeWalk);
+      await Future<void>.delayed(Duration.zero);
+      expect(codes, hasLength(1));
+      expect(texts, hasLength(1));
     });
 
     test('eski karenin engeli ve metni "şu an görünen" sayılmaz', () async {

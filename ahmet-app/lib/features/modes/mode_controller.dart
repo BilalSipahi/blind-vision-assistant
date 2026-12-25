@@ -19,6 +19,9 @@ import '../lost_item/application/lost_item_controller.dart';
 import '../lost_item/domain/distance_source.dart';
 import '../lost_item/domain/item_detector.dart';
 import '../lost_item/evaluation/trial_log_controller.dart';
+import '../market/application/market_session.dart';
+import '../market/domain/barcode.dart';
+import '../market/domain/packaging_text.dart';
 
 /// Mod denetleyicilerinin ekrana ve ortak geri bildirime eriştiği arayüz.
 ///
@@ -72,6 +75,7 @@ class ModeServices {
     this.tofSensor,
     this.trialSink,
     this.medicationSummary = _noMedication,
+    this.market,
   });
 
   final DecisionEngine decisionEngine;
@@ -97,6 +101,9 @@ class ModeServices {
 
   /// Hatırlatıcı: üç vaktin bugünkü durumu.
   final String Function() medicationSummary;
+
+  /// Market: barkod, ambalaj, alerjen, fiyat, sepet oturumu.
+  final MarketSession? market;
 }
 
 /// Tek bir modun kare işleme ve özet davranışı.
@@ -128,6 +135,12 @@ abstract class ModeController {
 
   /// OCR sonucu.
   void onOcrResult(OcrScanResult result, DateTime now) {}
+
+  /// Karede görülen ürün barkodu (market modu).
+  void onBarcode(ProductBarcode code, DateTime now) {}
+
+  /// Karede okunan ambalaj / etiket yazısı (market modu).
+  void onPackagingText(PackagingText text, DateTime now) {}
 
   /// Başka moda geçilirken çağrılır.
   void onExit() {}

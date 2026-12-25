@@ -34,6 +34,9 @@ enum Earcon {
 
   /// Hata / anlaşılmayan komut: alçalan pes iki nota.
   error,
+
+  /// Alerjen uyarısı: siren gibi inip çıkan dört nota.
+  allergen,
 }
 
 /// Kablolu ve standart stereo kulaklıklar için gerçek zamanlı 3B Binaural
@@ -252,6 +255,8 @@ class BinauralSynthesizer {
         return _modeMotif(5);
       case Earcon.error:
         return const [(hz: 440.0, ms: 110), (hz: 0.0, ms: 30), (hz: 311.0, ms: 170)];
+      case Earcon.allergen:
+        return const [(hz: 1480.0, ms: 130), (hz: 740.0, ms: 130), (hz: 1480.0, ms: 130), (hz: 740.0, ms: 220)];
     }
   }
 

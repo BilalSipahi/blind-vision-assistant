@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../core/engines/currency_parser.dart';
 import '../core/engines/decision_engine.dart';
@@ -8,6 +9,14 @@ import '../core/engines/local_assistant_engine.dart';
 import '../core/engines/object_finder_engine.dart';
 import '../features/lost_item/data/openai_compatible_vlm_detector.dart';
 import '../features/lost_item/data/vlm_config.dart';
+import '../features/market/application/market_controller.dart';
+import '../features/market/application/market_session.dart';
+import '../features/market/application/product_recognizer.dart';
+import '../features/market/data/market_database.dart';
+import '../features/market/data/market_vlm.dart';
+import '../features/market/data/product_catalog.dart';
+import '../features/market/data/zxing_barcode_scanner.dart';
+import '../features/market/evaluation/market_trial_controller.dart';
 import '../features/reminder/application/medication_reminder_controller.dart';
 import '../services/audio/audio_coordinator.dart';
 import '../services/audio/audio_interruption_service.dart';
@@ -141,9 +150,61 @@ final locationNavigationServiceProvider = Provider<LocationNavigationService>((r
 // --- Görüntü ve izinler ------------------------------------------------------
 
 final visionPipelineServiceProvider = Provider<VisionPipelineService>((ref) {
-  final pipeline = VisionPipelineService(moneyRecognizer: ParaTanimaRecognizer());
+  final pipeline = VisionPipelineService(
+    moneyRecognizer: ParaTanimaRecognizer(),
+    barcodeScanner: ZxingBarcodeScanner(),
+  );
   ref.onDispose(() => unawaited(pipeline.dispose()));
   return pipeline;
+});
+
+// --- Market Modu -------------------------------------------------------------
+
+final marketDatabaseProvider = Provider<MarketDatabase>((ref) {
+  final database = MarketDatabase();
+  ref.onDispose(() => unawaited(database.close()));
+  return database;
+});
+
+/// Ürün kataloglarına giden tek HTTP istemcisi.
+final marketHttpClientProvider = Provider<http.Client>((ref) {
+  final client = http.Client();
+  ref.onDispose(client.close);
+  return client;
+});
+
+/// Ek katalog adresinin ayarlar tablosundaki anahtarı.
+const String marketCatalogUrlKey = 'catalog_url';
+
+final productRecognizerProvider = Provider<ProductRecognizer>((ref) {
+  final database = ref.watch(marketDatabaseProvider);
+  final client = ref.watch(marketHttpClientProvider);
+  final food = OpenFactsCatalog.food(client);
+  final beauty = OpenFactsCatalog.beauty(client);
+  return LayeredProductRecognizer(
+    database: database,
+    catalogs: () async {
+      final template = await database.setting(marketCatalogUrlKey);
+      return <ProductCatalog>[
+        if (template != null) ?OpenFactsCatalog.custom(template, client),
+        food,
+        beauty,
+      ];
+    },
+  );
+});
+
+final marketSessionProvider = Provider<MarketSession>((ref) {
+  final session = MarketSession(
+    recognizer: ref.watch(productRecognizerProvider),
+    database: ref.watch(marketDatabaseProvider),
+    camera: ref.watch(visionPipelineServiceProvider),
+    vlm: LocalMarketVlm(ref.watch(vlmDetectorProvider)),
+    ui: ref.watch(marketControllerProvider.notifier),
+    trial: ref.watch(marketTrialProvider.notifier),
+  );
+  ref.onDispose(() => unawaited(session.dispose()));
+  return session;
 });
 
 final permissionServiceProvider =

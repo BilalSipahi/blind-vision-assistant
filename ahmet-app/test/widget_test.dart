@@ -96,7 +96,7 @@ void main() {
       // Şimdi Oku ve Sesli Asistan butonları çalışır
       await tester.tap(find.byKey(const Key('btn_read_now')));
       await tester.pump();
-      expect(find.textContaining('metin'), findsWidgets);
+      expect(find.textContaining('Barkodu kameraya tutun'), findsWidgets);
 
       await tester.tap(find.byKey(const Key('btn_voice_assistant')));
       await tester.pump();

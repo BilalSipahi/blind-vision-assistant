@@ -11,6 +11,25 @@ import '../logging/app_logger.dart';
 import 'frame_source.dart';
 import 'yuv_converter.dart';
 
+/// Okunan tek satır; konumlar dik görüntüde 0–1 arasındadır.
+class OcrLine {
+  const OcrLine(
+    this.text, {
+    this.left = 0,
+    this.top = 0,
+    this.right = 0,
+    this.bottom = 0,
+    this.confidence,
+  });
+
+  final String text;
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final double? confidence;
+}
+
 /// Tek kare OCR çıktısı (ham metin, temizlenmiş odak metni, varsa SKT ve TL banknot).
 class OcrScanResult {
   const OcrScanResult({
@@ -18,12 +37,16 @@ class OcrScanResult {
     this.centralCleanText,
     this.expirationDate,
     this.currencyText,
+    this.lines = const <OcrLine>[],
   });
 
   final String rawFullText;
   final String? centralCleanText;
   final String? expirationDate;
   final String? currencyText;
+
+  /// Satırlar ve yerleri (Market Modu ürün adı ve fiyat etiketi için).
+  final List<OcrLine> lines;
 }
 
 /// Google ML Kit On-Device OCR servisi.
@@ -72,10 +95,15 @@ class OcrVisionService {
       if (inputImage == null) return null;
 
       final recognized = await _recognizer.processImage(inputImage);
+      // ML Kit kutuları döndürülmüş (dik) görüntüye göre verir: sensör yan
+      // duruyorsa en ile boy yer değiştirir.
+      final sideways = frame.rotation % 180 == 90;
+      final width = (frame.width > 0 ? frame.width : 640).toDouble();
+      final height = (frame.height > 0 ? frame.height : 640).toDouble();
       return _buildScanResult(
         recognized,
-        frameWidth: (frame.width > 0 ? frame.width : 640).toDouble(),
-        frameHeight: (frame.height > 0 ? frame.height : 640).toDouble(),
+        frameWidth: sideways ? height : width,
+        frameHeight: sideways ? width : height,
       );
     } catch (e, st) {
       log.warning('OCR', 'processFrame başarısız', e, st);
@@ -104,7 +132,13 @@ class OcrVisionService {
     try {
       final inputImage = InputImage.fromFilePath(filePath);
       final recognized = await _recognizer.processImage(inputImage);
-      return _buildScanResult(recognized, frameWidth: 640, frameHeight: 640);
+      // Fotoğrafın boyutu bilinmiyor; yazının kapladığı alan ölçü alınır.
+      var width = 1.0, height = 1.0;
+      for (final block in recognized.blocks) {
+        width = math.max(width, block.boundingBox.right);
+        height = math.max(height, block.boundingBox.bottom);
+      }
+      return _buildScanResult(recognized, frameWidth: width, frameHeight: height);
     } catch (e, st) {
       log.warning('OCR', 'processImageFilePath başarısız', e, st);
       return null;
@@ -134,6 +168,18 @@ class OcrVisionService {
       centralCleanText: centralClean,
       expirationDate: expiry,
       currencyText: currency,
+      lines: <OcrLine>[
+        for (final block in recognized.blocks)
+          for (final line in block.lines)
+            OcrLine(
+              line.text,
+              left: line.boundingBox.left / frameWidth,
+              top: line.boundingBox.top / frameHeight,
+              right: line.boundingBox.right / frameWidth,
+              bottom: line.boundingBox.bottom / frameHeight,
+              confidence: line.confidence,
+            ),
+      ],
     );
   }
 

@@ -1,5 +1,6 @@
 import '../../features/lost_item/domain/item_detector.dart';
 import '../../features/lost_item/domain/item_query_parser.dart';
+import '../../features/market/domain/market_command.dart';
 import '../../features/reminder/domain/medication_command.dart';
 import '../../features/reminder/domain/medication_command_parser.dart';
 import '../../features/reminder/domain/medication_plan.dart';
@@ -53,6 +54,7 @@ enum VoiceCommandType {
   openMapPanel,
   readHelp,
   medication,
+  market,
   askSceneAssistant,
 }
 
@@ -82,6 +84,7 @@ class ParsedVoiceCommand {
     this.lostItem,
     this.itemQuery,
     this.medication,
+    this.market,
     this.originalText = '',
   });
 
@@ -97,6 +100,9 @@ class ParsedVoiceCommand {
 
   /// [VoiceCommandType.medication] için ilaç komutu.
   final MedicationCommand? medication;
+
+  /// [VoiceCommandType.market] için market komutu.
+  final MarketCommand? market;
   final String originalText;
 }
 
@@ -114,6 +120,8 @@ class VoiceCommandRouter {
       'Yürüyüş modu, kayıp eşya modu, para modu, market modu, hatırlatıcı modu, sonraki mod veya hangi moddayım. '
       'Para modunda saymaya başla, sonuncuyu sil, toplam ne kadar, saymayı bitir veya sıfırla. '
       'Hatırlatıcı modunda sabah 8 ile 10 arası aspirin; her modda ilacımı içtim veya ilaçlarımı listele. '
+      'Market modunda barkodu göster, sonra son kullanma tarihi ne, içinde süt var mı, fiyat etiketini oku veya sepete ekle; '
+      'her modda listeme ekmek ekle, listemde ne kaldı, sepet toplamı ne kadar veya süt alerjim var. '
       'Çantamı bul, mavi kupa nerede, ne arayabiliyorum, tekrar et, aramayı durdur, aramaya devam et, '
       'etrafımda neler var, feneri aç veya sus. '
       'Ekrana bir kez dokunarak veya yana kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
@@ -144,11 +152,13 @@ class VoiceCommandRouter {
     List<String> alternatives, {
     bool awaitingTorchConsent = false,
     ReminderVoiceContext reminder = const ReminderVoiceContext(),
+    bool marketActive = false,
   }) {
     VoiceCommandType typeOf(String text) => parse(
       text,
       awaitingTorchConsent: awaitingTorchConsent,
       reminder: reminder,
+      marketActive: marketActive,
     ).type;
 
     if (typeOf(heard) != VoiceCommandType.askSceneAssistant) return heard;
@@ -164,6 +174,7 @@ class VoiceCommandRouter {
     String rawSpoken, {
     bool awaitingTorchConsent = false,
     ReminderVoiceContext reminder = const ReminderVoiceContext(),
+    bool marketActive = false,
   }) {
     final trimmed = rawSpoken.trim();
     if (trimmed.isEmpty) {
@@ -225,6 +236,21 @@ class VoiceCommandRouter {
     if (RegExp(r'^(tekrar et|tekrarla|tekrar soyle|bir daha soyle|bir daha|ne dedin|tekrar)( |$)').hasMatch(q)) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.repeatLast,
+        originalText: trimmed,
+      );
+    }
+
+    // 1b1a. Market: sepet, liste ve alerji her modda; ürün soruları yalnızca
+    // market modunda. "Toplam ne kadar" orada sepeti, para modunda parayı sorar.
+    final market = MarketCommandParser.parse(
+      trimmed,
+      marketActive: marketActive,
+      reminderActive: reminder.modeActive || reminder.awaitingAnswer,
+    );
+    if (market != null) {
+      return ParsedVoiceCommand(
+        type: VoiceCommandType.market,
+        market: market,
         originalText: trimmed,
       );
     }

@@ -21,6 +21,13 @@ import '../features/lost_item/domain/item_detector.dart';
 import '../features/lost_item/domain/lost_item_guidance.dart';
 import '../features/lost_item/evaluation/trial_log_controller.dart';
 import '../features/lost_item/presentation/lost_item_test_sheet.dart';
+import '../features/market/application/market_controller.dart';
+import '../features/market/domain/barcode.dart';
+import '../features/market/domain/market_command.dart';
+import '../features/market/domain/packaging_text.dart';
+import '../features/market/presentation/market_settings_sheet.dart';
+import '../features/market/presentation/market_status_card.dart';
+import '../features/market/presentation/market_test_sheet.dart';
 import '../features/money/presentation/money_eval_sheet.dart';
 import '../features/reminder/application/medication_reminder_controller.dart';
 import '../features/reminder/domain/medication_command.dart';
@@ -158,6 +165,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       vlmDetector: ref.read(vlmDetectorProvider),
       trialSink: ref.read(trialLogProvider.notifier),
       medicationSummary: () => _medication.summary(),
+      market: ref.read(marketSessionProvider),
     ),
     this,
   );
@@ -275,6 +283,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _subs.add(_visionPipeline.currencyStream.listen(_onCurrencyDetections));
     _subs.add(_visionPipeline.moneyStream.listen(_onMoneyResult));
     _subs.add(_visionPipeline.ocrStream.listen(_onOcrResult));
+    _subs.add(_visionPipeline.barcodeStream.listen(_onBarcode));
+    _subs.add(_visionPipeline.packagingStream.listen(_onPackagingText));
     _subs.add(
       _visionPipeline.fpsStream.listen((fps) {
         if (mounted) _fps = fps;
@@ -643,6 +653,45 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
   }
 
+  /// Market durumunun tek seferlik yan etkileri (`ref.listen`): cümle, kısa
+  /// ses ve titreşim.
+  void _onMarketState(MarketUiState? prev, MarketUiState next) {
+    if (next.taramaDurumu == ScanStatus.lookingUp && prev?.taramaDurumu != ScanStatus.lookingUp) {
+      // Barkod okundu: paketi çevirmeyi bırakabilir.
+      if (widget.autoStartPlatformServices && !_isMuted) unawaited(_haptics.triggerModeSwitch());
+    }
+    final a = next.announcement;
+    if (a == null || a.id == prev?.announcement?.id) return;
+    showStatus(a.text);
+    if (widget.autoStartPlatformServices) unawaited(_announceMarket(a));
+  }
+
+  Future<void> _announceMarket(MarketAnnouncement a) async {
+    // Alerjen titreşimi sessizdeyken de verilir.
+    switch (a.cue) {
+      case MarketCue.allergen:
+        unawaited(_haptics.triggerAllergenWarning());
+      case MarketCue.error:
+        if (!_isMuted) unawaited(_haptics.triggerError());
+      case MarketCue.found || MarketCue.none:
+        break;
+    }
+    // Mikrofon açıkken ya da ilaç alarmı çalarken konuşulamaz; önemli cümle
+    // kaybolmasın diye birkaç kez denenir.
+    for (var attempt = 0; attempt < 6; attempt++) {
+      if (!mounted || _isMuted || _isDropBeaconActive) return;
+      final latest = ref.read(marketControllerProvider).announcement;
+      if (attempt > 0 && latest?.id != a.id && a.cue != MarketCue.allergen) return;
+      if (attempt == 0 && a.cue == MarketCue.allergen) await _audioCoordinator.playCue(Earcon.allergen);
+      final spoken = await _audioCoordinator.speak(
+        a.text,
+        priority: a.important ? AudioPriority.userInteraction : AudioPriority.normalAnnouncement,
+      );
+      if (spoken || !a.important) return;
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+    }
+  }
+
   // --- Görüntü nöbetçisi ------------------------------------------------------
 
   void _checkVision() {
@@ -737,6 +786,14 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   void _onOcrResult(OcrScanResult result) {
     _modes.of(_mode).onOcrResult(result, DateTime.now());
+  }
+
+  void _onBarcode(ProductBarcode code) {
+    _modes.of(_mode).onBarcode(code, DateTime.now());
+  }
+
+  void _onPackagingText(PackagingText text) {
+    _modes.of(_mode).onPackagingText(text, DateTime.now());
   }
 
   /// Ses tuşu, BLE düğme veya simülasyondan gelen donanım komutu.
@@ -1310,6 +1367,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       alternatives,
       awaitingTorchConsent: awaitingTorchConsent,
       reminder: reminderContext,
+      marketActive: _mode == AppMode.market,
     );
     if (mounted) {
       _lastTranscript = words;
@@ -1404,6 +1462,35 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
         },
       ),
     );
+  }
+
+  void _openMarketSheet(Widget Function(Future<void> Function(String) onSpeak) build) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.black,
+      builder: (_) => build((text) async {
+        if (!widget.autoStartPlatformServices) return;
+        await _audioCoordinator.speak(text, priority: AudioPriority.userInteraction);
+      }),
+    );
+  }
+
+  @override
+  Future<String?> handleMarket(MarketCommand command) async {
+    switch (command.type) {
+      case MarketCommandType.openSettings:
+        _openMarketSheet((onSpeak) => MarketSettingsSheet(onSpeak: onSpeak));
+        return 'Market ayarları açıldı.';
+      case MarketCommandType.openTestPanel:
+        _openMarketSheet((onSpeak) => MarketTestSheet(onSpeak: onSpeak));
+        return 'Market deneme sayfası açıldı.';
+      case MarketCommandType.readPrice when _mode != AppMode.market:
+        await _switchToMode(AppMode.market);
+      default:
+        break;
+    }
+    return _modes.market.handle(command);
   }
 
   @override
@@ -1518,6 +1605,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     final mode = ref.watch(appModeProvider);
     final ui = ref.watch(homeUiProvider);
     ref.listen<LostItemUiState>(lostItemControllerProvider, _onLostItemState);
+    ref.listen<MarketUiState>(marketControllerProvider, _onMarketState);
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
@@ -1534,17 +1622,30 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
             // 2. ORTA CANLI KAMERA ALANI + KUTU ÇİZİMİ + TELEMETRİ + GÖZSÜZ HAREKETLER
             Expanded(
-              child: CameraViewport(
-                mode: mode,
-                ui: ui,
-                cameraController: _visionPipeline.cameraController,
-                spatialAudio: _spatialAudio,
-                onTap: _handleScreenTap,
-                onLongPress: () => unawaited(_startPushToTalk()),
-                onHorizontalSwipe: _handleHorizontalSwipe,
-                onVerticalSwipe: _handleVerticalSwipe,
-                onModeSummary: () => unawaited(_speakActiveModeSummary()),
-                accessibilityActions: _accessibilityActions,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  CameraViewport(
+                    mode: mode,
+                    ui: ui,
+                    cameraController: _visionPipeline.cameraController,
+                    spatialAudio: _spatialAudio,
+                    onTap: _handleScreenTap,
+                    onLongPress: () => unawaited(_startPushToTalk()),
+                    onHorizontalSwipe: _handleHorizontalSwipe,
+                    onVerticalSwipe: _handleVerticalSwipe,
+                    onModeSummary: () => unawaited(_speakActiveModeSummary()),
+                    accessibilityActions: _accessibilityActions,
+                  ),
+                  // Dokunma alanından yer kapmaz: dokunuş karttan kameraya geçer.
+                  if (mode == AppMode.market)
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: IgnorePointer(child: MarketStatusCard()),
+                    ),
+                ],
               ),
             ),
 

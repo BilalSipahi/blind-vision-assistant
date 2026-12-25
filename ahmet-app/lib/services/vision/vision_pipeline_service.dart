@@ -8,6 +8,11 @@ import '../../core/models/app_mode.dart';
 import '../../core/models/depth_zone_summary.dart';
 import '../../core/models/detection_result.dart';
 import '../../core/models/scene_data.dart';
+import '../../features/market/application/market_session.dart' show MarketCamera;
+import '../../features/market/data/mlkit_packaging_text_reader.dart';
+import '../../features/market/data/zxing_barcode_scanner.dart';
+import '../../features/market/domain/barcode.dart';
+import '../../features/market/domain/packaging_text.dart';
 import '../../features/money/data/money_recognizer.dart';
 import '../logging/app_logger.dart';
 import 'frame_source.dart';
@@ -19,7 +24,7 @@ import 'yolo_service.dart';
 ///
 /// Varsayılan kaynak telefon kamerasıdır ([PhoneCameraFrameSource]); ESP32-CAM
 /// gibi başka bir kaynak [useFrameSource] ile takılabilir.
-class VisionPipelineService implements SceneData {
+class VisionPipelineService implements SceneData, MarketCamera {
   static const String _tag = 'Kamera';
 
   VisionPipelineService({
@@ -27,6 +32,8 @@ class VisionPipelineService implements SceneData {
     OcrVisionService? ocrService,
     PhoneCameraFrameSource? phoneCamera,
     this._moneyRecognizer,
+    this._barcodeScanner,
+    PackagingTextReader? packagingReader,
     this.aiInitAttempts = 3,
     this.aiRetryDelay = const Duration(seconds: 3),
     DateTime Function()? clock,
@@ -34,6 +41,7 @@ class VisionPipelineService implements SceneData {
         _yoloService = yoloService ?? YoloService(),
         _ocrService = ocrService ?? OcrVisionService(),
         _phoneCamera = phoneCamera ?? PhoneCameraFrameSource() {
+    _packagingReader = packagingReader ?? MlKitPackagingTextReader(_ocrService);
     _activeSource = _phoneCamera;
   }
 
@@ -56,6 +64,10 @@ class VisionPipelineService implements SceneData {
   /// Bilal'in `para_tanima` motoru (madeni para + banknot). Yüklenemezse veya
   /// verilmezse para modunda eski Kotlin motoru ([YoloService]) çalışır.
   final MoneyRecognizer? _moneyRecognizer;
+
+  /// Market modu: cihaz içi barkod okuyucu ve ambalaj yazısı okuyucu.
+  final BarcodeScanner? _barcodeScanner;
+  late final PackagingTextReader _packagingReader;
   late FrameSource _activeSource;
   StreamSubscription<VisionFrame>? _frameSub;
 
@@ -86,6 +98,10 @@ class VisionPipelineService implements SceneData {
       StreamController<OcrScanResult>.broadcast();
   final StreamController<MoneyResult> _moneyController =
       StreamController<MoneyResult>.broadcast();
+  final StreamController<ProductBarcode> _barcodeController =
+      StreamController<ProductBarcode>.broadcast();
+  final StreamController<PackagingText> _packagingController =
+      StreamController<PackagingText>.broadcast();
   final StreamController<double> _fpsController =
       StreamController<double>.broadcast();
   final StreamController<bool> _aiReadyController =
@@ -136,6 +152,12 @@ class VisionPipelineService implements SceneData {
 
   /// `para_tanima` sonuçları (para modunda, motor hazırsa).
   Stream<MoneyResult> get moneyStream => _moneyController.stream;
+
+  /// Market modunda karede görülen ürün barkodları (kontrol basamağı tutan).
+  Stream<ProductBarcode> get barcodeStream => _barcodeController.stream;
+
+  /// Market modunda okunan ambalaj / etiket yazıları, satır yerleriyle.
+  Stream<PackagingText> get packagingStream => _packagingController.stream;
 
   /// Para modunda Bilal'in motoru mu kullanılıyor?
   bool get usesMoneyRecognizer => _moneyRecognizer?.isReady ?? false;
@@ -256,7 +278,8 @@ class VisionPipelineService implements SceneData {
     await _activeSource.stop();
   }
 
-  /// Kameradan son gelen kare (Kayıp Eşya VLM katmanı için).
+  /// Kameradan son gelen kare (Kayıp Eşya ve Market VLM katmanı için).
+  @override
   VisionFrame? get latestFrame => _latestFrame;
   VisionFrame? _latestFrame;
 
@@ -330,16 +353,17 @@ class VisionPipelineService implements SceneData {
     } else if (_activeMode == AppMode.reminder) {
       // Hatırlatıcı modu kamera kullanmaz.
     } else {
-      // Market modunda ML Kit On-Device OCR çalışır (etiket, metin, ilaç SKT).
-      _ocrService
-          .processFrame(frame)
-          .then((ocrResult) {
-        if (ocrResult == null || ocrResult.rawFullText.isEmpty) return;
-        _storeOcrText(ocrResult.rawFullText);
+      // Market modu: barkod ve ambalaj yazısı aynı karede ayrı ayrı aranır;
+      // ikisi de meşgulken kare atlar.
+      _barcodeScanner?.scan(frame).then((code) {
+        if (code == null || _activeMode != AppMode.market) return;
+        if (!_barcodeController.isClosed) _barcodeController.add(code);
+      });
+      _packagingReader.readFrame(frame).then((text) {
+        if (text == null || text.isEmpty || _activeMode != AppMode.market) return;
+        _storeOcrText(text.fullText);
         _recordFpsTick();
-        if (!_ocrController.isClosed) {
-          _ocrController.add(ocrResult);
-        }
+        if (!_packagingController.isClosed) _packagingController.add(text);
       });
 
       // Metin/OCR kamerasında ek mod açmadan trafik ışığı rengi ve yaya geçidi
@@ -378,11 +402,28 @@ class VisionPipelineService implements SceneData {
       }
     }
     if (!needsText) return;
+    final text = await _withPhoto((path) async => (await _ocrService.processImageFilePath(path))?.rawFullText);
+    if (text != null && text.isNotEmpty) _storeOcrText(text);
+  }
 
+  @override
+  Future<PackagingText?> readPhoto() async {
+    final text = await _withPhoto(_packagingReader.readImageFile);
+    if (text != null && text.isNotEmpty) _storeOcrText(text.fullText);
+    return text;
+  }
+
+  /// Yazı okuyucu karşılaştırması: çekilen fotoğrafı ve etkin okuyucuyu verir.
+  Future<T?> samplePhoto<T>(Future<T> Function(String path, PackagingTextReader reader) use) =>
+      _withPhoto((path) => use(path, _packagingReader));
+
+  /// Akışı kısa süre durdurup fotoğraf çeker, [read] ile okur ve dosyayı
+  /// siler. Çekilemez ya da okunamazsa `null`.
+  Future<T?> _withPhoto<T>(Future<T?> Function(String path) read) async {
     // Tek kare çekim yalnızca telefon kamerasında; diğer kaynaklarda son kareler kullanılır.
-    if (!identical(_activeSource, _phoneCamera)) return;
+    if (!identical(_activeSource, _phoneCamera) || _isCapturingPhoto) return null;
     final controller = _phoneCamera.controller;
-    if (controller == null || !controller.value.isInitialized) return;
+    if (controller == null || !controller.value.isInitialized) return null;
 
     String? photoPath;
     _isCapturingPhoto = true;
@@ -399,12 +440,10 @@ class VisionPipelineService implements SceneData {
         if (wasStreaming) await startStream();
         _isCapturingPhoto = false;
       }
-      final ocrResult = await _ocrService.processImageFilePath(photoPath);
-      if (ocrResult != null && ocrResult.rawFullText.isNotEmpty) {
-        _storeOcrText(ocrResult.rawFullText);
-      }
+      return await read(photoPath);
     } catch (e, st) {
       log.warning(_tag, 'Soru için tek kare çekilemedi', e, st);
+      return null;
     } finally {
       _isCapturingPhoto = false;
       if (photoPath != null) await _deletePhoto(photoPath);
@@ -446,6 +485,8 @@ class VisionPipelineService implements SceneData {
     await _currencyController.close();
     await _ocrController.close();
     await _moneyController.close();
+    await _barcodeController.close();
+    await _packagingController.close();
     await _fpsController.close();
     await _aiReadyController.close();
   }
