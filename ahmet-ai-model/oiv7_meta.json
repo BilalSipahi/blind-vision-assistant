@@ -1,0 +1,27 @@
+{
+  "model": "yolov8n-oiv7",
+  "imgsz": [
+    416,
+    416
+  ],
+  "num_classes": 601,
+  "critical_classes_present": [
+    "Stairs",
+    "Door",
+    "Table",
+    "Desk",
+    "Countertop",
+    "Chair",
+    "Stool",
+    "Shelf",
+    "Cabinetry",
+    "Window",
+    "Street light",
+    "Waste container",
+    "Person",
+    "Car",
+    "Bus",
+    "Bicycle",
+    "Dog"
+  ]
+}
