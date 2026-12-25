@@ -70,7 +70,7 @@ Uygulama açılınca yönetici TalkBack'i kapatır; bu süreye katılmaz. Konum 
 
 **Süre sınırı:** eşya başına 3 dakika. **Hazırlık:** Uygulama Kayıp Eşya modunda. Gözlemci yanında.
 
-Uygulama şu an yalnızca **çanta, şişe, bardak ve kutu** tanıyor; kutu tanıtımda kullanıldı. Bardak plastik olmalı. Eşyalar bel ile göğüs hizasında durur, başlangıç noktasına 1,5-3 metre uzakta ve hiçbiri tam karşıda değil.
+Uygulama internetsiz 80 çeşit eşya tanıyor. Burada herkeste aynı üç eşya kullanılır ki sonuçlar karşılaştırılabilsin; kutu tanıtımda kullanıldı. Bardak plastik olmalı. Eşyalar bel ile göğüs hizasında durur, başlangıç noktasına 1,5-3 metre uzakta ve hiçbiri tam karşıda değil.
 
 | Alt görev | Eşya | Yer | Ortam |
 |---|---|---|---|
@@ -107,17 +107,17 @@ Uygulama şu an yalnızca **çanta, şişe, bardak ve kutu** tanıyor; kutu tan�
 
 - Doğru verilecekse: 50 ve 20 TL. Eksik verilecekse: 50 ve 10 TL. Hangisi olduğu kod tablosunda.
 
-> Uygulama para üstünü hesaplamaz, yalnızca elinizdeki paranın toplamını söyler. 70 lira olması gerektiğini katılımcı bulur. Bu fark ölçümü bozmasın diye, toplamı doğru duyup çıkarmada zorlanan katılımcı için "uygulama doğru, hesap zor" diye not düşün.
+> Katılımcı kafasından hesaplayabilir ya da uygulamaya "200 verdim, tutar 130" diyebilir. Uygulama olması gereken para üstünü söyler; sonra paraları sayınca eksik mi fazla mı olduğunu bildirir. Hangi yolu seçtiğini not edin, bunu ona siz önermeyin.
 
-**2D (`G2D`): gizli mod.** Yönetici "Gizli modu aç" der, uygulamanın açıklaması birlikte dinlenir. Kulaklık **çıkarılır.** Düz 20 TL ve düz 100 TL sırayla verilir.
+**2D (`G2D`): gizli tutar.** Kulaklık **çıkarılır.** Uygulama kulaklık yokken tutarı hoparlörden söylemez, titreşimle bildirir. Yönetici önce "Titreşim kodlarını öğret" der ve kodlar birlikte bir kez dinlenir. Sonra düz 20 TL ve düz 200 TL sırayla verilir.
 
-"Şimdi tutarı kimse duymayacak, telefon titreşimle anlatacak. Bir uzun titreşimden sonraki kısa titreşimleri sayın. Bu kaç lira?"
+"Şimdi tutarı kimse duymayacak, telefon titreşimle anlatacak. Bu kaç lira?"
 
 | Banknot | 5 | 10 | 20 | 50 | 100 | 200 |
 |---|---|---|---|---|---|---|
-| Kısa titreşim | 1 | 2 | 3 | 4 | 5 | 6 |
+| Titreşim | bir kısa | iki kısa | üç kısa | bir uzun, bir kısa | bir uzun | iki uzun |
 
-Bitince "Gizli modu kapat" deyin ve kulaklığı geri takın. Birden çok paranın toplamı titreşimle verilmez, uygulama kulaklık ister.
+Bitince kulaklığı geri takın. Birden çok paranın toplamı titreşimle verilmez, uygulama kulaklık ister.
 
 - **Başarılı:** 2A'da dört, 2D'de iki paradan her biri ayrı işaretlenir. 2B ve 2C'de son cevabı doğru.
 - **Kritik hata:** uygulama yanlış bir tutar söyledi. Söyleneni ve doğrusunu yazın.
@@ -180,7 +180,7 @@ Kod: K__ &nbsp; Ad, tarih ve saat **yazılmaz**.
 | G3B | | | | | | | |
 | G3C | | | | | | | |
 
-**2A paraları:** düz 50 __ katlı 20 __ buruşuk 100 __ ters 10 __ &nbsp; **2D:** 20 __ 100 __
+**2A paraları:** düz 50 __ katlı 20 __ buruşuk 100 __ ters 10 __ &nbsp; **2D:** 20 __ 200 __
 
 **Market bilgileri** (D doğru, R güvenli ret, Y yanlış, S sorulmadı):
 
@@ -198,4 +198,4 @@ Kod: K__ &nbsp; Ad, tarih ve saat **yazılmaz**.
 - Yorgunluk belirtisi ve hangi görevde:
 - Kendi sözleri (yalnızca alıntı izni verdiyse):
 
-Gözlem ile yorumu karıştırmayın. "Bunaldı" yerine "iki kez aşağı kaydırıp susturdu" yazın.
+Gözlem ile yorumu karıştırmayın. "Bunaldı" yerine "iki kez sus dedi" yazın.

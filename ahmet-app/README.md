@@ -11,7 +11,8 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
   - **Tek Dokunma veya Sağa/Sola Kaydırma:** 5 mod arasında geçer (`Serbest Yürüyüş` → `Kayıp Eşya` → `Para ve Ödeme` → `Market` → `Hatırlatıcı`); her geçişte modun adı sesli söylenir.
   - **İki Kez Dokunma:** Aktif modun özetini okur.
   - **Üç Kez Dokunma:** Sesli onaylı fener kontrolü.
-  - **Yukarı / Aşağı Kaydırma:** Yukarı = anında *"Neredeyim?"* konum okuma; Aşağı = anında Sustur / Devam Et.
+  - **Yukarı / Aşağı Kaydırma:** Yürüyüş, Kayıp Eşya ve Hatırlatıcı'da yukarı = *"Neredeyim?"*, aşağı = Sustur / Devam Et. Para ve Market'te alt işlev değiştirir (Para: tek okuma, toplam sayma, fiş ve POS; Market: ürün tarama, tarih ve alerjen, fiyat etiketi, sepet ve liste).
+  - **Ses Kısma Tuşu:** Kısa basma = Bas-Konuş, basılı tutma = süren işi durdur ("Dur" ile aynı).
 - **İlaç Hatırlatıcı (sabah, öğle, akşam):**
   - Sesle kayıt: *"Sabah 8 ile 10 arası aspirin"*. *"İçtim"*, *"İlaçlarım neler"*, *"Sabah aspirini sil"*.
   - *"İlaçlarımı listele"*: vakit sorulur, ilaçlar numarayla okunur; ardından *"parol 9 ile 10 arası"*, *"ikinciyi sil"*, *"parolü akşama al"*. Her ilacın kendi saati olabilir.

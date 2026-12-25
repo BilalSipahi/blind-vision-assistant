@@ -133,14 +133,16 @@ Bu protokol yazılırken bulunan altı eksik giderildi:
 1. Konuşma yalnızca telefonda tanınıyor. İnternet ancak açık izinle kullanılıyor, "internetli konuşmayı kapat" ile geri alınıyor.
 2. Alerji profili, sepet, deneme kayıtları ve günlük Google yedeklemesinin dışında.
 3. Test Modu tarih yerine oturum başından beri geçen saniyeyi yazıyor.
-4. Para modunda gizli mod var (Görev 2D).
+4. Kulaklık yokken para tutarı hoparlörden söylenmiyor, titreşimle bildiriliyor (Görev 2D).
 5. Market modunun giriş cümlesi yaptığı işi anlatıyor.
 6. "Gramajı ne kadar?", "Adı ne?", "Süt var mı?", "Yiyebilir miyim?", "Tekrar ara", "Paraları say" ve "Hepsi ne kadar?" doğru yere gidiyor.
 
 **Yalnızca telefonda anlaşılacaklar, pilotta deneyin:**
 
 - [ ] Telefon Türkçeyi kendi içinde tanıyor mu? Android 11 ve altında bu özellik yok.
-- [ ] Gizli modda kısa titreşimler elde sayılabiliyor mu? Beşi altıdan ayırmak zor olabilir.
+- [ ] Titreşim kodlarındaki uzun ve kısa darbe elde ayırt ediliyor mu?
+- [ ] Yürüyüş, Kayıp Eşya, Para ve Market arasında on kez geçin: uygulama donmuyor, Yürüyüş'e dönünce engel uyarısı geri geliyor.
+- [ ] Kayıp Eşya'da merdivene yaklaşın. Bu modda merdiveni yalnızca derinlik ölçümü görür; uyarı gelmezse görev odasında merdiven olmadığından emin olun.
 - [ ] Kulaklık çıkarılınca söylenmekte olan tutar hoparlörden duyuluyor mu?
 - [ ] Kayıt klasörü kabloyla bilgisayarda görünüyor mu?
 

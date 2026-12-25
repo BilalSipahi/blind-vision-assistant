@@ -52,7 +52,10 @@ ayırt edilebilmeli.
       dinleme açılıyor; ikinci basışta, bir kez dokununca veya sessizlikte kapanıyor.
 - [ ] Sesi duyduktan 3-4 saniye sonra konuşmaya başlayınca da komut anlaşılıyor.
 - [ ] Mod değişince moda özgü kısa ses duyuluyor, mod adı gecikmeden söyleniyor.
-- [ ] Yukarı kaydırma: konum okunuyor. Aşağı kaydırma: sustur / devam.
+- [ ] Yürüyüş, Kayıp Eşya, Hatırlatıcı: yukarı kaydırma konumu okuyor, aşağı kaydırma susturuyor / açıyor.
+- [ ] Para ve Market: yukarı / aşağı kaydırma alt işlevi değiştirip adını söylüyor, mod değişmiyor.
+- [ ] Ses kısma tuşu: kısa basma (bırakınca) dinlemeyi açıyor; basılı tutma konuşmayı, aramayı veya saymayı durduruyor.
+- [ ] Hızlı kaydırıp Yürüyüş'e dönünce engel uyarıları birkaç saniye içinde yeniden başlıyor.
 - [ ] Hızlı art arda 4 kaydırma: sesler üst üste binmiyor, son modun onayı duyuluyor.
 
 ## 3. Sesli komut ile geçiş

@@ -88,8 +88,8 @@ Belirlenen [n] sorundan [n] tanesi P0, [n] tanesi P1, [n] tanesi P2 olarak sın�
 - Her katılımcı uygulamayı tek oturumda, yaklaşık 10 dakikalık tanıtımdan sonra kullandı. Uzun süreli kullanım ve öğrenme ölçülmedi.
 - Uygulamayı geliştiren ekip testi de yürüttü. Katılımcılar olumsuz görüşlerini yumuşatmış olabilir.
 - SUS-TR üniversite öğrencileriyle sınanmıştır; bu çalışmada görme engellilere sesli okunarak uygulanmıştır.
-- Testler uçak modunda yapıldığı için yerel sunucuyla çalışan akıllı tarama değerlendirilmedi. Eşya arama yalnızca çanta, şişe, bardak ve kutuyla denendi.
-- Uygulama para üstünü hesaplamaz, yalnızca toplamı söyler; Görev 2C katılımcının kendi hesabını da ölçer.
+- Testler uçak modunda yapıldığı için yerel sunucuyla çalışan akıllı tarama değerlendirilmedi. Eşya arama yalnızca çanta, şişe, bardak ve kutuyla denendi; uygulamanın tanıdığı öteki eşyalar sınanmadı.
+- Görev 2C'de katılımcı para üstünü kendisi hesaplayabildiği için sonuç, uygulamanın yanında kişinin hesabını da ölçer.
 - [Oturumlarda ortaya çıkan diğer sınırlılıklar.]
 
 ## X.6 Sonuç

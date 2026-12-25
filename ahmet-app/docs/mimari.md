@@ -1,0 +1,69 @@
+# Mimari Harita
+
+Bütünleşik şartnamedeki adların koddaki karşılıkları, girdi haritası ve duman testi. Dosyalar şartnamedeki klasör ağacına topluca taşınmadı: çalışan akışı riske atıp yalnızca adları değiştirmiş olurdu. Yeni parçalar şartnamedeki yerlerine kondu.
+
+## Ortak çekirdekler
+
+| Şartname | Kod |
+|---|---|
+| `ModeLifecycleManager` | `core/coordination/mode_lifecycle_manager.dart`; hatlar `services/vision/vision_pipeline_service.dart` sonunda |
+| `AudioHapticCoordinator` | `services/audio/audio_coordinator.dart` (ses), `services/audio/haptic_service.dart` (titreşim) |
+| `InputArbitrationRegistry` | `core/coordination/input_arbitration.dart` |
+| Paylaşılan arayüzler | `core/contracts/contracts.dart` (hepsi tek yerden dışa açılır) |
+| `Vl53l1xAdapter` | `features/lost_item/domain/distance_source.dart`; UUID'ler donanım ekibinden bekleniyor, uydurulmadı |
+| `TestMode` | `features/user_study/` |
+
+## Bellekte aynı anda tek ağır model
+
+| Mod | Model |
+|---|---|
+| Yürüyüş | BV40 (416) + MiDaS derinlik |
+| Kayıp Eşya | yolo11n COCO (640) + MiDaS derinlik; istenirse yerel VLM |
+| Para | `para_tanima`; açılamazsa eski Kotlin motoru |
+| Market | model yok: barkod okuyucu + yazı okuyucu; istenirse yerel VLM |
+| Hatırlatıcı | model yok |
+
+Şartnameden iki bilinçli ayrılık:
+- **MiDaS, Kayıp Eşya'da da açık.** Eşya ararken yürünür; kapatılırsa merdiven ve boşluk uyarısı tamamen kesilirdi.
+- **Hatırlatıcı beşinci mod olarak duruyor.** Ekip arkadaşının çalışan modu, şartnamede geçmese de silinmedi.
+
+Para ve Market'te "önümde ne var" gibi bir soru gelirse yürüyüş modeli kısa süreliğine yüklenir, son kare çözümlenir ve bırakılır.
+
+## Öncelikler
+
+| Şartname | Kod | Ne keser? |
+|---|---|---|
+| P0 acil güvenlik | `criticalObstacle` | Her konuşmayı; mikrofon dinlerken titreşim ve sonar sürer |
+| P1 kritik sonuç | `criticalResult`: eşya bulundu, alerjen, para tutarı | Acil uyarı dışında her şeyi |
+| P2 kullanıcı etkileşimi | `userInteraction` | Her konuşmayı: kullanıcı kendisi istedi |
+| P3 yönlendirme | `normalAnnouncement` | Hiçbir şeyi |
+| P4 mekansal ses | `sonar` | Hiçbir şeyi; konuşma varken susar |
+
+## Girdi haritası
+
+| Giriş | Yürüyüş, Kayıp Eşya, Hatırlatıcı | Para, Market |
+|---|---|---|
+| Bir dokunma, sola kaydırma | Sonraki mod | Sonraki mod |
+| Sağa kaydırma | Önceki mod | Önceki mod |
+| İki dokunma, ses açma tuşu | Mod özeti | Mod özeti |
+| Üç dokunma | Fener | Fener |
+| Uzun basma, ses kısma tuşu | Bas-Konuş | Bas-Konuş |
+| Ses kısma tuşunu basılı tutma | Durdur | Durdur |
+| Yukarı kaydırma | Konum | Sonraki alt işlev |
+| Aşağı kaydırma | Sustur / devam | Önceki alt işlev |
+
+Para: tek okuma → toplam sayma → fiş ve POS. Market: ürün tarama → tarih ve alerjen → fiyat etiketi → sepet ve liste.
+
+Sesli komutta önce fener, "dur", arama ve tekrar komutları; sonra gizlilik ve para; sonra market; en son mod adları ve serbest soru denenir (`core/engines/voice_command_router.dart`).
+
+## Duman testi (telefonda, 5 dakika)
+
+- [ ] Uygulama açılıyor, "Serbest yürüyüş modu" deniyor, sandalyeye yaklaşınca uyarı geliyor.
+- [ ] Beş mod arasında iki tur: her geçişte ses ve titreşim var, kamera görüntüsü donmuyor.
+- [ ] Yürüyüş'e dönünce uyarılar yeniden başlıyor.
+- [ ] Kayıp Eşya: "Kumandayı bul" ve "Kutuyu bul" ikisi de aranıyor.
+- [ ] Para: 50 TL kulaklıkla sesli, kulaklıksız "bir uzun bir kısa" titreşimle bildiriliyor.
+- [ ] Para: yukarı kaydırınca sayma, bir daha kaydırınca fiş okuma açılıyor.
+- [ ] Market: barkod okunuyor, yukarı kaydırma alt işlevi söylüyor.
+- [ ] Ekran kilitlenip açılınca ve telefon çağrısından sonra ses ve kamera geri geliyor.
+- [ ] "Dur" ve basılı tutulan ses kısma tuşu konuşmayı kesiyor.

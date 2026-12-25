@@ -383,6 +383,18 @@ void main() {
     });
   });
 
+  test('dikey kaydırma alt işlevleri: her biri ne yapılacağını söyler, soru da alt işlevi değiştirir', () async {
+    for (final t in MarketTask.values) {
+      expect(session.selectTask(t), startsWith(t.title.split(' ').first), reason: t.name);
+      expect((session.task, ui.state.aktifAltIslev), (t, t));
+    }
+    await ask('Sepetimde ne var?');
+    expect(session.task, MarketTask.cart);
+    session.exit();
+    session.enter();
+    expect(session.task, MarketTask.productScan);
+  });
+
   test('arayüz durumu seyreltilir, anons hemen iletilir', () async {
     final provider = NotifierProvider<MarketController, MarketUiState>(
       () => MarketController(throttle: const Duration(milliseconds: 40)),
