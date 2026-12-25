@@ -817,8 +817,9 @@ class DecisionEngine {
     if (label == 'kırmızı yaya ışığı') {
       return 'Yaya ışığı kırmızı, bekle!';
     }
+    // Yeşilde geçiş izni verilmez: model yanılabilir, dönen araç olabilir.
     if (label == 'yeşil yaya ışığı') {
-      return 'Yaya ışığı yeşil, geçebilirsin.';
+      return 'Yaya ışığı yeşil görünüyor. Geçmeden önce trafiği dinle.';
     }
 
     // Araç trafik ışığı rengi (araç yeşilinde kör kullanıcıyı yola sokmamak için açıkça "araç ışığı" der)

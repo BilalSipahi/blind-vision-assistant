@@ -677,7 +677,7 @@ void main() {
       expect(redPedAlert.shouldVibrate, isTrue);
       expect(redPedAlert.spokenMessage, 'Yaya ışığı kırmızı, bekle!');
 
-      // 3) Yeşil yaya ışığı açıkça "geçebilirsin" der!
+      // 3) Yeşil yaya ışığı görüleni söyler, geçiş izni vermez.
       final greenPed = DetectionResult.fromCenter(
         label: 'yaya_yesil',
         confidence: 0.68,
@@ -692,7 +692,7 @@ void main() {
       );
       expect(greenPedAlert, isNotNull);
       expect(greenPedAlert!.urgency, AlertUrgency.high);
-      expect(greenPedAlert.spokenMessage, 'Yaya ışığı yeşil, geçebilirsin.');
+      expect(greenPedAlert.spokenMessage, 'Yaya ışığı yeşil görünüyor. Geçmeden önce trafiği dinle.');
 
       // 4) Araç yeşil ışığı yaya ışığıyla karıştırılmaz ("araç ışığı yeşil")
       final vehicleGreen = engine.evaluate(
