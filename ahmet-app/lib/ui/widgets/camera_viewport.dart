@@ -55,8 +55,9 @@ class CameraViewport extends StatelessWidget {
       hint: screenReader
           ? 'İki kez dokun: mod özeti. İki kez dokunup basılı tut: sesli komut. '
                 'Mod değiştirmek, konum, sustur ve fener için eylemler menüsünü kullan.'
-          : 'Sesli komut için uzun bas, mod özeti için iki kez dokun, '
-                'mod değiştirmek için yana kaydır, fener için üç kez dokun, '
+          : 'Mod değiştirmek için bir kez dokun veya yana kaydır, '
+                'mod özeti için iki kez dokun, fener için üç kez dokun, '
+                'sesli komut için uzun bas, '
                 'konum için yukarı, susturmak için aşağı kaydır.',
       onTap: onModeSummary,
       onLongPress: onLongPress,

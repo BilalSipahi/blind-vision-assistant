@@ -28,7 +28,7 @@ class HomeUiState {
   });
 
   static const String readyBanner =
-      'Serbest Yürüyüş hazır. Mod için sağa veya sola kaydır, soru için uzun bas.';
+      'Serbest Yürüyüş hazır. Mod için bir kez dokun veya yana kaydır, soru için uzun bas.';
 
   final String statusBanner;
   final String lastTranscript;

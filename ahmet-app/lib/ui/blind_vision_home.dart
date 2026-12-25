@@ -53,8 +53,8 @@ import 'widgets/top_hud.dart';
 ///
 /// Etkileşim Kuralları (Eyes-Free / TalkBack Uyumlu):
 /// - Açılır açılmaz HD arka kamera + Letterbox YOLOv8n + Tek Ses Hakemi + GPS aktif olur.
-/// - Ekrana İKİ KEZ DOKUNMA (Çift Dokunma): Mod değiştirir (Nesne -> Metin/İlaç OCR -> TL Para).
-///   Tek dokunma yanlışlıkla mod değiştirmez.
+/// - Kamera ekranına TEK DOKUNMA: Sıradaki moda geçer ve modun adını söyler.
+/// - İKİ KEZ DOKUNMA: Aktif modun özetini okur. ÜÇ KEZ DOKUNMA: Fener.
 /// - Ekrana UZUN BASMA veya SES KISMA / KULAKLIK TUŞU: Bas-Konuş Türkçe asistanı açar.
 /// - Üst çubuktan Harita (GPS + Google Maps yürüme rotası) ve Bağlantı (3B Ses/USB/BT) açılır.
 class BlindVisionHome extends ConsumerStatefulWidget {
@@ -174,7 +174,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   AppMode get _mode => ref.read(appModeProvider);
   DateTime? _awaitingTorchConsentUntil;
 
-  // 1 / 2 / 3 dokunma ayrıştırıcısı (çift dokunma = mod, üçlü dokunma = fener onayı)
+  // 1 / 2 / 3 dokunma ayrıştırıcısı (tek = sıradaki mod, çift = özet, üçlü = fener onayı)
   int _pendingTapCount = 0;
   Timer? _tapDecisionTimer;
 
@@ -331,7 +331,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     final greeting = StringBuffer('BlindVision hazır. ');
     if (!_cameraUnavailable) {
       greeting.write(
-        '${_mode.spokenAnnouncement} Mod değiştirmek için sağa veya sola kaydır. '
+        '${_mode.spokenAnnouncement} Mod değiştirmek için ekrana bir kez dokun veya yana kaydır. '
         'Konuşmak için ekrana uzun bas veya ses kısma tuşuna bas. Yardım için yardım de.',
       );
     } else if (cameraFailure != null) {
@@ -671,7 +671,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   }
 
   /// 1 / 2 / 3 dokunma ayrıştırıcısı:
-  /// - 1 dokunma: Düşme bulucu aktifse durdurur; normalde yanlışlıkla mod DEĞİŞTİRMEZ.
+  /// - 1 dokunma: Düşme bulucu aktifse yalnızca onu durdurur; değilse sıradaki
+  ///   moda geçer ve yeni modu sesli söyler.
   /// - 2 dokunma: Aktif modun kısa özetini okur (Yürüyüşte detaylı çevre tarifi).
   /// - 3 dokunma: Fener onayı sorar veya feneri açar/kapatır (#3).
   void _handleScreenTap() {
@@ -694,7 +695,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _tapDecisionTimer = Timer(const Duration(milliseconds: 280), () {
       final taps = _pendingTapCount;
       _pendingTapCount = 0;
-      if (taps == 2) {
+      if (!mounted) return;
+      if (taps == 1) {
+        unawaited(_cycleMode());
+      } else if (taps == 2) {
         unawaited(_speakActiveModeSummary());
       }
     });
@@ -785,7 +789,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
   }
 
-  /// SAĞA/SOLA KAYDIRMA ile 4 mod arasında döngüsel geçer.
+  /// Tek dokunma veya sağa/sola kaydırma ile 4 mod arasında döngüsel geçer.
   Future<void> _cycleMode({bool reverse = false}) async {
     await _switchToMode(reverse ? _mode.previous : _mode.next);
   }

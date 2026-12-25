@@ -83,17 +83,28 @@ void main() {
       expect(find.text('DİNLENİYOR...'), findsOneWidget);
     });
 
-    testWidgets('tek dokunma modu değiştirmez; 2 dokunma aktif modun özetini okur; kaydırma 4 modu döndürür; 3 dokunma fener onayı ister',
+    testWidgets('tek dokunma sıradaki moda geçip adını söyler; 2 dokunma aktif modun özetini okur; kaydırma 4 modu döndürür; 3 dokunma fener onayı ister',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         const BlindVisionApp(autoStartPlatformServices: false),
       );
       final surface = find.byKey(const Key('eyes_free_surface'));
 
-      // Tek dokunma -> yanlışlıkla mod DEĞİŞMEMELİ
-      await tester.tapAt(const Offset(200, 300));
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Serbest Yürüyüş'), findsOneWidget);
+      // Tek dokunma -> sıradaki mod; söylenen mod duyurusu durum metnine de yazılır
+      for (final expected in <AppMode>[
+        AppMode.lostItem,
+        AppMode.money,
+        AppMode.market,
+        AppMode.freeWalk,
+      ]) {
+        await tester.tapAt(const Offset(200, 300));
+        // Çift/üçlü dokunma olabileceği için pencere dolmadan geçmez.
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text(expected.spokenAnnouncement), findsNothing);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text(expected.title), findsWidgets, reason: expected.title);
+        expect(find.text(expected.spokenAnnouncement), findsOneWidget);
+      }
 
       // 2 dokunma -> mod DEĞİŞMEZ, aktif modun (Kayıp Eşya) özeti okunur
       await tester.tap(find.byKey(const Key('mode_tab_lostItem')));
@@ -139,6 +150,11 @@ void main() {
       }
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.textContaining('Fener açıldı'), findsOneWidget);
+
+      // Üçlü dokunmalar modu değiştirmedi.
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Market'), findsWidgets);
+      expect(find.text(AppMode.freeWalk.title), findsNothing);
     });
 
     testWidgets('tam ekranda uzun basma dinlemeyi açar; yukarı kaydırma konum, aşağı kaydırma susturma yapar',

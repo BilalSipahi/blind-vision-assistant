@@ -37,13 +37,15 @@ ayırt edilebilmeli.
 - [ ] Bildirim çubuğunda "BlindVision sesli rehberlik açık" görünüyor (Android 13+:
       bildirim izni verildiyse).
 
-## 2. Kaydırma ile geçiş (TalkBack kapalı)
+## 2. Dokunma ve kaydırma ile geçiş (TalkBack kapalı)
 
+- [ ] Kamera ekranına bir kez dokunma: sonraki mod (0 → 1 → 2 → 3 → 0); titreşim ve
+      modun adı geliyor.
 - [ ] Sola kaydırma: sonraki mod (0 → 1 → 2 → 3 → 0). Her geçişte tablodaki titreşim
       ve sesli onay geliyor.
 - [ ] Sağa kaydırma: önceki mod (0 → 3 → 2 → 1 → 0).
 - [ ] Yavaş/kısa kaydırma mod değiştirmiyor (yanlışlıkla geçiş yok).
-- [ ] İki kez dokunma: aktif modun kısa özeti okunuyor.
+- [ ] İki kez dokunma: aktif modun kısa özeti okunuyor, mod değişmiyor.
 - [ ] Üç kez dokunma: fener soruluyor / açılıyor / kapanıyor.
 - [ ] Uzun basma: dinleme açılıyor; ikinci basışta veya sessizlikte kapanıyor.
 - [ ] Yukarı kaydırma: konum okunuyor. Aşağı kaydırma: sustur / devam.

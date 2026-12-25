@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Uygulamanın 4 ana modu. Sağa/sola kaydırma, alt sekmeler veya sesli komutla
+/// Uygulamanın 4 ana modu. Tek dokunma, kaydırma, alt sekmeler veya sesli komutla
 /// geçilir; sıra (0–3) kaydırma döngüsünü ve titreşim darbe sayısını belirler.
 ///
 /// Eski modlardan eşleme: Nesne + Detaylı Tarif → [freeWalk],

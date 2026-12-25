@@ -82,7 +82,7 @@ class VoiceCommandRouter {
       'Yürüyüş modu, kayıp eşya modu, para modu, market modu veya hangi moddayım. '
       'Çantamı bul, mavi kupa nerede, ne arayabiliyorum, tekrar et, aramayı durdur, aramaya devam et, '
       'etrafımda neler var, feneri aç veya sus. '
-      'Sağa veya sola kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
+      'Ekrana bir kez dokunarak veya yana kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
       'yukarı kaydırarak konumunu dinle, aşağı kaydırarak sustur.';
 
   static ParsedVoiceCommand parse(

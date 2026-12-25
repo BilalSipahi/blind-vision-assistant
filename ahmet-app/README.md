@@ -8,7 +8,8 @@ Görme engelli bireyler için **PC'siz, tamamen telefon üzerinde** çalışan; 
   - Ana ekranda görme engelli kullanıcının arayıp basması gereken hiçbir küçük buton, harita menüsü, metin kutusu veya ayar anahtarı yoktur; **ekranın tamamı tek etkileşim yüzeyidir**.
   - **Uzun Basma (ekranın herhangi bir yeri) / Ses Kısma Tuşu / Kulaklık Tuşu:** Merkezi Türkçe **Sesli Komut Motorunu (`VoiceCommandRouter`)** açar (*"Neredeyim?"*, *"En yakın eczaneye götür"*, *"Beni Taksim'e götür"*, *"Sensöre bağlan"*, *"Bağlantı durumu"*, *"Ses testi yap"*, *"Detaylı anlat"*, *"Feneri aç"*, *"Sus"*, *"Yardım"*).
   - **Ses Açma Tuşu:** Tek basışta *"Etrafımda ne var?"* çevrimdışı çevre özetini okur.
-  - **İki Kez Dokunma veya Sağa/Sola Kaydırma:** 4 çevrimdışı mod arasında geçer (`Nesne ve Engel Tespiti` → `Detaylı Çevre Tarifi` → `Metin ve İlaç Okuma` → `TL Para Tanıma`). Tek dokunma yanlışlıkla mod değiştirmez.
+  - **Tek Dokunma veya Sağa/Sola Kaydırma:** 4 mod arasında geçer (`Serbest Yürüyüş` → `Kayıp Eşya` → `Para ve Ödeme` → `Market`); her geçişte modun adı sesli söylenir.
+  - **İki Kez Dokunma:** Aktif modun özetini okur.
   - **Üç Kez Dokunma:** Sesli onaylı fener kontrolü.
   - **Yukarı / Aşağı Kaydırma:** Yukarı = anında *"Neredeyim?"* konum okuma; Aşağı = anında Sustur / Devam Et.
 - **Sıfır Ayarlı Otomatik ESP32 Bağlantısı:**
