@@ -51,7 +51,11 @@ enum Denomination {
   Denomination? get partner => dangerousPartner[this];
 
   static Denomination? fromLabel(String raw) {
-    final l = raw.trim().toLowerCase();
+    var l = raw.trim().toLowerCase();
+    // Eski banknot modelinin etiketleri: "banknote_50lira".
+    if (l.startsWith('banknote_') && l.endsWith('lira')) {
+      l = l.substring(0, l.length - 4);
+    }
     for (final d in values) {
       if (d.label == l) return d;
     }

@@ -106,8 +106,7 @@ void main() {
       final engine = CurrencyVisionEngine();
       final t0 = DateTime(2026, 12, 14, 14, 0, 0);
 
-      final res = engine.evaluate(
-        detections: <DetectionResult>[
+      final detections = <DetectionResult>[
           DetectionResult.fromCenter(
             label: 'banknote_100lira',
             confidence: 0.92,
@@ -140,8 +139,11 @@ void main() {
             w: 0.12,
             h: 0.12,
           ),
-        ],
-        now: t0,
+        ];
+      expect(engine.evaluate(detections: detections, now: t0).shouldSpeak, isFalse);
+      final res = engine.evaluate(
+        detections: detections,
+        now: t0.add(const Duration(milliseconds: 300)),
       );
 
       expect(res.totalKurus, 10250);
@@ -268,8 +270,7 @@ void main() {
       final engine = CurrencyVisionEngine();
       final t0 = DateTime(2026, 12, 14, 18, 0, 0);
 
-      final res = engine.evaluate(
-        detections: <DetectionResult>[
+      final detections = <DetectionResult>[
           DetectionResult.fromCenter(
             label: 'banknote_50',
             confidence: 0.94,
@@ -302,8 +303,11 @@ void main() {
             w: 0.14,
             h: 0.14,
           ),
-        ],
-        now: t0,
+        ];
+      expect(engine.evaluate(detections: detections, now: t0).shouldSpeak, isFalse);
+      final res = engine.evaluate(
+        detections: detections,
+        now: t0.add(const Duration(milliseconds: 300)),
       );
 
       expect(res.totalKurus, 5650);
@@ -325,6 +329,90 @@ void main() {
         ),
         '200 TL %96',
       );
+    });
+  });
+
+  group('CurrencyVisionEngine banknot güvenlik kuralı', () {
+    DetectionResult det(String label, double conf, {double cx = 0.5, double w = 0.4}) =>
+        DetectionResult.fromCenter(label: label, confidence: conf, cx: cx, cy: 0.5, w: w, h: 0.25);
+    final t0 = DateTime(2026, 12, 25, 10);
+
+    /// Aynı kareyi [frames] kez, 300 ms arayla verir.
+    List<CurrencyEvaluation> feed(CurrencyVisionEngine engine, List<DetectionResult> d, {int frames = 2}) => [
+          for (var i = 0; i < frames; i++)
+            engine.evaluate(detections: d, now: t0.add(Duration(milliseconds: 300 * i))),
+        ];
+
+    test('güvenli banknot tek karede söylenmez, ikinci karede söylenir', () {
+      final r = feed(CurrencyVisionEngine(), [det('banknote_50', 0.97)]);
+      expect(r.first.shouldSpeak, isFalse);
+      expect(r.first.safeText, CurrencyEvaluation.verifyingText);
+      expect(r.last.shouldSpeak, isTrue);
+      expect(r.last.safeText, '50 Türk Lirası banknot.');
+    });
+
+    test('0,85 altı banknotta tutar hiçbir karede söylenmez ve yazılmaz', () {
+      for (final conf in [0.45, 0.72, 0.84]) {
+        for (final e in feed(CurrencyVisionEngine(), [det('banknote_200', conf)], frames: 6)) {
+          expect(e.isBlocked, isTrue);
+          expect(e.shouldSpeak, isFalse);
+          expect(e.totalKurus, 0);
+          expect(e.safeText, isNot(contains('200')));
+        }
+      }
+    });
+
+    test('birden fazla banknot ve çelişkide tutar yerine yönlendirme söylenir', () {
+      final multi = feed(CurrencyVisionEngine(), [
+        det('banknote_100', 0.95, cx: 0.22),
+        det('banknote_50', 0.95, cx: 0.78),
+      ]).last;
+      expect(multi.shouldSpeak, isTrue);
+      expect(multi.summaryText, 'Birden fazla banknot görüyorum. Tek tek göster.');
+
+      final clash = feed(CurrencyVisionEngine(), [
+        det('banknote_20', 0.95),
+        det('banknote_200', 0.60, cx: 0.52),
+      ]).last;
+      expect(clash.shouldSpeak, isTrue);
+      expect(clash.summaryText, 'Banknottan emin olamadım. Çevirip tekrar göster.');
+    });
+
+    test('zayıf ikinci aday toplama eklenmez', () {
+      final r = feed(CurrencyVisionEngine(), [
+        det('banknote_100', 0.95, cx: 0.22),
+        det('banknote_5', 0.46, cx: 0.78),
+      ]).last;
+      expect(r.totalKurus, 10000);
+      expect(r.summaryText, '100 Türk Lirası banknot.');
+    });
+
+    test('reddedilen banknot varken madeni para toplamı da söylenmez', () {
+      final r = feed(CurrencyVisionEngine(), [
+        det('banknote_10', 0.60, cx: 0.25),
+        det('coin_100', 0.95, cx: 0.80, w: 0.14),
+      ]).last;
+      expect(r.isBlocked, isTrue);
+      expect(r.shouldSpeak, isFalse);
+      expect(r.totalKurus, 0);
+    });
+
+    test('kareler arasında kupür değişirse sayaç baştan başlar', () {
+      final engine = CurrencyVisionEngine();
+      final labels = ['banknote_5', 'banknote_50', 'banknote_5', 'banknote_50'];
+      for (var i = 0; i < labels.length; i++) {
+        final e = engine.evaluate(
+          detections: [det(labels[i], 0.95)],
+          now: t0.add(Duration(milliseconds: 300 * i)),
+        );
+        expect(e.shouldSpeak, isFalse);
+      }
+    });
+
+    test('yalnızca madeni para eskisi gibi: yüksek güvende tek kare yeter', () {
+      final r = feed(CurrencyVisionEngine(), [det('coin_100', 0.88, w: 0.14)], frames: 1).single;
+      expect(r.shouldSpeak, isTrue);
+      expect(r.safeText, '1 Türk Lirası madeni para.');
     });
   });
 }

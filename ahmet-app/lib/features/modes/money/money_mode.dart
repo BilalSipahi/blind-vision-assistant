@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../../core/engines/currency_parser.dart';
 import '../../../core/models/app_mode.dart';
 import '../../../core/models/detection_result.dart';
 import '../../../services/audio/audio_coordinator.dart';
@@ -8,6 +9,9 @@ import '../../../services/vision/ocr_vision_service.dart';
 import '../mode_controller.dart';
 
 /// Para ve Ödeme: madeni para + banknot modelleri, OCR ile tamamlanır.
+///
+/// Doğrulanmamış banknot tutarı ne söylenir ne ekrana yazılır ("tekrar et"
+/// ekrandaki yazıyı okur); kural [CurrencyVisionEngine] içindedir.
 class MoneyMode extends ModeController {
   MoneyMode(super.services, super.host);
 
@@ -18,6 +22,10 @@ class MoneyMode extends ModeController {
   static const Duration scanningBannerDelay = Duration(milliseconds: 2200);
 
   DateTime _lastVisionHitAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Son karenin sonucu. Özet bunu okur; aynı kareyi yeniden değerlendirmek
+  /// onu ikinci kare sayıp tutarı erken doğrulardı.
+  CurrencyEvaluation? _lastEvaluation;
 
   @override
   AppMode get mode => AppMode.money;
@@ -33,12 +41,14 @@ class MoneyMode extends ModeController {
       now: now,
       speechChannelBusy: services.audio.isSpeechBusy,
     );
+    _lastEvaluation = eval;
+    // Reddedilen banknot da sayılır: OCR, kuralın söylemediği tutarı söylemesin.
     if (eval.items.isNotEmpty) _lastVisionHitAt = now;
 
     host.showDetections(eval.items.map((e) => e.detection).toList());
     host.showAlert(null);
     if (eval.items.isNotEmpty) {
-      host.showStatus(eval.summaryText);
+      host.showStatus(eval.safeText);
     } else if (!host.isListening &&
         !host.isDropBeaconActive &&
         now.difference(_lastVisionHitAt) >= scanningBannerDelay) {
@@ -72,13 +82,13 @@ class MoneyMode extends ModeController {
   }
 
   @override
+  void onExit() => _lastEvaluation = null;
+
+  @override
   String buildSummary() {
-    final eval = services.currencyEngine.evaluate(
-      detections: services.scene.latestDetections,
-      ocrRawText: services.scene.latestOcrRawText,
-    );
-    return eval.items.isNotEmpty
-        ? eval.summaryText
+    final eval = _lastEvaluation;
+    return eval != null && eval.items.isNotEmpty
+        ? eval.safeText
         : 'Kamera önünde henüz Türk lirası algılanmadı. Paraları kameraya yaklaştır.';
   }
 }

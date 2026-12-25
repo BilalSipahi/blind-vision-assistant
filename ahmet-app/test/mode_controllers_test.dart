@@ -92,6 +92,9 @@ class _CountingHaptics extends HapticService {
 
   @override
   Future<void> triggerSearchPulse() async => searchPulses++;
+
+  @override
+  Future<void> triggerModeSwitch() async {}
 }
 
 class _Harness {
@@ -313,6 +316,41 @@ void main() {
       await _flush();
       expect(h.host.statuses.last, 'Para: 100 Türk lirası');
       expect(h.spoken, <String>['100 Türk lirası']);
+    });
+
+    DetectionResult note(String label, double conf) =>
+        DetectionResult.fromCenter(label: label, confidence: conf, cx: 0.5, cy: 0.5, w: 0.4, h: 0.25);
+
+    test('emin olunmayan banknotta tutar hiçbir yoldan çıkmaz (ses, ekran, özet, OCR)', () async {
+      final h = _Harness();
+      final money = h.registry.money;
+      final t0 = DateTime(2026, 12, 25, 10);
+      for (var i = 0; i < 4; i++) {
+        money.onCurrencyDetections([note('banknote_50', 0.80)], t0.add(Duration(milliseconds: 300 * i)));
+      }
+      money.onOcrResult(
+        const OcrScanResult(rawFullText: '50 TL', currencyText: '50 Türk Lirası'),
+        t0.add(const Duration(seconds: 2)),
+      );
+      await _flush();
+      expect(h.spoken, isEmpty);
+      expect(h.host.statuses.join(' '), isNot(contains('50')));
+      expect(money.buildSummary(), 'Banknotu net göremiyorum. Düz tutup kameraya yaklaştır.');
+    });
+
+    test('özet, tek karede görülen banknotu doğrulanmış saymaz', () async {
+      final h = _Harness();
+      final money = h.registry.money;
+      final t0 = DateTime(2026, 12, 25, 10);
+      money.onCurrencyDetections([note('banknote_50', 0.95)], t0);
+      expect(money.buildSummary(), CurrencyEvaluation.verifyingText);
+      expect(money.buildSummary(), CurrencyEvaluation.verifyingText);
+      money.onCurrencyDetections([note('banknote_50', 0.95)], t0.add(const Duration(milliseconds: 300)));
+      expect(money.buildSummary(), '50 Türk Lirası banknot.');
+      await _flush();
+      expect(h.spoken, <String>['50 Türk Lirası banknot.']);
+      money.onExit();
+      expect(money.buildSummary(), startsWith('Kamera önünde henüz'));
     });
   });
 

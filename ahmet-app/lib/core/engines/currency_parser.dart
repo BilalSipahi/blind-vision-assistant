@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../../features/money/domain/banknote_decision.dart';
 import '../models/detection_result.dart';
 
 /// Tek bir tespit edilen Türk Lirası madeni parası veya banknotu.
@@ -30,12 +31,35 @@ class CurrencyEvaluation {
     required this.totalKurus,
     required this.summaryText,
     required this.shouldSpeak,
+    this.isConfirmed = false,
+    this.banknoteOutcome = DecisionOutcome.none,
   });
 
+  /// Kutuları çizilecek paralar. [isBlocked] iken de doludur.
   final List<CurrencyItem> items;
+
+  /// Söylenebilir toplam; [isBlocked] iken 0.
   final int totalKurus;
+
+  /// Tutar cümlesi; [isBlocked] iken tutar içermeyen yönlendirme.
   final String summaryText;
   final bool shouldSpeak;
+
+  /// Aynı sonuç yeterince karede görüldü mü? Tutar bundan önce gösterilmez.
+  final bool isConfirmed;
+
+  /// Banknotlar için güvenlik kuralının ([BanknoteDecider]) sonucu.
+  final DecisionOutcome banknoteOutcome;
+
+  /// Banknot görünüyor ama kural tutarın söylenmesine izin vermiyor.
+  bool get isBlocked =>
+      banknoteOutcome != DecisionOutcome.none &&
+      banknoteOutcome != DecisionOutcome.accepted;
+
+  static const String verifyingText = 'Para doğrulanıyor, telefonu sabit tut.';
+
+  /// Ekranda ve özette kullanılacak, doğrulanmamış tutar içermeyen metin.
+  String get safeText => isBlocked || isConfirmed ? summaryText : verifyingText;
 
   bool get isEmpty => items.isEmpty;
 }
@@ -139,16 +163,25 @@ class CurrencyParser {
 /// Çift YOLO (`tr_coins_yolov8_640.tflite` + `tr_banknotes_yolov8.tflite`) +
 /// akıllı 5 TL madeni para ayrıştırıcısı + banknot içi sahte madeni para filtresi +
 /// 2-kare kararlılık ve Türkçe toplam tutar seslendirme motoru.
+///
+/// Banknot tutarı yalnızca [BanknoteDecider] kabul ederse ve iki kare üst üste
+/// aynı sonuç çıkarsa söylenir. Kabul edilmeyen banknot varken madeni para
+/// toplamı da söylenmez, çünkü toplam eksik olurdu.
 class CurrencyVisionEngine {
   CurrencyVisionEngine({
     this.repeatCooldown = const Duration(milliseconds: 3800),
     this.immediateConfidence = 0.72,
     this.stabilityWindow = const Duration(milliseconds: 1600),
+    this.banknoteDecider = const BanknoteDecider(),
   });
 
   final Duration repeatCooldown;
+
+  /// Bu güvenin üstünde yalnızca madeni para olan kare tek başına yeter.
+  /// Banknot varsa kullanılmaz; banknot her zaman iki kare ister.
   final double immediateConfidence;
   final Duration stabilityWindow;
+  final BanknoteDecider banknoteDecider;
 
   String? _pendingSignature;
   int _pendingFrames = 0;
@@ -266,6 +299,27 @@ class CurrencyVisionEngine {
       ocrRawText: ocrRawText,
     );
 
+    // 3. Banknot güvenlik kuralı: emin değilsek tutar söylenmez.
+    if (parsedBanknotes.isNotEmpty) {
+      final decision = banknoteDecider.decide(
+        parsedBanknotes.map((e) => e.detection).toList(),
+      );
+      if (!decision.isAccepted) {
+        return _blocked(
+          // Tanınmayan bir banknot etiketi de reddedilir, sessizce geçmez.
+          outcome: decision.outcome == DecisionOutcome.none
+              ? DecisionOutcome.lowConfidence
+              : decision.outcome,
+          items: <CurrencyItem>[...parsedBanknotes, ...refinedCoins],
+          now: currentTime,
+          speechChannelBusy: speechChannelBusy,
+        );
+      }
+      // Kabul edilen tek banknot sayılır; zayıf ikinci adaylar toplama girmez.
+      final accepted = decision.best!.detection;
+      parsedBanknotes.removeWhere((e) => !identical(e.detection, accepted));
+    }
+
     final allItems = <CurrencyItem>[...parsedBanknotes, ...refinedCoins]
       ..sort((a, b) => b.valueKurus.compareTo(a.valueKurus));
 
@@ -285,39 +339,84 @@ class CurrencyVisionEngine {
     final signature = _buildSignature(allItems);
     final summary = _buildSpokenSummary(allItems, totalKurus);
 
-    // 3. 2-kare titreme önleme (yüksek güvenli tek para anında geçer)
-    if (_pendingSignature == signature &&
-        currentTime.difference(_pendingAt) <= stabilityWindow) {
-      _pendingFrames++;
-    } else {
-      _pendingSignature = signature;
-      _pendingFrames = 1;
-    }
-    _pendingAt = currentTime;
+    // 4. 2-kare titreme önleme (yüksek güvenli madeni para anında geçer,
+    //    banknot her zaman iki kare bekler)
+    _countFrame(signature, currentTime);
 
     final minConf = allItems
         .map((e) => e.detection.confidence)
         .reduce((a, b) => math.min(a, b));
-    final isConfirmed = _pendingFrames >= 2 || minConf >= immediateConfidence;
-
-    final isSameAsLast = _lastSpokenSignature == signature;
-    final cooldownPassed =
-        currentTime.difference(_lastSpokenAt) >= repeatCooldown;
+    final isConfirmed = _pendingFrames >= 2 ||
+        (parsedBanknotes.isEmpty && minConf >= immediateConfidence);
     final shouldSpeak = !speechChannelBusy &&
         isConfirmed &&
-        (!isSameAsLast || cooldownPassed);
-
-    if (shouldSpeak) {
-      _lastSpokenSignature = signature;
-      _lastSpokenAt = currentTime;
-    }
+        _claimSpeech(signature, currentTime);
 
     return CurrencyEvaluation(
       items: allItems,
       totalKurus: totalKurus,
       summaryText: summary,
       shouldSpeak: shouldSpeak,
+      isConfirmed: isConfirmed,
+      banknoteOutcome: parsedBanknotes.isEmpty
+          ? DecisionOutcome.none
+          : DecisionOutcome.accepted,
     );
+  }
+
+  /// Reddedilen banknot: tutar yerine yönlendirme. Çoklu ve çelişkili
+  /// banknotta iki kare sonra söylenir; düşük güvende yalnızca ekrana yazılır
+  /// ve istenince (çift dokunma) okunur, sürekli konuşup yormaz.
+  CurrencyEvaluation _blocked({
+    required DecisionOutcome outcome,
+    required List<CurrencyItem> items,
+    required DateTime now,
+    required bool speechChannelBusy,
+  }) {
+    final signature = 'red:${outcome.code}';
+    _countFrame(signature, now);
+    final isConfirmed = _pendingFrames >= 2;
+    final shouldSpeak = outcome != DecisionOutcome.lowConfidence &&
+        !speechChannelBusy &&
+        isConfirmed &&
+        _claimSpeech(signature, now);
+    return CurrencyEvaluation(
+      items: items,
+      totalKurus: 0,
+      summaryText: switch (outcome) {
+        DecisionOutcome.multiple =>
+          'Birden fazla banknot görüyorum. Tek tek göster.',
+        DecisionOutcome.conflicting =>
+          'Banknottan emin olamadım. Çevirip tekrar göster.',
+        _ => 'Banknotu net göremiyorum. Düz tutup kameraya yaklaştır.',
+      },
+      shouldSpeak: shouldSpeak,
+      isConfirmed: isConfirmed,
+      banknoteOutcome: outcome,
+    );
+  }
+
+  /// Aynı sonucun art arda kaç karede görüldüğünü sayar.
+  void _countFrame(String signature, DateTime now) {
+    if (_pendingSignature == signature &&
+        now.difference(_pendingAt) <= stabilityWindow) {
+      _pendingFrames++;
+    } else {
+      _pendingSignature = signature;
+      _pendingFrames = 1;
+    }
+    _pendingAt = now;
+  }
+
+  /// Aynı cümle [repeatCooldown] dolmadan tekrarlanmaz; söylenecekse kaydeder.
+  bool _claimSpeech(String signature, DateTime now) {
+    if (_lastSpokenSignature == signature &&
+        now.difference(_lastSpokenAt) < repeatCooldown) {
+      return false;
+    }
+    _lastSpokenSignature = signature;
+    _lastSpokenAt = now;
+    return true;
   }
 
   void reset() {
