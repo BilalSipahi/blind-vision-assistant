@@ -30,6 +30,34 @@ void main() {
   });
 
   group('CurrencyParser (Türk Lirası Banknot Tanıma)', () {
+    test('fiyatı tarih sanmaz, karışık sırada en ileri tarihi seçer', () {
+      expect(TextCleaner.extractExpirationDate('SÜT 1L 12.50 TL'), isNull);
+      expect(TextCleaner.extractExpirationDate('Fiyat 10.30'), isNull);
+      expect(TextCleaner.extractExpirationDate('05/28'), '05/28');
+      expect(
+        TextCleaner.extractExpirationDate('01.03.2029 01.03.2025'),
+        '01.03.2029',
+      );
+    });
+
+    test('etiketsiz tarihte kesin konuşmaz, geçmiş tarihte uyarır', () {
+      final now = DateTime(2026, 12, 25);
+      expect(
+        TextCleaner.describeExpiration('SKT: 12.2026', now: now),
+        'Son kullanma tarihi 12.2026.',
+      );
+      expect(
+        TextCleaner.describeExpiration('SKT: 11.2026', now: now),
+        'Son kullanma tarihi 11.2026. Dikkat, bu tarih geçmiş.',
+      );
+      expect(
+        TextCleaner.describeExpiration('01.03.2029', now: now),
+        contains('son kullanma tarihi olabilir'),
+      );
+      expect(TextCleaner.describeExpiration('Süt', now: now), isNull);
+      expect(TextCleaner.lastValidDay('45.13.2027'), isNull);
+    });
+
     test('bağlamlı banknot metninden kupürü doğru tanır (200 vs 20 karışmaz)', () {
       expect(
         CurrencyParser.parseFromText('TÜRKİYE CUMHURİYET MERKEZ BANKASI 200 TÜRK LİRASI'),

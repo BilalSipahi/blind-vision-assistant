@@ -59,6 +59,8 @@ class YoloService {
         },
       );
       _isInitialized = ok ?? false;
+      // Yeniden yüklemede yarım kalmış bir çıkarım kilidi asılı kalmasın.
+      if (_isInitialized) _isBusy = false;
       return _isInitialized;
     } catch (e, st) {
       log.warning('YOLO', 'initialize başarısız', e, st);
@@ -84,9 +86,11 @@ class YoloService {
       _lastInferenceAt = now;
       try {
         final detections = await detectJpeg(frame.jpegBytes!);
+        // Hata "engel yok" sayılmaz: sonuç üretilmez, nöbetçi bunu fark eder.
+        if (detections == null) return null;
         return FrameAnalysisResult(
           detections: detections,
-          depthSummary: DepthZoneSummary.fromMap(null),
+          depthSummary: DepthZoneSummary.unavailable,
         );
       } finally {
         _isBusy = false;
@@ -122,9 +126,10 @@ class YoloService {
     }
   }
 
-  /// Tek kare JPEG görüntüsü üzerinde (ör. Bas-Konuş anlık sorgusu) YOLO çalıştırır.
-  Future<List<DetectionResult>> detectJpeg(Uint8List jpegBytes) async {
-    if (!_isInitialized) return const <DetectionResult>[];
+  /// Tek kare JPEG görüntüsü (ESP32-CAM) üzerinde YOLO çalıştırır.
+  /// Analiz yapılamadıysa `null` döner (boş liste = "nesne yok").
+  Future<List<DetectionResult>?> detectJpeg(Uint8List jpegBytes) async {
+    if (!_isInitialized) return null;
     try {
       final raw = await _channel.invokeMethod<List<dynamic>>(
         'detectJpeg',
@@ -133,7 +138,7 @@ class YoloService {
       return YoloPostProcessor.parseNativePayload(raw);
     } catch (e, st) {
       log.warning('YOLO', 'detectJpeg başarısız', e, st);
-      return const <DetectionResult>[];
+      return null;
     }
   }
 

@@ -36,6 +36,11 @@ enum VoiceCommandType {
   openDeveloperPanel,
   openLostItemTestPanel,
   openMoneyEvalPanel,
+  moneyStartCounting,
+  moneyFinishCounting,
+  moneyUndoLast,
+  moneyTotal,
+  moneyResetCounting,
   markTrialFalseAlarm,
   markTrialCorrect,
   readTrialSummary,
@@ -80,6 +85,7 @@ class VoiceCommandRouter {
       'Neredeyim veya Beni en yakın eczaneye götür. '
       'Sensöre bağlan, bağlantı durumu veya ses testi yap. '
       'Yürüyüş modu, kayıp eşya modu, para modu, market modu veya hangi moddayım. '
+      'Para modunda saymaya başla, sonuncuyu sil, toplam ne kadar, saymayı bitir veya sıfırla. '
       'Çantamı bul, mavi kupa nerede, ne arayabiliyorum, tekrar et, aramayı durdur, aramaya devam et, '
       'etrafımda neler var, feneri aç veya sus. '
       'Ekrana bir kez dokunarak veya yana kaydırarak mod değiştir, iki kez dokunarak aktif modun özetini dinle, '
@@ -166,6 +172,22 @@ class VoiceCommandRouter {
     if (RegExp(r'para (testi|test|olcum|degerlendirme)|para modeli (test|olcum)').hasMatch(q)) {
       return ParsedVoiceCommand(type: VoiceCommandType.openMoneyEvalPanel, originalText: trimmed);
     }
+    // 1b1c. Para modunda tek tek sayma (Bilal'in para_tanima oturumu)
+    if (RegExp(r'saymaya (basla|gec)|saymayi baslat|tek tek say').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyStartCounting, originalText: trimmed);
+    }
+    if (RegExp(r'saymayi (bitir|durdur|kapat|sonlandir)|sayma bitti').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyFinishCounting, originalText: trimmed);
+    }
+    if (RegExp(r'sonuncuyu (sil|cikar|geri al)|son parayi (sil|cikar|geri al)').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyUndoLast, originalText: trimmed);
+    }
+    if (RegExp(r'toplam (ne kadar|kac)|toplami soyle').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyTotal, originalText: trimmed);
+    }
+    if (RegExp(r'^(sifirla|saymayi sifirla|toplami sifirla)$').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.moneyResetCounting, originalText: trimmed);
+    }
     if (RegExp(r'test ayar|deneme ayar|deneme kayd|kayip esya test').hasMatch(q)) {
       return ParsedVoiceCommand(type: VoiceCommandType.openLostItemTestPanel, originalText: trimmed);
     }
@@ -197,20 +219,23 @@ class VoiceCommandRouter {
       );
     }
 
-    // 3. Sustur / Devam Et
-    if (q == 'sus' ||
-        q.contains('sessiz ol') ||
-        q.contains('sessize al') ||
-        q.contains('duraklat') ||
-        q.contains('sesi kes') ||
-        q.contains('konusma')) {
+    // 3. Sustur / Devam Et ("konuşmaya devam et" susturma değildir)
+    final wantsResume = q.contains('devam et') || q.contains('konusmaya basla');
+    if (!wantsResume &&
+        (q == 'sus' ||
+            q.contains('sessiz ol') ||
+            q.contains('sessize al') ||
+            q.contains('duraklat') ||
+            q.contains('sesi kes') ||
+            RegExp(r'^(artik |lutfen )?konusma( artik| lutfen)?$').hasMatch(q) ||
+            RegExp(r'konusmayi (kes|birak|durdur)').hasMatch(q))) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.pauseAssistant,
         originalText: trimmed,
       );
     }
     if (q == 'devam' ||
-        q.contains('devam et') ||
+        wantsResume ||
         q.contains('sesi ac') ||
         q.contains('yeniden basla') ||
         q == 'konus') {

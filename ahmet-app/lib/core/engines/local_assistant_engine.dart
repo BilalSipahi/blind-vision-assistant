@@ -1,6 +1,7 @@
 import '../models/depth_zone_summary.dart';
 import '../models/detection_result.dart';
 import '../models/sensor_reading.dart';
+import '../text/turkish_text.dart';
 import 'currency_parser.dart';
 import 'decision_engine.dart';
 import 'text_cleaner.dart';
@@ -14,6 +15,7 @@ class SceneSnapshot {
     this.depthSummary,
     this.currentAddress,
     this.timestamp,
+    this.sceneAvailable = true,
   });
 
   final List<DetectionResult> detections;
@@ -22,6 +24,9 @@ class SceneSnapshot {
   final DepthZoneSummary? depthSummary;
   final String? currentAddress;
   final DateTime? timestamp;
+
+  /// Kamera analizi güncel mi? Değilse boş [detections] "engel yok" sayılmaz.
+  final bool sceneAvailable;
 }
 
 /// PC'ye veya internete bağlı kalmadan tamamen telefon üzerinde çalışan
@@ -36,9 +41,41 @@ class LocalAssistantEngine {
 
   final DecisionEngine _decisionEngine;
 
+  static final RegExp _moneyQuestion = RegExp(
+    r'\bkac (lira|para|tl)\b|\bbanknot|\bpara(yi|m|mi|lar|lari|nin)?\b'
+    r'|\bne kadar (para|lira|eder|ediyor)\b|^(bu )?ne kadar$',
+  );
+  static final RegExp _textQuestion = RegExp(
+    r'ne yaziyor|\btabela|\byazi|\bmetin|\boku(?!l)|\bfiyat|\betiket',
+  );
+  static final RegExp _expirationQuestion = RegExp(
+    r'son kullanma|\bskt\b|\btett\b|\btarih|\bilac',
+  );
+  static final RegExp _distanceQuestion = RegExp(
+    r'kac (metre|adim)|mesafe|uzak|yakin(im)?(da|daki)? (engel|nesne)|yakin engel',
+  );
+
+  /// Soru elde tutulan parayla mı ilgili ("bu kaç lira")? "Ne kadar uzakta"
+  /// ve "fiyatı kaç lira" değildir.
+  static bool isMoneyQuestion(String question) {
+    final q = normalizeTurkish(question);
+    return _moneyQuestion.hasMatch(q) &&
+        !_distanceQuestion.hasMatch(q) &&
+        !_textQuestion.hasMatch(q);
+  }
+
+  /// Cevap için yazı okumak gerekiyor mu? Gerekmiyorsa fotoğraf çekilmez ve
+  /// engel algılama kesilmez.
+  static bool needsText(String question) {
+    final q = normalizeTurkish(question);
+    return _expirationQuestion.hasMatch(q) ||
+        _textQuestion.hasMatch(q) ||
+        _moneyQuestion.hasMatch(q);
+  }
+
   /// Kullanıcının Türkçe sorusunu anlık sahne verileriyle yanıtlar.
   String answerQuestion(String question, SceneSnapshot snapshot) {
-    final q = _normalizeTurkish(question);
+    final q = normalizeTurkish(question);
     final now = snapshot.timestamp ?? DateTime.now();
 
     if (q.isEmpty) {
@@ -46,19 +83,12 @@ class LocalAssistantEngine {
     }
 
     // 1. İlaç / Ürün Son Kullanma Tarihi (SKT) Sorgusu
-    if (q.contains('son kullanma') ||
-        q.contains('skt') ||
-        q.contains('tett') ||
-        q.contains('tarih') ||
-        q.contains('ilac')) {
+    if (_expirationQuestion.hasMatch(q)) {
       return _answerExpirationQuery(snapshot.ocrRawText);
     }
 
     // 2. Para / Banknot Sorgusu
-    if (q.contains('kac lira') ||
-        q.contains('ne kadar') ||
-        q.contains('para') ||
-        q.contains('banknot')) {
+    if (isMoneyQuestion(question)) {
       return _answerCurrencyQuery(snapshot.ocrRawText);
     }
 
@@ -72,27 +102,19 @@ class LocalAssistantEngine {
     }
 
     // 4. Metin / Tabela Okuma Sorgusu
-    if (q.contains('ne yaziyor') ||
-        q.contains('oku') ||
-        q.contains('tabela') ||
-        q.contains('yazi') ||
-        q.contains('metin')) {
+    if (_textQuestion.hasMatch(q)) {
       return _answerTextQuery(snapshot.ocrRawText);
     }
 
-    // 5. Mesafe / En Yakın Engel Sorgusu
-    if (q.contains('kac metre') ||
-        q.contains('mesafe') ||
-        q.contains('uzaklik') ||
-        q.contains('yakin engel')) {
-      return _answerDistanceQuery(snapshot, now);
-    }
-
-    // 6. Belirli Bir Nesne Arama ("Kapı nerede?", "Sandalye nerede?", "Telefon nerede?")
-    if (q.contains('nerede') || q.contains('var mi')) {
+    // 5. Belirli Bir Nesne ("Kapı nerede?", "Kapı ne kadar uzakta?")
+    final asksDistance = _distanceQuestion.hasMatch(q);
+    if (asksDistance || q.contains('nerede') || q.contains('var mi')) {
       final specificAnswer = _answerObjectSearch(q, snapshot, now);
       if (specificAnswer != null) return specificAnswer;
     }
+
+    // 6. Mesafe / En Yakın Engel Sorgusu
+    if (asksDistance) return _answerDistanceQuery(snapshot, now);
 
     // 7. Genel Çevre Betimleme ("Önümde ne var?", "Etrafımda ne var?", "Anlat")
     return _answerSceneSummary(snapshot, now);
@@ -103,10 +125,8 @@ class LocalAssistantEngine {
       return 'Kamerada okunabilir bir yazı görünmüyor. İlaç kutusunu kameraya biraz daha yaklaştırıp sabit tut.';
     }
 
-    final expiry = TextCleaner.extractExpirationDate(ocrRawText);
-    if (expiry != null) {
-      return 'Bulunan son kullanma tarihi $expiry.';
-    }
+    final expiry = TextCleaner.describeExpiration(ocrRawText);
+    if (expiry != null) return expiry;
 
     final cleaned = TextCleaner.cleanAndValidate(ocrRawText);
     if (cleaned != null) {
@@ -156,32 +176,80 @@ class LocalAssistantEngine {
       return 'Ultrasonik sensöre göre tam önünde $meters metre mesafede engel var.';
     }
 
-    final alert = _decisionEngine.evaluate(
+    final depth = snapshot.depthSummary;
+    final blindReason = DecisionEngine.cannotSeeReason(
+      sceneAvailable: snapshot.sceneAvailable,
+      depthSummary: depth,
+    );
+    if (blindReason != null) return blindReason;
+
+    // `evaluate` burada kullanılmaz: canlı uyarıların tekrar sayacını yakardı.
+    final items = _decisionEngine.nearestObjects(
       detections: snapshot.detections,
-      sensorReading: sensor,
+      depthSummary: depth,
       now: now,
     );
-    if (alert != null) {
-      final meters = alert.distanceMeters.toStringAsFixed(1);
-      return 'En yakın nesne ${alert.directionText.toLowerCase()}, yaklaşık $meters metredeki ${alert.objectLabel}.';
+    if (items.isNotEmpty) {
+      final nearest = items.first;
+      return 'En yakın nesne ${nearest.det.shortDirection.toLowerCase()}, yaklaşık '
+          '${DecisionEngine.formatTurkishDistance(nearest.distCm)} mesafede: ${nearest.label}.';
     }
-
-    return 'Yakınında herhangi bir engel tespit edilmedi, önün açık görünüyor.';
+    final closeSides = <String>[
+      if (depth?.hasCloseCenter ?? false) 'önünde',
+      if (depth?.hasCloseLeft ?? false) 'solunda',
+      if (depth?.hasCloseRight ?? false) 'sağında',
+    ];
+    if (closeSides.isNotEmpty) {
+      return 'Dikkat, ${closeSides.join(' ve ')} tanımlayamadığım yakın bir engel var.';
+    }
+    return 'Yakınında seçebildiğim bir engel yok, yine de dikkatli ilerle.';
   }
 
+  static const Set<String> _fallHazards = <String>{
+    'merdiven', 'çukur', 'su kanalı',
+  };
+
+  /// Nesne adı sayılmayan genel etiketler ("en yakın engel kaç metre").
+  static const Set<String> _genericNames = <String>{
+    'engel', 'nesne', 'yakin nesne', 'yakin engel', 'mobilya',
+  };
+
   String? _answerObjectSearch(String normalizedQuestion, SceneSnapshot snapshot, DateTime now) {
+    // En uzun ad kazanır ("tekerlekli sandalye" > "sandalye") ve ad kelime
+    // başında aranır ("saat" sorusunda "at" bulunmaz).
     String? targetTurkish;
+    var bestLength = 0;
     for (final turkishName in DecisionEngine.validMeaningfulObjects.values.toSet()) {
-      if (normalizedQuestion.contains(_normalizeTurkish(turkishName))) {
+      final name = normalizeTurkish(turkishName);
+      if (_genericNames.contains(name) || name.length <= bestLength) continue;
+      if (' $normalizedQuestion'.contains(' $name')) {
         targetTurkish = turkishName;
-        break;
+        bestLength = name.length;
       }
     }
     if (targetTurkish == null) return null;
 
+    final blindReason = DecisionEngine.cannotSeeReason(
+      sceneAvailable: snapshot.sceneAvailable,
+      depthSummary: snapshot.depthSummary,
+    );
+    if (blindReason != null) return blindReason;
+
     final matches = snapshot.detections
         .where((d) => _decisionEngine.getDisplayLabel(d.label) == targetTurkish)
         .toList();
+
+    // Merdiveni model görmese de derinlik + basamak çizgileri yakalayabilir.
+    if (matches.isEmpty &&
+        targetTurkish == 'merdiven' &&
+        (snapshot.depthSummary?.stairConfidence ?? 0) >=
+            _decisionEngine.stairConfidenceThreshold) {
+      return 'Dikkat, önünde merdiven görünüyor.';
+    }
+    // Model bunları kaçırabilir; "görünmüyor" güvence gibi anlaşılmasın.
+    if (matches.isEmpty && _fallHazards.contains(targetTurkish)) {
+      return 'Şu an $targetTurkish görmüyorum ama kaçırmış olabilirim, bastonunla kontrol et.';
+    }
 
     if (matches.isEmpty) {
       return 'Şu an görüş açısında $targetTurkish görünmüyor. Gövdeni yavaşça sağa sola çevirip tekrar sorabilirsin.';
@@ -194,7 +262,10 @@ class LocalAssistantEngine {
         best.normalizedCenterX >= 0.30 && best.normalizedCenterX <= 0.70;
     final distCm = (isCenter && sensor != null && sensor.isFresh(now: now))
         ? sensor.filteredCm
-        : DecisionEngine.estimateDistanceFromBox(best.boxAreaRatio);
+        : DecisionEngine.estimateDistance(
+            areaRatio: best.boxAreaRatio,
+            depthProximity: best.depthProximity,
+          );
     final meters = (distCm / 100.0).toStringAsFixed(1);
 
     return '$targetTurkish ${best.clockDirection}, yaklaşık $meters metre mesafede.';
@@ -209,19 +280,7 @@ class LocalAssistantEngine {
       currentAddress: snapshot.currentAddress,
       now: now,
       includeAddress: true,
+      sceneAvailable: snapshot.sceneAvailable,
     );
-  }
-
-  static String _normalizeTurkish(String input) {
-    return input
-        .toLowerCase()
-        .replaceAll('ç', 'c')
-        .replaceAll('ğ', 'g')
-        .replaceAll('ı', 'i')
-        .replaceAll('İ', 'i')
-        .replaceAll('ö', 'o')
-        .replaceAll('ş', 's')
-        .replaceAll('ü', 'u')
-        .trim();
   }
 }

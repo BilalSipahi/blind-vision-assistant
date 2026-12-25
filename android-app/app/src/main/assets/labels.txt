@@ -1,80 +1,40 @@
-insan
-bisiklet
-araba
-motosiklet
-ucak
-otobus
-tren
-kamyon
-tekne
-trafik isigi
-yangin muslugu
-dur tabelasi
-parkmetre
-bank
-kus
-kedi
-kopek
-at
-koyun
-inek
-fil
-ayi
-zebra
-zurafa
-sirt cantasi
-semsiye
-el cantasi
-kravat
-bavul
-frizbi
-kayak
-snowboard
-spor topu
-ucurtma
-beyzbol sopasi
-beyzbol eldiveni
-kaykay
-sorf tahtasi
-tenis raketi
-sise
-sarap kadehi
-bardak
-catal
-bicak
-kasik
-kase
-muz
-elma
-sandvic
-portakal
-brokoli
-havuc
-sosisli
-pizza
-corek
-pasta
+merdiven
+kapi
+pencere
+masa
 sandalye
 koltuk
-saksi bitkisi
+raf
+dolap
 yatak
-yemek masasi
-tuvalet
-televizyon
-dizustu bilgisayar
-fare
-uzaktan kumanda
-klavye
-cep telefonu
-mikrodalga
-firin
-ekmek kizartma
-lavabo
-buzdolabi
-kitap
-saat
-vazo
-makas
-oyuncak ayi
-sac kurutma
-dis fircasi
+korkuluk
+direk
+trafik_isigi
+dur_tabelasi
+cop_kutusu
+insan
+araba
+otobus
+kamyon
+bisiklet
+motosiklet
+kopek
+kedi
+canta
+kutu
+sise
+bardak
+ekran_cihaz
+bitki_agac
+yaya_kirmizi
+yaya_yesil
+cukur
+su_birikintisi
+bozuk_yol
+su_kanali
+yaya_gecidi
+bariyer
+yol_engeli
+el_arabasi
+engel
+yon_donus

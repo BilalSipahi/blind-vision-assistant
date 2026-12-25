@@ -18,7 +18,13 @@ void main() {
         LocationNavigationService.extractNavigationDestination(
           'En yakın eczaneye yürüme rotası aç',
         ),
-        contains('eczaneye'),
+        'En yakın eczaneye',
+      );
+      expect(
+        LocationNavigationService.extractNavigationDestination(
+          "Bana Kadıköy'e yol tarifi ver",
+        ),
+        'Kadıköy',
       );
       expect(
         LocationNavigationService.extractNavigationDestination(
@@ -26,6 +32,20 @@ void main() {
         ),
         isNull,
       );
+    });
+
+    test('yürüyüp uzaklaşınca eski adresi "buradasın" diye okumaz', () {
+      const here = LocationSnapshot(
+        latitude: 41.0369,
+        longitude: 28.9850,
+        address: 'İstiklal Caddesi',
+        addressLatitude: 41.0369,
+        addressLongitude: 28.9850,
+      );
+      expect(here.spokenLocation, 'Şu an bulunduğun konum: İstiklal Caddesi.');
+      final moved = here.copyWith(latitude: 41.0400); // ~340 m
+      expect(moved.isAddressCurrent, isFalse);
+      expect(moved.spokenLocation, contains('Son bilinen adres: İstiklal Caddesi'));
     });
 
     test('Türkçe sokak ve ilçe adresini tekrarsız biçimlendirir', () {

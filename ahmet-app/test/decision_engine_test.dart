@@ -617,7 +617,7 @@ void main() {
 
       expect(summary, contains('masa'));
       expect(summary, contains('kapı'));
-      expect(summary, contains('sağ taraf yürümeye açık'));
+      expect(summary, contains('sağ taraf açık görünüyor'));
       expect(summary, contains('ÇIKIŞ KAPISI'));
     });
 

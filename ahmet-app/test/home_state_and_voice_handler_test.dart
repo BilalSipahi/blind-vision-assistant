@@ -53,6 +53,11 @@ class _FakeActions implements VoiceCommandActions {
   @override
   void openMoneyEvalPanel() => calls.add('moneyEval');
   @override
+  Future<String> runMoneyCommand(VoiceCommandType command) async {
+    calls.add('money:${command.name}');
+    return 'para komutu';
+  }
+  @override
   String markTrialFalseAlarm() => 'yanlış';
   @override
   String markTrialCorrect() => 'doğru';
@@ -239,6 +244,28 @@ void main() {
       await handler.handle('Hangi moddayım?');
       expect(spoken.single, 'Şu an Para ve Ödeme modundasın.');
       expect(actions.statuses.single, 'Şu an Para ve Ödeme modundasın.');
+    });
+
+    test('"konuşmaya devam et" susturmaz', () async {
+      await handler.handle('Konuşmaya devam et');
+      await handler.handle('Konuşma');
+      await handler.handle('Konuşmayı kes');
+      expect(actions.calls, <String>[
+        'setMuted:false',
+        'setMuted:true',
+        'setMuted:true',
+      ]);
+    });
+
+    test('"bu kaç lira" para motoruna gider, markette etikete bakar', () async {
+      await handler.handle('Bu kaç lira?');
+      expect(actions.calls, <String>['money:moneyTotal']);
+      expect(spoken.single, 'para komutu');
+
+      actions.calls.clear();
+      actions.currentMode = AppMode.market;
+      await handler.handle('Bu kaç lira?');
+      expect(actions.calls, isEmpty);
     });
 
     test('detaylı anlat Serbest Yürüyüş tarifini okur', () async {

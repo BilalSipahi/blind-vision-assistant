@@ -1,3 +1,5 @@
+import 'package:para_tanima/para_tanima.dart' show MoneyResult;
+
 import '../../core/engines/currency_parser.dart';
 import '../../core/engines/decision_engine.dart';
 import '../../core/engines/object_finder_engine.dart';
@@ -113,8 +115,11 @@ abstract class ModeController {
   /// YOLO + MiDaS karesi.
   void onFrameAnalysis(FrameAnalysisResult analysis, DateTime now) {}
 
-  /// Para modelleri karesi.
+  /// Para modelleri karesi (eski Kotlin motoru).
   void onCurrencyDetections(List<DetectionResult> detections, DateTime now) {}
+
+  /// Bilal'in `para_tanima` motorunun karesi (madeni para + banknot).
+  void onMoneyResult(MoneyResult result, DateTime now) {}
 
   /// OCR sonucu.
   void onOcrResult(OcrScanResult result, DateTime now) {}

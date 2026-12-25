@@ -24,6 +24,15 @@ subprojects {
         }
     }
 }
+// para_tanima'nın kullandığı tflite_flutter, Java'yı 11 hedefiyle derliyor ama Kotlin'i
+// hedefsiz bırakıyor; Kotlin 21 seçince Gradle "Inconsistent JVM Target" hatası verir.
+subprojects {
+    if (name == "tflite_flutter") {
+        tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+            compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+        }
+    }
+}
 subprojects {
     project.evaluationDependsOn(":app")
 }

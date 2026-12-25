@@ -11,8 +11,13 @@ import '../mode_controller.dart';
 class FreeWalkMode extends ModeController {
   FreeWalkMode(super.services, super.host);
 
-  /// Uyarı yokken "önün açık" yazısı için son uyarıdan sonra beklenecek süre.
+  /// Uyarı yokken tarama yazısı için son uyarıdan sonra beklenecek süre.
   static const Duration clearBannerDelay = Duration(milliseconds: 2200);
+
+  /// Uyarı yokken ekrana yazılan metin ("tekrar et" bunu okur). Model engel
+  /// kaçırabildiği için "önün açık" denmez; görülmüyorsa sebebi yazılır.
+  static const String scanningText = 'Belirgin engel görünmüyor — çevre taranıyor.';
+  static const String darkText = 'Ortam karanlık — çevreyi net göremiyorum.';
 
   DateTime _lastAlertAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -47,7 +52,11 @@ class FreeWalkMode extends ModeController {
     } else if (!host.isListening &&
         !host.isDropBeaconActive &&
         now.difference(_lastAlertAt) >= clearBannerDelay) {
-      host.showStatus('Önün açık — çevre taranıyor.');
+      final depth = analysis.depthSummary;
+      host.showStatus(
+        DecisionEngine.cannotSeeReason(sceneAvailable: true, depthSummary: depth) ??
+            (depth.isDarkEnvironment ? darkText : scanningText),
+      );
     }
   }
 
@@ -61,6 +70,7 @@ class FreeWalkMode extends ModeController {
       ocrRawText: scene.latestOcrRawText,
       currentAddress: services.currentAddress(),
       includeAddress: false,
+      sceneAvailable: scene.hasFreshScene,
     );
   }
 }

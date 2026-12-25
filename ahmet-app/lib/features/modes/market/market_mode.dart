@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import '../../../core/engines/text_cleaner.dart';
 import '../../../core/models/app_mode.dart';
 import '../../../core/models/depth_zone_summary.dart';
+import '../../../core/text/turkish_text.dart';
 import '../../../services/audio/audio_coordinator.dart';
 import '../../../services/audio/binaural_synthesizer.dart' show Earcon;
 import '../../../services/vision/ocr_vision_service.dart';
@@ -18,6 +20,17 @@ class MarketMode extends ModeController {
     'kırmızı yaya ışığı',
     'yeşil yaya ışığı',
   };
+
+  /// Kamera aynı etikete bakmaya devam ederken metnin yeniden okunma aralığı.
+  static const Duration repeatAfter = Duration(seconds: 12);
+
+  /// Bu kadar benzer iki okuma aynı etiket sayılır (OCR her karede birkaç
+  /// harfi farklı okur).
+  static const double sameTextSimilarity = 0.6;
+
+  Set<String> _lastReadWords = const <String>{};
+  DateTime _lastReadAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _speechInFlight = false;
 
   @override
   AppMode get mode => AppMode.market;
@@ -61,23 +74,59 @@ class MarketMode extends ModeController {
   }
 
   /// OCR sonucunda söylenecek metin (son kullanma tarihi önce gelir).
-  static String? spokenTextFor(OcrScanResult result) {
-    final spoken = result.expirationDate != null
-        ? 'Son kullanma tarihi ${result.expirationDate}. ${result.centralCleanText ?? ''}'
+  static String? spokenTextFor(OcrScanResult result, {DateTime? now}) {
+    final date = result.expirationDate;
+    final spoken = date != null
+        ? '${TextCleaner.describeExpiration(result.rawFullText, now: now) ?? 'Son kullanma tarihi $date.'} '
+            '${result.centralCleanText ?? ''}'
         : result.centralCleanText;
     if (spoken == null || spoken.trim().isEmpty) return null;
-    return spoken;
+    return spoken.trim();
   }
 
   @override
   void onOcrResult(OcrScanResult result, DateTime now) {
     if (feedbackSuppressed) return;
-    final spoken = spokenTextFor(result);
+    final spoken = spokenTextFor(result, now: now);
     if (spoken == null) return;
     host.showStatus('Metin: $spoken');
-    unawaited(
-      services.audio.speak(spoken, priority: AudioPriority.normalAnnouncement),
-    );
+    if (_speechInFlight || _alreadyRead(spoken, now)) return;
+    unawaited(_read(spoken, now));
+  }
+
+  Future<void> _read(String text, DateTime now) async {
+    _speechInFlight = true;
+    try {
+      final spoken = await services.audio.speak(
+        text,
+        priority: AudioPriority.normalAnnouncement,
+      );
+      // Kanal meşguldüyse okunmuş sayılmaz; sonraki karede yeniden denenir.
+      if (!spoken) return;
+      _lastReadWords = _wordsOf(text);
+      _lastReadAt = now;
+    } finally {
+      _speechInFlight = false;
+    }
+  }
+
+  bool _alreadyRead(String text, DateTime now) {
+    if (_lastReadWords.isEmpty || now.difference(_lastReadAt) >= repeatAfter) {
+      return false;
+    }
+    final words = _wordsOf(text);
+    final common = words.intersection(_lastReadWords).length;
+    final total = words.union(_lastReadWords).length;
+    return total > 0 && common / total >= sameTextSimilarity;
+  }
+
+  static Set<String> _wordsOf(String text) =>
+      normalizeTurkish(text).split(' ').where((w) => w.isNotEmpty).toSet();
+
+  @override
+  void onExit() {
+    _lastReadWords = const <String>{};
+    super.onExit();
   }
 
   @override

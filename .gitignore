@@ -5,6 +5,7 @@ __pycache__/
 *.onnx
 *.tflite
 !android-app/app/src/main/assets/*.tflite
+!ahmet-app/packages/para_tanima/assets/modeller/*.tflite
 venv/
 .env
 

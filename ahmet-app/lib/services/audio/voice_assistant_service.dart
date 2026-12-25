@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
@@ -20,6 +21,7 @@ class VoiceAssistantService {
     FlutterTts? tts,
     SpeechToText? stt,
     this.onSpeechFinished,
+    this.ttsRetryInterval = const Duration(seconds: 10),
   })  : _tts = tts ?? FlutterTts(),
         _stt = stt ?? SpeechToText();
 
@@ -59,9 +61,33 @@ class VoiceAssistantService {
   bool get isSttAvailable => _sttAvailable;
   bool get isTtsAvailable => _ttsInitialized;
 
+  /// Başlatılamayan TTS en sık bu aralıkla yeniden denenir.
+  final Duration ttsRetryInterval;
+  DateTime? _lastTtsInitAt;
+
+  /// Bitiş olayını kaçıran cihazlarda konuşmanın bitmiş sayılacağı süre.
+  /// Metinle orantılıdır: sabit bir üst sınır, uzun cümle sürerken kanalı boş
+  /// gösterir ve sıradaki anons cümleyi yarıda keserdi.
+  static Duration estimateSpeechDuration(String text) =>
+      Duration(milliseconds: math.max(1800, text.length * 75 + 900));
+
   Future<void> initialize() async {
+    await _initializeTts();
     try {
-      await _tts.setLanguage('tr-TR');
+      _sttAvailable = await _initializeStt();
+    } catch (e) {
+      log.warning(_tag, 'Konuşma tanıma başlatılamadı', e);
+      _sttAvailable = false;
+    }
+  }
+
+  Future<void> _initializeTts() async {
+    _lastTtsInitAt = DateTime.now();
+    try {
+      final language = await _tts.setLanguage('tr-TR');
+      if (language == 0) {
+        log.warning(_tag, 'Telefonda Türkçe ses paketi yok');
+      }
       await _tts.setSpeechRate(0.58);
       await _tts.setVolume(1.0);
       await _tts.setPitch(1.0);
@@ -95,13 +121,15 @@ class VoiceAssistantService {
       log.warning(_tag, 'TTS başlatılamadı', e);
       _ttsInitialized = false;
     }
+  }
 
-    try {
-      _sttAvailable = await _initializeStt();
-    } catch (e) {
-      log.warning(_tag, 'Konuşma tanıma başlatılamadı', e);
-      _sttAvailable = false;
-    }
+  /// Açılışta hazır olmayan TTS motoru sonradan gelebilir; uygulama yeniden
+  /// başlatılana kadar sessiz kalmasın.
+  Future<void> _retryTtsIfNeeded() async {
+    final last = _lastTtsInitAt;
+    if (_ttsInitialized || last == null) return;
+    if (DateTime.now().difference(last) < ttsRetryInterval) return;
+    await _initializeTts();
   }
 
   Future<bool> _initializeStt() {
@@ -128,6 +156,7 @@ class VoiceAssistantService {
   Future<SpeakOutcome> speak(String text, {bool force = false}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return SpeakOutcome.skippedBusy;
+    await _retryTtsIfNeeded();
     if (!_ttsInitialized) return SpeakOutcome.unavailable;
 
     if (_isListening && !force) return SpeakOutcome.skippedBusy;
@@ -141,9 +170,8 @@ class VoiceAssistantService {
     try {
       _isSpeaking = true;
       _speechWatchdog?.cancel();
-      // Emniyet zamanlayıcısı: OEM Android TTS bitiş olayı düşerse kilidi aç (kelime uzunluğuna göre 1.8s–6.5s)
-      final estMs = (trimmed.length * 75 + 900).clamp(1800, 6500);
-      _speechWatchdog = Timer(Duration(milliseconds: estMs), _markSpeechDone);
+      // Emniyet zamanlayıcısı: OEM Android TTS bitiş olayı düşerse kilidi aç.
+      _speechWatchdog = Timer(estimateSpeechDuration(trimmed), _markSpeechDone);
       final result = await _tts.speak(trimmed);
       // flutter_tts başarıda 1 döner; 0 metnin motor tarafından reddedildiği anlamına gelir.
       if (result == 0) {

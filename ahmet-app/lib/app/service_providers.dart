@@ -19,6 +19,7 @@ import '../services/location/location_navigation_service.dart';
 import '../services/permissions/permission_service.dart';
 import '../services/platform/guidance_foreground_service.dart';
 import '../services/sensor/sensor_connection_manager.dart';
+import '../features/money/data/money_recognizer.dart';
 import '../services/vision/vision_pipeline_service.dart';
 
 /// Uygulama genelindeki servislerin tek kaynağı.
@@ -138,7 +139,7 @@ final locationNavigationServiceProvider = Provider<LocationNavigationService>((r
 // --- Görüntü ve izinler ------------------------------------------------------
 
 final visionPipelineServiceProvider = Provider<VisionPipelineService>((ref) {
-  final pipeline = VisionPipelineService();
+  final pipeline = VisionPipelineService(moneyRecognizer: ParaTanimaRecognizer());
   ref.onDispose(() => unawaited(pipeline.dispose()));
   return pipeline;
 });

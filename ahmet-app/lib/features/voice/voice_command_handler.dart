@@ -40,6 +40,10 @@ abstract interface class VoiceCommandActions {
   /// Para modeli ölçüm sayfası.
   void openMoneyEvalPanel();
 
+  /// Para modunda tek tek sayma komutu; söylenecek cümleyi döndürür.
+  /// Para modunda değilse önce para moduna geçer.
+  Future<String> runMoneyCommand(VoiceCommandType command);
+
   /// "Yanlış alarm" / "deneme doğru" / "deneme sonuçları": söylenecek cümle.
   String markTrialFalseAlarm();
   String markTrialCorrect();
@@ -92,6 +96,14 @@ class VoiceCommandHandler {
   Future<void> _announce(String text) async {
     actions.showStatus(text);
     await audio.speak(text, priority: AudioPriority.userInteraction);
+  }
+
+  static const String _mapsFailedMessage =
+      'Google Haritalar açılamadı. Telefonda yüklü olduğundan emin ol.';
+
+  Future<void> _announceMapsFailure() async {
+    unawaited(haptics.triggerError());
+    await _announce(_mapsFailedMessage);
   }
 
   Future<void> handle(String question) async {
@@ -200,12 +212,16 @@ class VoiceCommandHandler {
         await _announce(
           '$dest için Google Haritalar yürüme rotası başlatılıyor.',
         );
-        await locationService.openGoogleMapsWalkingTo(dest);
+        if (!await locationService.openGoogleMapsWalkingTo(dest)) {
+          await _announceMapsFailure();
+        }
         return;
 
       case VoiceCommandType.openCurrentLocationMaps:
         await _announce('Google Haritalar konumunla açılıyor.');
-        await locationService.openCurrentLocationInGoogleMaps();
+        if (!await locationService.openCurrentLocationInGoogleMaps()) {
+          await _announceMapsFailure();
+        }
         return;
 
       case VoiceCommandType.readLocation:
@@ -217,6 +233,8 @@ class VoiceCommandHandler {
         return;
 
       case VoiceCommandType.describeScene:
+        // Para modunda engel analizi çalışmaz; tarif son kareden çıkarılır.
+        await visionPipeline.captureFreshSnapshotForQuestion(needsText: false);
         await _announce(actions.describeScene());
         return;
 
@@ -237,6 +255,14 @@ class VoiceCommandHandler {
       case VoiceCommandType.openMoneyEvalPanel:
         actions.openMoneyEvalPanel();
         await _announce('Para modeli ölçüm sayfası açıldı.');
+        return;
+
+      case VoiceCommandType.moneyStartCounting:
+      case VoiceCommandType.moneyFinishCounting:
+      case VoiceCommandType.moneyUndoLast:
+      case VoiceCommandType.moneyTotal:
+      case VoiceCommandType.moneyResetCounting:
+        await _announce(await actions.runMoneyCommand(cmd.type));
         return;
 
       case VoiceCommandType.markTrialFalseAlarm:
@@ -293,14 +319,27 @@ class VoiceCommandHandler {
         break;
     }
 
+    // "Bu kaç lira?" para motoruna gider: tutar yalnızca doğrulanınca söylenir.
+    // (Markette bu soru etiketteki yazıyla ilgilidir.)
+    if (actions.currentMode != AppMode.market &&
+        LocalAssistantEngine.isMoneyQuestion(question)) {
+      await _announce(await actions.runMoneyCommand(VoiceCommandType.moneyTotal));
+      return;
+    }
+
     // Çevrimdışı sahne / OCR / SKT / TL Para / Nesne sorusu (PC'siz, %100 yerel)
-    await visionPipeline.captureFreshSnapshotForQuestion();
+    await visionPipeline.captureFreshSnapshotForQuestion(
+      needsText: LocalAssistantEngine.needsText(question),
+    );
     final snapshot = SceneSnapshot(
       detections: visionPipeline.latestDetections,
       ocrRawText: visionPipeline.latestOcrRawText,
       sensorReading: sensorManager.latestReading,
       depthSummary: visionPipeline.latestDepthSummary,
-      currentAddress: locationService.snapshot.address,
+      currentAddress: locationService.snapshot.isAddressCurrent
+          ? locationService.snapshot.address
+          : null,
+      sceneAvailable: visionPipeline.hasFreshScene,
     );
     await _announce(assistant.answerQuestion(question, snapshot));
   }

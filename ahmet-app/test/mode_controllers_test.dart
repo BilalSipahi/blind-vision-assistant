@@ -1,3 +1,5 @@
+import 'dart:ui' show Rect;
+
 import 'package:blindvision/core/engines/currency_parser.dart';
 import 'package:blindvision/core/engines/decision_engine.dart';
 import 'package:blindvision/core/engines/object_finder_engine.dart';
@@ -12,16 +14,19 @@ import 'package:blindvision/features/lost_item/domain/item_detector.dart';
 import 'package:blindvision/features/lost_item/domain/item_query_parser.dart';
 import 'package:blindvision/features/lost_item/domain/lost_item_guidance.dart';
 import 'package:blindvision/features/modes/app_mode_provider.dart';
+import 'package:blindvision/features/modes/free_walk/free_walk_mode.dart';
 import 'package:blindvision/features/modes/lost_item/lost_item_mode.dart';
 import 'package:blindvision/features/modes/market/market_mode.dart';
 import 'package:blindvision/features/modes/mode_controller.dart';
 import 'package:blindvision/features/modes/mode_registry.dart';
+import 'package:blindvision/features/modes/money/money_mode.dart';
 import 'package:blindvision/services/audio/audio_coordinator.dart';
 import 'package:blindvision/services/audio/haptic_service.dart';
 import 'package:blindvision/services/vision/ocr_vision_service.dart';
 import 'package:blindvision/services/vision/yolo_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:para_tanima/para_tanima.dart';
 
 const DepthZoneSummary _clearDepth = DepthZoneSummary(
   leftProximity: 0,
@@ -79,6 +84,8 @@ ItemQuery _query(String text) => ItemQueryParser.parse(text)!.query;
 
 class _FakeScene implements SceneData {
   @override
+  bool hasFreshScene = true;
+  @override
   List<DetectionResult> latestDetections = const <DetectionResult>[];
   @override
   DepthZoneSummary? latestDepthSummary;
@@ -101,6 +108,7 @@ class _Harness {
   _Harness() {
     audio = AudioCoordinator(
       onSpeak: (text, {required bool force}) async {
+        if (speechBusy) return SpeakOutcome.skippedBusy;
         spoken.add(text);
         return SpeakOutcome.started;
       },
@@ -129,6 +137,7 @@ class _Harness {
   final _FakeHost host = _FakeHost();
   final _FakeScene scene = _FakeScene();
   final List<String> spoken = <String>[];
+  bool speechBusy = false;
   late final AudioCoordinator audio;
   late final ModeRegistry registry;
 }
@@ -154,7 +163,7 @@ void main() {
   });
 
   group('Serbest Yürüyüş', () {
-    test('engel yoksa kutuları temizler ve bekleme sonrası "önün açık" der', () {
+    test('engel yoksa kutuları temizler ve bekleme sonrası tarama yazar', () {
       final h = _Harness();
       final mode = h.registry.freeWalk;
       final t0 = DateTime(2026, 12, 22, 10);
@@ -166,13 +175,43 @@ void main() {
       expect(h.host.detections, isEmpty);
       expect(h.host.depth, same(_clearDepth));
       expect(h.host.alert, isNull);
-      expect(h.host.statuses, contains('Önün açık — çevre taranıyor.'));
+      expect(h.host.statuses, <String>[FreeWalkMode.scanningText]);
 
       // Dinlerken durum metnine dokunulmaz.
       h.host.statuses.clear();
       h.host.isListening = true;
       mode.onFrameAnalysis(frame, t0.add(const Duration(seconds: 5)));
       expect(h.host.statuses, isEmpty);
+    });
+
+    test('mercek kapalı veya karanlıksa engel yokmuş gibi yazmaz', () {
+      DepthZoneSummary light(double luma, double std) => DepthZoneSummary(
+        leftProximity: 0,
+        centerProximity: 0,
+        rightProximity: 0,
+        hasCloseLeft: false,
+        hasCloseCenter: false,
+        hasCloseRight: false,
+        avgLuma: luma,
+        lumaStd: std,
+      );
+      final h = _Harness();
+      final t0 = DateTime(2026, 12, 22, 10);
+      for (final (i, depth) in <DepthZoneSummary>[light(5, 1), light(25, 10)].indexed) {
+        h.registry.freeWalk.onFrameAnalysis(
+          FrameAnalysisResult(detections: const <DetectionResult>[], depthSummary: depth),
+          t0.add(Duration(seconds: i)),
+        );
+      }
+      expect(h.host.statuses.first, contains('Kamera önü kapalı'));
+      expect(h.host.statuses.last, FreeWalkMode.darkText);
+    });
+
+    test('kamera analizi durmuşsa özet "engel görünmüyor" demez', () {
+      final h = _Harness()..scene.hasFreshScene = false;
+      final summary = h.registry.freeWalk.buildSummary();
+      expect(summary, contains('göremiyor'));
+      expect(summary, isNot(contains('engel görünmüyor')));
     });
   });
 
@@ -352,6 +391,95 @@ void main() {
       money.onExit();
       expect(money.buildSummary(), startsWith('Kamera önünde henüz'));
     });
+
+    MoneyResult reading(List<MoneyItem> items) => MoneyResult(
+          items: items,
+          brightness: 120,
+          sharpness: 30,
+          elapsed: const Duration(milliseconds: 1500),
+        );
+    const note100 = MoneyItem(code: '100TL', isCoin: false, box: Rect.fromLTRB(0.1, 0.2, 0.6, 0.5), confidence: 0.93);
+    const coin1 = MoneyItem(code: '1TL', isCoin: true, box: Rect.fromLTRB(0.7, 0.6, 0.8, 0.7), confidence: 0.88);
+    const note50 = MoneyItem(code: '50TL', isCoin: false, box: Rect.fromLTRB(0.2, 0.2, 0.7, 0.5), confidence: 0.9);
+
+    test('para_tanima: madeni para dahil toplam iki karede doğrulanıp bir kez söylenir', () async {
+      final h = _Harness();
+      final money = h.registry.money;
+      final t0 = DateTime(2026, 12, 25, 10);
+      money.onMoneyResult(reading(const [note100, coin1]), t0);
+      await _flush();
+      expect(h.spoken, isEmpty);
+      expect(h.host.statuses.last, MoneyMode.verifyingText);
+      expect(h.host.detections!.map((d) => d.label), <String>['banknote_100', 'coin_100']);
+
+      money.onMoneyResult(reading(const [note100, coin1]), t0.add(const Duration(seconds: 2)));
+      money.onMoneyResult(reading(const [note100, coin1]), t0.add(const Duration(seconds: 4)));
+      await _flush();
+      const total = 'Toplam 101 lira. 1 adet 100 lira, 1 adet madeni 1 lira.';
+      expect(h.spoken, <String>[total]);
+      expect(money.buildSummary(), total);
+    });
+
+    test('ses kanalı meşgulken gelen toplam kaybolmaz, sonraki karede söylenir', () async {
+      final h = _Harness()..speechBusy = true;
+      final money = h.registry.money;
+      final t0 = DateTime(2026, 12, 25, 10);
+      money.onMoneyResult(reading(const [note50]), t0);
+      money.onMoneyResult(reading(const [note50]), t0.add(const Duration(seconds: 2)));
+      await _flush();
+      expect(h.spoken, isEmpty);
+      h.speechBusy = false;
+      money.onMoneyResult(reading(const [note50]), t0.add(const Duration(seconds: 4)));
+      await _flush();
+      money.onMoneyResult(reading(const [note50]), t0.add(const Duration(seconds: 6)));
+      await _flush();
+      expect(h.spoken, <String>['Toplam 50 lira. 1 adet 50 lira.']);
+    });
+
+    test('para kaldırılınca eski tutar özette ve yeni parada görünmez', () async {
+      final h = _Harness();
+      final money = h.registry.money;
+      final t0 = DateTime(2026, 12, 25, 10);
+      money.onMoneyResult(reading(const [note50]), t0);
+      money.onMoneyResult(reading(const [note50]), t0.add(const Duration(seconds: 2)));
+      expect(money.buildSummary(), contains('50 lira'));
+      money.onMoneyResult(reading(const []), t0.add(const Duration(seconds: 4)));
+      money.onMoneyResult(reading(const []), t0.add(const Duration(seconds: 6)));
+      expect(money.buildSummary(), startsWith('Kamera önünde henüz'));
+      expect(money.describeTotal(), startsWith('Kamera önünde henüz'));
+      money.onMoneyResult(reading(const [note100]), t0.add(const Duration(seconds: 8)));
+      expect(h.host.statuses.last, MoneyMode.verifyingText);
+    });
+
+    test('para_tanima çalışınca OCR doğrulanmamış tutar söylemez', () async {
+      final h = _Harness();
+      final money = h.registry.money;
+      final t0 = DateTime(2026, 12, 25, 10);
+      money.onMoneyResult(reading(const []), t0);
+      money.onOcrResult(
+        const OcrScanResult(rawFullText: '20 TL', currencyText: '20 Türk lirası'),
+        t0.add(const Duration(seconds: 5)),
+      );
+      await _flush();
+      expect(h.spoken, isEmpty);
+    });
+
+    test('tek tek sayma: ekle, ara toplam, geri al, bitir', () async {
+      final h = _Harness();
+      final money = h.registry.money;
+      final t0 = DateTime(2026, 12, 25, 10);
+      expect(money.undoLast(), startsWith('Tek tek sayma açık değil'));
+      expect(money.startCounting(), startsWith('Tek tek sayma açık'));
+      money.onMoneyResult(reading(const [note50]), t0);
+      money.onMoneyResult(reading(const [note50]), t0.add(const Duration(seconds: 2)));
+      await _flush();
+      expect(h.spoken.last, '50 lira eklendi. Toplam 50 lira. Parayı kaldırın.');
+      expect(money.describeTotal(), 'Şu ana kadar toplam 50 lira. 1 adet 50 lira.');
+      expect(money.buildSummary(), money.describeTotal());
+      expect(money.undoLast(), '50 lira çıkarıldı. Toplam 0 lira.');
+      expect(money.finishCounting(), 'Hiç para sayılmadı.');
+      expect(money.resetCounting(), 'Sayma sıfırlandı.');
+    });
   });
 
   group('Market', () {
@@ -370,6 +498,31 @@ void main() {
         MarketMode.spokenTextFor(const OcrScanResult(rawFullText: '', centralCleanText: '  ')),
         isNull,
       );
+    });
+
+    test('aynı etiketi sürekli okumaz; yeni etiketi hemen, eskisini 12 sn sonra okur', () async {
+      final h = _Harness();
+      final t0 = DateTime(2026, 12, 25, 10);
+      Future<void> see(String text, int seconds) async {
+        h.registry.market.onOcrResult(
+          OcrScanResult(rawFullText: text, centralCleanText: text),
+          t0.add(Duration(seconds: seconds)),
+        );
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      h.speechBusy = true;
+      await see('Pınar tam yağlı süt', 0);
+      expect(h.spoken, isEmpty);
+      h.speechBusy = false; // kanal boşalınca aynı etiket kaybolmadan okunur
+      await see('Pınar tam yağlı süt', 1);
+      await see('Pınar tam yağlı süt', 2);
+      await see('Pınar tam yağlı sut 1', 3); // OCR titremesi
+      expect(h.spoken, <String>['Pınar tam yağlı süt']);
+      await see('Ülker çikolatalı gofret', 4);
+      expect(h.spoken.last, 'Ülker çikolatalı gofret');
+      await see('Ülker çikolatalı gofret', 17);
+      expect(h.spoken, hasLength(3));
     });
 
     test('özet son okunan metni verir', () {

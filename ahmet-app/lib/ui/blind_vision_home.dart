@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:para_tanima/para_tanima.dart' show MoneyResult;
 
 import '../app/service_providers.dart';
 import '../core/engines/currency_parser.dart';
 import '../core/engines/decision_engine.dart';
 import '../core/engines/local_assistant_engine.dart';
 import '../core/engines/lost_item_catalog.dart';
+import '../core/engines/voice_command_router.dart' show VoiceCommandType;
 import '../core/engines/object_finder_engine.dart';
 import '../core/models/app_mode.dart';
 import '../core/models/depth_zone_summary.dart';
@@ -37,6 +39,7 @@ import '../services/vision/ocr_vision_service.dart';
 import '../services/vision/vision_pipeline_service.dart';
 import '../services/vision/yolo_service.dart';
 import '../features/camera/camera_health_monitor.dart';
+import '../features/camera/vision_watchdog.dart';
 import '../features/home/eyes_free_actions.dart';
 import '../features/home/home_ui_state.dart';
 import '../features/modes/app_mode_provider.dart';
@@ -140,7 +143,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       haptics: _haptics,
       scene: _visionPipeline,
       latestSensorReading: () => _sensorManager.latestReading,
-      currentAddress: () => _locationService.snapshot.address,
+      currentAddress: () => _locationService.snapshot.isAddressCurrent
+          ? _locationService.snapshot.address
+          : null,
       latestFrame: () => _visionPipeline.latestFrame,
       vlmDetector: ref.read(vlmDetectorProvider),
       trialSink: ref.read(trialLogProvider.notifier),
@@ -148,6 +153,14 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     this,
   );
   final CameraHealthMonitor _cameraHealth = CameraHealthMonitor();
+
+  /// Kamera veya model sessizce durursa fark eder; [_checkVision] saniyede bir sorar.
+  final VisionWatchdog _visionWatchdog = VisionWatchdog();
+  Timer? _visionTimer;
+  bool _isRestartingCamera = false;
+
+  /// Kamera arka planda bilerek bırakıldı.
+  bool _cameraSuspended = false;
 
   /// Bas-Konuş cümlesini komuta çevirip uygular (`features/voice/`).
   late final VoiceCommandHandler _voiceCommands;
@@ -248,6 +261,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   void _wireStreams() {
     _subs.add(_visionPipeline.analysisStream.listen(_onFrameAnalysis));
     _subs.add(_visionPipeline.currencyStream.listen(_onCurrencyDetections));
+    _subs.add(_visionPipeline.moneyStream.listen(_onMoneyResult));
     _subs.add(_visionPipeline.ocrStream.listen(_onOcrResult));
     _subs.add(
       _visionPipeline.fpsStream.listen((fps) {
@@ -259,7 +273,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
         if (!mounted) return;
         _statusBanner = ready
             ? 'Yapay zeka aktif — merdiven, engel ve derinlik taranıyor.'
-            : 'Yapay zeka modeli yüklenemedi.';
+            : 'Yapay zeka modeli yüklenemedi, engel uyarısı veremiyorum.';
       }),
     );
     _subs.add(_sensorManager.readingStream.listen(_onSensorReading));
@@ -345,6 +359,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     if (permissionIssues.any((i) => i.permission.critical)) {
       unawaited(_haptics.triggerError());
     }
+    if (!mounted) return;
+    _visionTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _checkVision(),
+    );
 
     // Ekran kilitlenince de engel uyarıları sürsün (Android ön plan servisi).
     await _startBackgroundGuidance(permissionIssues);
@@ -393,6 +412,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   }
 
   void _suspendForBackground() {
+    _cameraSuspended = true;
     _audioCoordinator.silenceAll();
     _audioInterruptions.pausePolling();
     // Denetleyici eşzamanlı olarak bırakılır; önizleme hemen yeniden çizilsin.
@@ -467,6 +487,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
       final wasUnavailable = _cameraUnavailable;
       final ok = await _visionPipeline.resumeCamera();
+      _cameraSuspended = false;
       _cameraUnavailable = !ok;
       if (!mounted) return;
       _isTorchOn = _visionPipeline.isTorchOn;
@@ -571,6 +592,76 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     }
   }
 
+  // --- Görüntü nöbetçisi ------------------------------------------------------
+
+  void _checkVision() {
+    if (!mounted) return;
+    if (_cameraUnavailable ||
+        _cameraSuspended ||
+        _isRecoveringAfterResume ||
+        _isRestartingCamera ||
+        _visionPipeline.isCapturingPhoto) {
+      _visionWatchdog.pause();
+      return;
+    }
+    final report = _visionWatchdog.check(
+      DateTime.now(),
+      analysisExpected: _mode.usesObstacleDetection,
+      aiReady: _visionPipeline.isYoloReady,
+      aiFailed: _visionPipeline.aiLoadFailed,
+      lastFrameAt: _visionPipeline.lastFrameAt,
+      lastAnalysisAt: _visionPipeline.lastAnalysisAt,
+    );
+    if (report != null) unawaited(_announceVisionReport(report));
+  }
+
+  /// Görüntü durduğunda: eski kutular silinir, kullanıcıya söylenir ve
+  /// kamera / model yeniden başlatılır.
+  Future<void> _announceVisionReport(VisionReport report) async {
+    final recovered = report.kind == VisionReportKind.recovered;
+    if (!recovered) {
+      _detections = const <DetectionResult>[];
+      _depthSummary = null;
+      _activeAlert = null;
+    }
+    if (!_isListening) _statusBanner = report.message;
+    if (report.kind != VisionReportKind.retry) {
+      log.warning(_tag, 'Görüntü nöbetçisi: ${report.fault.name} (${report.kind.name})');
+      unawaited(recovered ? _haptics.triggerModeSwitch() : _haptics.triggerError());
+      if (!recovered) unawaited(_recoverVision(report.fault));
+    }
+    // Sessiz modda titreşim ve ekran yazısı yeter; susturma ayarı bozulmaz.
+    if (_isMuted) return;
+    final spoken = await _audioCoordinator.speak(
+      report.message,
+      priority: recovered
+          ? AudioPriority.userInteraction
+          : AudioPriority.criticalObstacle,
+    );
+    if (!spoken && !recovered) _visionWatchdog.postpone();
+  }
+
+  Future<void> _recoverVision(VisionFault fault) async {
+    if (fault != VisionFault.noFrames) {
+      await _visionPipeline.loadAiModels(reload: true);
+      return;
+    }
+    if (_isRestartingCamera) return;
+    _isRestartingCamera = true;
+    try {
+      await _visionPipeline.restartCamera();
+      // Bu sırada arka plana geçildiyse kamera açık kalmasın.
+      if (_cameraSuspended) await _visionPipeline.suspendCamera();
+    } finally {
+      _isRestartingCamera = false;
+      // Önizleme yeni kamera denetleyicisini çizsin.
+      if (mounted) {
+        _isTorchOn = _visionPipeline.isTorchOn;
+        setState(() {});
+      }
+    }
+  }
+
   // --- Kare akışları: aktif modun denetleyicisine dağıtılır ------------------
 
   void _onFrameAnalysis(FrameAnalysisResult analysis) {
@@ -581,6 +672,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   void _onCurrencyDetections(List<DetectionResult> detections) {
     _modes.of(_mode).onCurrencyDetections(detections, DateTime.now());
+  }
+
+  void _onMoneyResult(MoneyResult result) {
+    _modes.of(_mode).onMoneyResult(result, DateTime.now());
   }
 
   void _onOcrResult(OcrScanResult result) {
@@ -643,12 +738,17 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
         'Telefon düştü! Beni bulmak için sesi takip et. Durdurmak için ekrana dokun veya beni eline al.',
         priority: AudioPriority.userInteraction,
       );
-      // Cümle okunduktan hemen sonra yüksek sesli bulucu sinyali başlat (çakışmasız)
-      Future<void>.delayed(const Duration(milliseconds: 2800), () {
-        if (mounted && _isDropBeaconActive) {
-          unawaited(_spatialAudio.startDropBeacon());
-        }
-      });
+      // Bulucu sinyal cümle bitince başlar; üst üste binerse ikisi de anlaşılmaz.
+      final giveUpAt = DateTime.now().add(const Duration(seconds: 12));
+      while (mounted &&
+          _isDropBeaconActive &&
+          _audioCoordinator.isSpeechBusy &&
+          DateTime.now().isBefore(giveUpAt)) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      if (mounted && _isDropBeaconActive) {
+        await _spatialAudio.startDropBeacon();
+      }
     } else if (event.type == DeviceSensorEventType.pickedUp) {
       await _stopDropBeacon(announce: true);
     }
@@ -764,20 +864,33 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       depthSummary: _depthSummary,
       speechChannelBusy: _audioCoordinator.isSpeechBusy,
       criticalSpeechChannelBusy: _audioCoordinator.isCriticalSpeechBusy,
+      isNewFrame: false, // kutular son kamera karesinden, yalnızca mesafe yeni
     );
-    if (alert != null && alert.isTransparentObstacleWarning) {
-      if (mounted) {
-        _activeAlert = alert;
-        if (alert.spokenMessage != null) {
-          _statusBanner = alert.spokenMessage!;
-        }
-      }
-      _dispatchAlertFeedback(alert);
+    if (alert == null) return;
+    if (!alert.isTransparentObstacleWarning) {
+      // Kameranın gördüğü engeli bir sonraki kare söyler; burada konuşulmayan
+      // uyarının tekrar hakkı ve bekleme süresi yakılmasın.
+      _decisionEngine.rollbackSpoken(alert);
+      return;
     }
+    if (mounted) {
+      _activeAlert = alert;
+      if (alert.spokenMessage != null) {
+        _statusBanner = alert.spokenMessage!;
+      }
+    }
+    _dispatchAlertFeedback(alert);
   }
 
   Future<void> _dispatchAlertFeedback(ObstacleAlert alert) async {
-    if (_isMuted) return;
+    if (_isMuted) {
+      // Sessiz modda acil engel titreşimle bildirilir. Konuşmayla aynı kural
+      // geçerli: aynı yerde duran engel en fazla üç kez titreşir.
+      if (alert.shouldVibrate && alert.shouldSpeak) {
+        unawaited(_haptics.triggerCriticalObstacle());
+      }
+      return;
+    }
     if (alert.shouldVibrate) {
       unawaited(_haptics.triggerCriticalObstacle());
     }
@@ -878,16 +991,11 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   /// Yukarı kaydırma veya sesli "Neredeyim?" -> Canlı GPS adresini doğrudan sesli okur.
   Future<void> _speakCurrentLocation() async {
     final loc = _locationService.snapshot;
-    final String msg;
-    if (loc.address != null && loc.address!.trim().isNotEmpty) {
-      msg = 'Şu an bulunduğun konum: ${loc.address}.';
-    } else if (loc.errorMessage != null && loc.errorMessage!.isNotEmpty) {
-      msg = '${loc.errorMessage} Telefon ayarlarından konumu açıp tekrar dene.';
-    } else {
-      msg = 'Konum bilgisi alınıyor, birkaç saniye sonra tekrar dene.';
-      if (widget.autoStartPlatformServices) {
-        unawaited(_locationService.startTracking());
-      }
+    final msg = loc.spokenLocation;
+    // Konum yoksa veya takip durduysa "tekrar dene" gerçekten işe yarasın.
+    if (widget.autoStartPlatformServices &&
+        (!loc.isTracking || !loc.isAddressCurrent)) {
+      unawaited(_locationService.startTracking());
     }
     if (mounted) _statusBanner = msg;
     if (widget.autoStartPlatformServices) {
@@ -907,16 +1015,18 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     final nextMuted = forceMute ?? !_isMuted;
     _isMuted = nextMuted;
     _statusBanner = nextMuted
-        ? 'Sessiz moda alındı. Devam için aşağı kaydır veya devam et de.'
+        ? 'Sessiz moda alındı. Acil engelde yalnızca titreşim veririm. Devam için aşağı kaydır veya devam et de.'
         : 'Sesli rehberlik devam ediyor.';
     if (nextMuted) {
       await _audioCoordinator.silenceAll();
     }
+    // Sessizdeyken titreşimle geçen engeller ses açılınca yeniden söylensin.
+    _decisionEngine.resetCooldowns();
     if (widget.autoStartPlatformServices) {
       unawaited(_haptics.triggerModeSwitch());
       await _audioCoordinator.speak(
         nextMuted
-            ? 'Sessiz moda alındı. Devam etmek için aşağı kaydır veya devam et de.'
+            ? 'Sessiz moda alındı. Acil engelde yalnızca titreşim veririm. Devam etmek için aşağı kaydır veya devam et de.'
             : 'Sesli rehberlik devam ediyor.',
         priority: AudioPriority.userInteraction,
       );
@@ -1215,6 +1325,19 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   }
 
   @override
+  Future<String> runMoneyCommand(VoiceCommandType command) async {
+    if (_mode != AppMode.money) await _switchToMode(AppMode.money);
+    final money = _modes.money;
+    return switch (command) {
+      VoiceCommandType.moneyStartCounting => money.startCounting(),
+      VoiceCommandType.moneyFinishCounting => money.finishCounting(),
+      VoiceCommandType.moneyUndoLast => money.undoLast(),
+      VoiceCommandType.moneyResetCounting => money.resetCounting(),
+      _ => money.describeTotal(),
+    };
+  }
+
+  @override
   String markTrialFalseAlarm() => ref.read(trialLogProvider.notifier).markFalseAlarm();
 
   @override
@@ -1278,6 +1401,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   @override
   void dispose() {
     _tapDecisionTimer?.cancel();
+    _visionTimer?.cancel();
     _audioCoordinator.screenReaderSink = null;
     WidgetsBinding.instance.removeObserver(this);
     for (final sub in _subs) {

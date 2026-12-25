@@ -438,6 +438,9 @@ class DecisionEngine {
   /// Normal bir anons sürerken `false` olabilir; o zaman acil uyarı yine üretilir
   /// ve ses hakemi normal anonsu keserek onu okur. Verilmezse
   /// [speechChannelBusy] ile aynı kabul edilir.
+  ///
+  /// [isNewFrame] `false`: [detections] daha önce değerlendirilmiş bir kareden
+  /// geliyor (yalnızca sensör ölçümü yeni); kare onayı ilerletilmez.
   ObstacleAlert? evaluate({
     required List<DetectionResult> detections,
     SensorReading? sensorReading,
@@ -445,6 +448,7 @@ class DecisionEngine {
     DateTime? now,
     bool speechChannelBusy = false,
     bool? criticalSpeechChannelBusy,
+    bool isNewFrame = true,
   }) {
     final currentTime = now ?? DateTime.now();
     final criticalBusy = criticalSpeechChannelBusy ?? speechChannelBusy;
@@ -508,6 +512,7 @@ class DecisionEngine {
     final tracked = _tracker.updateAndFilter(
       rawCandidates: rawCandidates,
       now: currentTime,
+      isNewFrame: isNewFrame,
     );
 
     final candidates = <_ScoredCandidate>[];
@@ -904,6 +909,9 @@ class DecisionEngine {
   /// Harici bulut/VLM API'sine ihtiyaç duymadan YOLO 601-sınıf + saat yönü +
   /// dikey konum (`yerde`/`üstte`) + MiDaS açık koridor + OCR + GPS bilgisini
   /// akıcı Türkçe paragraf olarak özetler.
+  ///
+  /// [sceneAvailable] `false` ise (kamera/analiz durmuş) veya mercek kapalıysa
+  /// "engel yok" ya da "yol açık" denmez; görülmediği açıkça söylenir.
   String buildDetailedSceneDescription({
     required List<DetectionResult> detections,
     DepthZoneSummary? depthSummary,
@@ -912,11 +920,33 @@ class DecisionEngine {
     String? currentAddress,
     DateTime? now,
     bool includeAddress = false,
+    bool sceneAvailable = true,
   }) {
     final currentTime = now ?? DateTime.now();
     final hasSensor =
         sensorReading != null && sensorReading.isFresh(now: currentTime);
     final parts = <String>[];
+
+    final blindReason = cannotSeeReason(
+      sceneAvailable: sceneAvailable,
+      depthSummary: depthSummary,
+    );
+    if (blindReason != null) {
+      parts.add(blindReason);
+      if (hasSensor && sensorReading.filteredCm <= 150) {
+        parts.add(
+          'Sensör tam önünde ${sensorReading.meters.toStringAsFixed(1)} metrede bir engel algılıyor.',
+        );
+      }
+      if (includeAddress &&
+          currentAddress != null &&
+          currentAddress.trim().isNotEmpty) {
+        parts.add('Konumun: $currentAddress.');
+      }
+      return parts.join(' ');
+    }
+    final isDark = depthSummary?.isDarkEnvironment ?? false;
+    if (isDark) parts.add('Ortam karanlık, çevreyi net göremiyorum.');
 
     // 1. Acil merdiven / yaya geçidi / trafik ışığı özeti
     if (depthSummary != null &&
@@ -926,29 +956,12 @@ class DecisionEngine {
     }
 
     // 2. Anlamlı nesneleri tekilleştirip en yakından uzağa saat yönüyle listele
-    final rawItems = <({DetectionResult det, String label, int distCm})>[];
-    for (final det in detections) {
-      final isKnown = getDisplayLabel(det.label) != null;
-      final label = getDisplayLabel(
-        det.label,
-        allowUnknownFallback: !isKnown &&
-            !det.isUnknownObstacle &&
-            det.confidence >= 0.28 &&
-            det.boxAreaRatio >= 0.04,
-      );
-      if (label == null) continue;
-      final isCenter =
-          det.normalizedCenterX >= 0.30 && det.normalizedCenterX <= 0.70;
-      final distCm = (isCenter && hasSensor)
-          ? sensorReading.filteredCm
-          : estimateDistance(
-              areaRatio: det.boxAreaRatio,
-              depthProximity: det.depthProximity,
-            );
-      rawItems.add((det: det, label: label, distCm: distCm));
-    }
-
-    rawItems.sort((a, b) => a.distCm.compareTo(b.distCm));
+    final rawItems = nearestObjects(
+      detections: detections,
+      depthSummary: depthSummary,
+      sensorReading: sensorReading,
+      now: currentTime,
+    );
     final seenLabelDir = <String>{};
     final describedObjects = <String>[];
     for (final item in rawItems) {
@@ -995,7 +1008,11 @@ class DecisionEngine {
         '${closeSides.join(' ve ')} tanımlanamayan yakın bir katı engel bulunuyor.',
       );
     } else {
-      parts.add('Önünde belirgin bir engel görünmüyor.');
+      parts.add(
+        isDark
+            ? 'Seçebildiğim bir engel yok ama emin olamam.'
+            : 'Önünde belirgin bir engel görünmüyor.',
+      );
     }
 
     // 3. Yaya geçidi + Serbest Yol / Açık Koridor Rehberi (#1)
@@ -1003,15 +1020,23 @@ class DecisionEngine {
       if (depthSummary.crosswalkConfidence >= crosswalkConfidenceThreshold) {
         parts.add('Zeminde yaya geçidi çizgileri görünüyor.');
       }
-      switch (depthSummary.openDirection) {
+      // Yakında bir engel sayılmışken veya karanlıkta "ön taraf açık" denmez.
+      final frontOccupied = rawItems.any(
+            (i) =>
+                i.distCm <= 200 &&
+                i.det.normalizedCenterX >= 0.30 &&
+                i.det.normalizedCenterX <= 0.70,
+          ) ||
+          (hasSensor && sensorReading.filteredCm <= 200);
+      switch (isDark ? 'unknown' : depthSummary.openDirection) {
         case 'center':
-          parts.add('Ön taraf yürümeye açık.');
+          if (!frontOccupied) parts.add('Ön taraf açık görünüyor.');
           break;
         case 'right':
-          parts.add('Önün dar veya kapalı, sağ taraf yürümeye açık.');
+          parts.add('Önün dar veya kapalı, sağ taraf açık görünüyor.');
           break;
         case 'left':
-          parts.add('Önün dar veya kapalı, sol taraf yürümeye açık.');
+          parts.add('Önün dar veya kapalı, sol taraf açık görünüyor.');
           break;
         case 'none':
           parts.add('Önün ve yanların kapalı, yavaş ilerle.');
@@ -1039,6 +1064,60 @@ class DecisionEngine {
     return parts.join(' ');
   }
 
+  /// Kamera şu an güvenilir görmüyorsa söylenecek cümle, görüyorsa `null`.
+  static String? cannotSeeReason({
+    required bool sceneAvailable,
+    DepthZoneSummary? depthSummary,
+  }) {
+    if (!sceneAvailable) {
+      return 'Kamera şu an çevreyi göremiyor, önünün açık olup olmadığını söyleyemem.';
+    }
+    if (depthSummary?.isLensLikelyBlocked ?? false) {
+      return 'Kamera önü kapalı görünüyor, çevreyi göremiyorum. Elini veya kılıfı kontrol et.';
+    }
+    return null;
+  }
+
+  /// Kadrajdaki anlamlı nesneler, en yakından uzağa. Durumsuzdur: uyarıların
+  /// tekrar sayacına ve bekleme süresine dokunmaz (kullanıcı sorularında güvenli).
+  List<({DetectionResult det, String label, int distCm})> nearestObjects({
+    required List<DetectionResult> detections,
+    DepthZoneSummary? depthSummary,
+    SensorReading? sensorReading,
+    DateTime? now,
+  }) {
+    final hasSensor =
+        sensorReading != null && sensorReading.isFresh(now: now ?? DateTime.now());
+    final items = <({DetectionResult det, String label, int distCm})>[];
+    for (final det in detections) {
+      final isKnown = getDisplayLabel(det.label) != null;
+      // Uyarı olarak söylenmeyecek kadar zayıf tespit özette de söylenmez.
+      if (isKnown &&
+          !meetsConfidenceThreshold(det, depthSummary: depthSummary)) {
+        continue;
+      }
+      final label = getDisplayLabel(
+        det.label,
+        allowUnknownFallback: !isKnown &&
+            !det.isUnknownObstacle &&
+            det.confidence >= 0.28 &&
+            det.boxAreaRatio >= 0.04,
+      );
+      if (label == null) continue;
+      final isCenter =
+          det.normalizedCenterX >= 0.30 && det.normalizedCenterX <= 0.70;
+      final distCm = (isCenter && hasSensor)
+          ? sensorReading.filteredCm
+          : estimateDistance(
+              areaRatio: det.boxAreaRatio,
+              depthProximity: det.depthProximity,
+            );
+      items.add((det: det, label: label, distCm: distCm));
+    }
+    items.sort((a, b) => a.distCm.compareTo(b.distCm));
+    return items;
+  }
+
   /// [AudioCoordinator] konuşmayı meşguliyet nedeniyle elediyse, o uyarının
   /// boşa yanmış tekrar sayacını geri alır; kanal açılınca anında yeniden konuşur.
   void rollbackSpoken(ObstacleAlert alert) {
@@ -1048,10 +1127,17 @@ class DecisionEngine {
     } else if (alert.objectLabel == 'yakın nesne') {
       _tracker.rollbackSpoken('__depth_${alert.directionText}__');
     } else if (alert.objectLabel == 'yaya geçidi') {
-      _tracker.rollbackSpoken('__crosswalk__');
+      // Geometrik algılama ile YOLO'nun gördüğü yaya geçidi ayrı sayılır.
+      _tracker.rollbackSpoken(
+        alert.spokenMessage == 'Önünde yaya geçidi var.'
+            ? '__crosswalk__'
+            : alert.objectLabel,
+      );
     } else if (alert.objectLabel == 'merdiven' &&
         alert.spokenMessage == 'Dikkat, önünde merdiven var.') {
       _tracker.rollbackSpoken('__geo_stairs__');
+    } else if (alert.objectLabel != 'trafik ışığı') {
+      _tracker.rollbackSpoken(alert.objectLabel);
     } else {
       _tracker.rollbackSpoken(alert.objectLabel);
       _tracker.rollbackSpoken('trafik_isigi_red');

@@ -58,10 +58,15 @@ class SceneTracker {
 
   /// Ham tespit listesini çakışma birleştirme + 2-kare onay + EMA mesafe
   /// yumuşatmasından geçirir.
+  ///
+  /// [isNewFrame] `false` ise aynı kare yeniden değerlendiriliyordur (ör. yeni
+  /// bir sensör ölçümü geldi): kare onayı ve mesafe yumuşatması ilerletilmez,
+  /// yoksa tek karelik hayalet tespit "ikinci kare" sayılıp onaylanırdı.
   List<TrackedDetection> updateAndFilter({
     required List<({DetectionResult detection, String turkishLabel, int rawDistanceCm})>
         rawCandidates,
     required DateTime now,
+    bool isNewFrame = true,
   }) {
     // 1. Örtüşen kutularda genel/tekrar etiketleri birleştir (IoU > 0.55)
     final deduped = _deduplicateOverlapping(rawCandidates);
@@ -76,7 +81,10 @@ class SceneTracker {
 
       final int smoothedCm;
       final int seenFrames;
-      if (prev != null && now.difference(prev.lastSeenAt) <= presenceWindow) {
+      if (prev != null && !isNewFrame) {
+        smoothedCm = prev.smoothedDistanceCm;
+        seenFrames = prev.seenFrames;
+      } else if (prev != null && now.difference(prev.lastSeenAt) <= presenceWindow) {
         smoothedCm = ((prev.smoothedDistanceCm * 0.50) + (item.rawDistanceCm * 0.50)).round();
         seenFrames = prev.seenFrames + 1;
       } else {
@@ -84,11 +92,13 @@ class SceneTracker {
         seenFrames = 1;
       }
 
-      _tracks[zoneKey] = _FrameTrackState(
-        smoothedDistanceCm: smoothedCm,
-        seenFrames: seenFrames,
-        lastSeenAt: now,
-      );
+      if (isNewFrame) {
+        _tracks[zoneKey] = _FrameTrackState(
+          smoothedDistanceCm: smoothedCm,
+          seenFrames: seenFrames,
+          lastSeenAt: now,
+        );
+      }
 
       // Kritik uyarılar (merdiven, yaya ışığı, trafik ışığı) da tek karelik hayalet olmaması
       // için yüksek güven (>= 0.62) yoksa en az 2 kare onayı bekler.

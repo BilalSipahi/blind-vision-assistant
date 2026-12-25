@@ -20,7 +20,25 @@ class DepthZoneSummary {
     this.stairConfidence = 0.0,
     this.crosswalkConfidence = 0.0,
     this.unknownObstacles = const <DetectionResult>[],
+    this.isAvailable = true,
   });
+
+  /// Derinlik motoru sonuç vermediğinde (henüz yüklenmedi, hata aldı veya
+  /// kaynak JPEG) kullanılır. Yön bilgisi `'unknown'`dır: "ön taraf açık"
+  /// iddiası yalnızca gerçek ölçümden çıkabilir.
+  static const DepthZoneSummary unavailable = DepthZoneSummary(
+    leftProximity: 0,
+    centerProximity: 0,
+    rightProximity: 0,
+    hasCloseLeft: false,
+    hasCloseCenter: false,
+    hasCloseRight: false,
+    openDirection: 'unknown',
+    isAvailable: false,
+  );
+
+  /// Bu özet gerçek bir derinlik ölçümünden mi geliyor?
+  final bool isAvailable;
 
   /// Sol bölge (%0–%33) göreceli yakınlık [0.0 uzak .. 1.0 çok yakın].
   final double leftProximity;
@@ -36,7 +54,8 @@ class DepthZoneSummary {
   final bool hasCloseCenter;
   final bool hasCloseRight;
 
-  /// Serbest Yol Rehberi: en açık geçiş yönü (`'left'`, `'center'`, `'right'`, `'none'`).
+  /// Serbest Yol Rehberi: en açık geçiş yönü (`'left'`, `'center'`, `'right'`,
+  /// `'none'`; ölçüm yoksa `'unknown'`).
   final String openDirection;
 
   /// Kamera karesi ortalama parlaklığı [0..255] (karanlık ortam & kapalı lens tespiti).
@@ -68,16 +87,7 @@ class DepthZoneSummary {
   }
 
   factory DepthZoneSummary.fromMap(Map<dynamic, dynamic>? map) {
-    if (map == null) {
-      return const DepthZoneSummary(
-        leftProximity: 0,
-        centerProximity: 0,
-        rightProximity: 0,
-        hasCloseLeft: false,
-        hasCloseCenter: false,
-        hasCloseRight: false,
-      );
-    }
+    if (map == null || map.isEmpty) return unavailable;
 
     final rawBoxes = map['unknownObstacles'];
     final obstacles = <DetectionResult>[];
@@ -114,7 +124,7 @@ class DepthZoneSummary {
       hasCloseLeft: map['hasCloseLeft'] == true,
       hasCloseCenter: map['hasCloseCenter'] == true,
       hasCloseRight: map['hasCloseRight'] == true,
-      openDirection: map['openDirection']?.toString() ?? 'center',
+      openDirection: map['openDirection']?.toString() ?? 'unknown',
       avgLuma: ((map['avgLuma'] as num?)?.toDouble() ?? 128.0).clamp(0.0, 255.0),
       lumaStd: ((map['lumaStd'] as num?)?.toDouble() ?? 32.0).clamp(0.0, 128.0),
       stairConfidence: ((map['stairConfidence'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0),
