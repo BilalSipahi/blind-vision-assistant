@@ -36,12 +36,12 @@ enum AppMode {
     accentColor: Color(0xFF00E676),
   ),
 
-  /// 3 — Etiket, metin ve ilaç son kullanma tarihi okuma.
+  /// 3 — Ürün tanıma, son kullanma tarihi, alerjen, fiyat, sepet ve liste.
   market(
     title: 'Market',
     shortLabel: 'Market',
     spokenAnnouncement:
-        'Market modu. Etiket, metin ve ilaç son kullanma tarihini okuyorum. Özet için iki kez dokun.',
+        'Market modu. Ürünün barkodunu kameraya tut. Sonra adını, tarihini, içindekileri veya fiyatını sor.',
     icon: Icons.shopping_cart_rounded,
     accentColor: Color(0xFFFFD600),
   ),

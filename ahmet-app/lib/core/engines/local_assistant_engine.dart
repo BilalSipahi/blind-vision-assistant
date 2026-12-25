@@ -43,7 +43,7 @@ class LocalAssistantEngine {
 
   static final RegExp _moneyQuestion = RegExp(
     r'\bkac (lira|para|tl)\b|\bbanknot|\bpara(yi|m|mi|lar|lari|nin)?\b'
-    r'|\bne kadar (para|lira|eder|ediyor)\b|^(bu )?ne kadar$',
+    r'|\bne kadar (para|lira|eder|ediyor)\b|^((bu|bunlar|hepsi|tamami)( toplam)? )?ne kadar$',
   );
   static final RegExp _textQuestion = RegExp(
     r'ne yaziyor|\btabela|\byazi|\bmetin|\boku(?!l)|\bfiyat|\betiket',

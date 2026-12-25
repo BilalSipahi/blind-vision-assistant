@@ -290,6 +290,21 @@ void main() {
         'Fiyat etiketi oku': 'readPrice',
         'Bu kaç lira?': 'readPrice',
         'Kaç gram?': 'readAmount',
+        'Gramajı ne kadar?': 'readAmount',
+        'Ağırlığı ne kadar?': 'readAmount',
+        'Bunun fiyatı ne kadar?': 'readPrice',
+        'Kilosu kaç lira?': 'readPrice',
+        'Adı ne?': 'describeProduct',
+        'Ürünün adı ne?': 'describeProduct',
+        'Bunun ismi ne?': 'describeProduct',
+        'Süt var mı?': 'checkAllergens [sut]',
+        'Yiyebilir miyim?': 'checkAllergens',
+        'Bunu yiyebilir miyim?': 'checkAllergens',
+        'Benim için güvenli mi?': 'checkAllergens',
+        'Bana zararlı mı?': 'checkAllergens',
+        'Sakıncalı mı?': 'checkAllergens',
+        'Ne zamana kadar kullanabilirim?': 'readExpiry',
+        'Tekrar tara': 'scanBarcode',
         'Markası ne?': 'readBrand',
         'Pişirme süresi kaç dakika?': 'readCooking',
         'Ne yazıyor?': 'readText',
@@ -338,12 +353,22 @@ void main() {
 
     test('başka özelliklerin cümlelerine karışmaz', () {
       for (final s in <String>[
+        'Yol güvenli mi?', 'Karşıya geçmem güvenli mi?', 'Engel var mı?', 'Yakında araba var mı?', //
         'Çantamı bul', 'Sepetim nerede', 'Para modu', 'Önümde ne var?', 'Neredeyim', 'Feneri aç', 'İlacımı içtim', //
       ]) {
         expect(parse(s), isNull, reason: s);
       }
       for (final s in <String>['Son kullanma tarihi ne?', 'Bu kaç lira?', 'Toplam ne kadar?', 'İçinde ne var?']) {
         expect(parse(s, market: false), isNull, reason: s);
+      }
+    });
+
+    test('"tekrar ara" son cümleyi okumaz, aramayı yeniden başlatır', () {
+      for (final s in <String>['Tekrar ara', 'Bir daha ara', 'Yeniden bul', 'Aramaya devam et']) {
+        expect(VoiceCommandRouter.parse(s).type, VoiceCommandType.resumeLostItemSearch, reason: s);
+      }
+      for (final s in <String>['Tekrar', 'Tekrar et', 'Bir daha söyle', 'Tekrar oku']) {
+        expect(VoiceCommandRouter.parse(s).type, VoiceCommandType.repeatLast, reason: s);
       }
     });
 

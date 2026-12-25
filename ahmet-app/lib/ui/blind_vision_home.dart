@@ -28,6 +28,8 @@ import '../features/market/domain/packaging_text.dart';
 import '../features/market/presentation/market_settings_sheet.dart';
 import '../features/market/presentation/market_status_card.dart';
 import '../features/market/presentation/market_test_sheet.dart';
+import '../features/market/data/market_database.dart';
+import '../features/money/domain/money_privacy.dart';
 import '../features/money/presentation/money_eval_sheet.dart';
 import '../features/reminder/application/medication_reminder_controller.dart';
 import '../features/reminder/domain/medication_command.dart';
@@ -35,6 +37,7 @@ import '../services/audio/audio_coordinator.dart';
 import '../services/audio/audio_interruption_service.dart';
 import '../services/audio/binaural_synthesizer.dart' show Earcon;
 import '../services/audio/haptic_service.dart';
+import '../services/audio/on_device_speech.dart';
 import '../services/audio/spatial_audio_service.dart';
 import '../services/audio/voice_assistant_service.dart';
 import '../services/hardware/device_sensors_service.dart';
@@ -55,6 +58,8 @@ import '../features/home/home_ui_state.dart';
 import '../features/modes/app_mode_provider.dart';
 import '../features/modes/mode_controller.dart';
 import '../features/modes/mode_registry.dart';
+import '../features/user_study/application/study_controller.dart';
+import '../features/user_study/presentation/study_sheet.dart';
 import '../features/voice/voice_command_handler.dart';
 import 'sheets/hardware_sheet.dart';
 import 'sheets/map_sheet.dart';
@@ -139,6 +144,16 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     audioInterruptionServiceProvider,
   );
   late final GuidanceForegroundService _foreground;
+
+  /// Test Modu; kapalıyken olayları saymaz.
+  late final StudyController _study;
+
+  /// Gizli mod ve internetli konuşma izninin saklandığı yer.
+  late final MarketDatabase _settings;
+  bool _moneyPrivacy = false;
+
+  /// Telefonun internetsiz anlayamadığı söylendi; onay için ikinci uzun basma bekleniyor.
+  DateTime? _onlineSpeechOfferedAt;
 
   /// Uygulama arka planda mı (ekran kilitli veya başka uygulamada)?
   bool _inBackground = false;
@@ -237,8 +252,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   bool get _isMuted => _uiState.isMuted;
   set _isMuted(bool value) => _patchUi((s) => s.copyWith(isMuted: value));
   String get _statusBanner => _uiState.statusBanner;
-  set _statusBanner(String value) =>
-      _patchUi((s) => s.copyWith(statusBanner: value));
+  set _statusBanner(String value) => _patchUi(
+    (s) => s.copyWith(statusBanner: _hidesMoney ? MoneyPrivacy.screen(value) : value),
+  );
   set _lastTranscript(String value) =>
       _patchUi((s) => s.copyWith(lastTranscript: value));
   bool get _isListening => _uiState.isListening;
@@ -262,10 +278,14 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     // Tüm servisler burada okunur: ekran kapandıktan sonra `ref` kullanılamaz.
     _medication = ref.read(medicationReminderProvider);
     _medicationAlarm = ref.read(medicationAlarmProvider);
+    _study = ref.read(studyProvider.notifier);
+    _settings = ref.read(marketDatabaseProvider);
     _modes = _createModes();
     _voiceCommands = _createVoiceCommands();
     _foreground = ref.read(guidanceForegroundServiceProvider);
     _audioCoordinator.screenReaderSink = _sayWithScreenReader;
+    _audioCoordinator.speechFilter = _filterSpeech;
+    _audioCoordinator.onSpeechStarted = _onSpeechStarted;
     WidgetsBinding.instance.addObserver(this);
     _audioCoordinator.onListeningEnded = _onListeningSessionEnded;
     _wireStreams();
@@ -352,6 +372,7 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
   Future<void> _bootstrapAllSystems() async {
     unawaited(_refreshMedication());
+    await _loadPrivacySettings();
     final permissionIssues = await _permissions.requestAll();
 
     await _spatialAudio.initialize();
@@ -601,7 +622,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     DepthZoneSummary? depth,
   }) {
     if (!mounted) return;
-    _detections = detections;
+    // Gizli modda paranın kutusu ve değeri ekranda da görünmez.
+    _detections = _hidesMoney ? const <DetectionResult>[] : detections;
     if (depth != null) _depthSummary = depth;
   }
 
@@ -1049,7 +1071,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     String? spokenOverride,
   }) async {
     final previous = _mode;
-    if (targetMode != previous) _modes.of(previous).onExit();
+    if (targetMode != previous) {
+      _modes.of(previous).onExit();
+      _study.modeChanged();
+    }
     _visionPipeline.setMode(targetMode);
     _decisionEngine.resetCooldowns();
     _currencyVisionEngine.reset();
@@ -1178,6 +1203,8 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     final searchStatus = _mode == AppMode.lostItem ? _modes.lostItem.repeat(DateTime.now()) : null;
     if (searchStatus != null && mounted) _statusBanner = searchStatus;
     final text = searchStatus ??
+        // Ekranda tutar gizlidir; kulaklık varsa tekrar yine söylenebilmeli.
+        (_hidesMoney ? _modes.money.buildSummary() : null) ??
         (_statusBanner.trim().isNotEmpty ? _statusBanner : _mode.spokenAnnouncement);
     if (widget.autoStartPlatformServices) {
       unawaited(_haptics.triggerModeSwitch());
@@ -1312,6 +1339,16 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
 
     if (!widget.autoStartPlatformServices) return;
 
+    if (_acceptsOnlineSpeech()) {
+      _isListening = false;
+      _voiceAssistant.allowOnlineSpeech = true;
+      await _saveSetting(onlineSpeechKey, true);
+      const msg = 'İnternetli konuşma açıldı. Kapatmak için internetli konuşmayı kapat de. Şimdi uzun basıp konuşabilirsin.';
+      showStatus(msg);
+      await _audioCoordinator.speak(msg, priority: AudioPriority.userInteraction);
+      return;
+    }
+
     if (_audioCoordinator.isOutputSuspended) {
       // Görüşme sürerken mikrofon açılmaz; titreşimle bildir.
       unawaited(_haptics.triggerError());
@@ -1342,7 +1379,9 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     if (!started) {
       await _audioCoordinator.endListening(
         session,
-        ListeningEndReason.startFailed,
+        _voiceAssistant.needsOnlineConsent
+            ? ListeningEndReason.onDeviceUnavailable
+            : ListeningEndReason.startFailed,
       );
     }
   }
@@ -1373,7 +1412,21 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       _lastTranscript = words;
       _statusBanner = 'Analiz ediliyor: "$words"';
     }
+    _countCommand(words);
     await _voiceCommands.handle(words);
+  }
+
+  /// Test Modu'nun gördüğü komut türü; söylenen cümle verilmez.
+  void _countCommand(String words) {
+    final cmd = VoiceCommandRouter.parse(
+      words,
+      awaitingTorchConsent: awaitingTorchConsent,
+      reminder: reminderContext,
+      marketActive: _mode == AppMode.market,
+    );
+    _study.commandHeard(
+      <String?>[cmd.type.name, cmd.market?.type.name, cmd.targetMode?.name, cmd.lostItem].nonNulls.join(':'),
+    );
   }
 
   /// Koordinatör bir dinleme oturumunu kapattığında (her neden için bir kez) çağrılır.
@@ -1390,9 +1443,14 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
       case ListeningEndReason.noSpeech:
       case ListeningEndReason.timeout:
       case ListeningEndReason.error:
+        _study.commandNotHeard();
         _statusBanner = 'Seni duyamadım. Tekrar denemek için uzun bas.';
       case ListeningEndReason.startFailed:
         _statusBanner = 'Mikrofon veya Türkçe konuşma tanıma başlatılamadı.';
+      case ListeningEndReason.onDeviceUnavailable:
+        _onlineSpeechOfferedAt = DateTime.now();
+        unawaited(_haptics.triggerError());
+        _statusBanner = 'Telefon konuşmayı internetsiz anlayamıyor. İzin için bir kez daha uzun bas.';
       case ListeningEndReason.cancelled:
         _statusBanner = 'Dinleme kapatıldı.';
       case ListeningEndReason.result:
@@ -1459,6 +1517,92 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
         onSpeak: (text) async {
           if (!widget.autoStartPlatformServices) return;
           await _audioCoordinator.speak(text, priority: AudioPriority.userInteraction);
+        },
+      ),
+    );
+  }
+
+  // --- Gizlilik: para tutarı ve konuşma tanıma -------------------------------
+
+  bool get _hidesMoney => _moneyPrivacy && mounted && _mode == AppMode.money;
+
+  bool get _amountsAloud => !_hidesMoney || _spatialAudio.isHeadphoneConnected;
+
+  String _filterSpeech(String text) =>
+      _amountsAloud ? text : MoneyPrivacy.speech(text);
+
+  void _onSpeechStarted(String text) {
+    _study.responseStarted();
+    if (_amountsAloud) return;
+    final pulses = MoneyPrivacy.pulses[MoneyPrivacy.singleNote(text)];
+    if (pulses != null) unawaited(_haptics.triggerBanknote(pulses));
+  }
+
+  Future<void> _loadPrivacySettings() async {
+    // Takılan bir veritabanı uygulamanın açılışını bekletmesin.
+    const limit = Duration(seconds: 2);
+    try {
+      _moneyPrivacy =
+          await _settings.setting(moneyPrivacyKey).timeout(limit) != null;
+      _voiceAssistant.allowOnlineSpeech =
+          await _settings.setting(onlineSpeechKey).timeout(limit) != null;
+    } catch (e, st) {
+      log.warning(_tag, 'Gizlilik ayarları okunamadı', e, st);
+    }
+  }
+
+  Future<void> _saveSetting(String key, bool enabled) async {
+    if (!widget.autoStartPlatformServices) return;
+    try {
+      await _settings.setSetting(key, enabled ? '1' : null);
+    } catch (e, st) {
+      log.warning(_tag, 'Gizlilik ayarı yazılamadı', e, st);
+    }
+  }
+
+  /// Uyarı cümlesi bittikten sonraki uzun basma izin sayılır. Cümle sürerken
+  /// basan kullanıcı neye izin verdiğini duymamış olabilir.
+  bool _acceptsOnlineSpeech() {
+    final offeredAt = _onlineSpeechOfferedAt;
+    if (offeredAt == null || _audioCoordinator.isSpeechBusy) return false;
+    _onlineSpeechOfferedAt = null;
+    return _voiceAssistant.needsOnlineConsent &&
+        DateTime.now().difference(offeredAt) < const Duration(minutes: 1);
+  }
+
+  @override
+  Future<String> disallowOnlineSpeech() async {
+    _voiceAssistant.allowOnlineSpeech = false;
+    await _saveSetting(onlineSpeechKey, false);
+    return 'İnternetli konuşma kapandı. Sesin telefondan çıkmayacak.'
+        '${_voiceAssistant.needsOnlineConsent ? ' Bu telefonda sesli komutlar çalışmayacak.' : ''}';
+  }
+
+  @override
+  Future<String> setMoneyPrivacy(bool enabled) async {
+    _moneyPrivacy = enabled;
+    if (_hidesMoney) _detections = const <DetectionResult>[];
+    await _saveSetting(moneyPrivacyKey, enabled);
+    return enabled ? MoneyPrivacy.onMessage : MoneyPrivacy.offMessage;
+  }
+
+  @override
+  void openStudyPanel() => unawaited(_openStudyPanel());
+
+  Future<void> _openStudyPanel() async {
+    if (widget.autoStartPlatformServices) {
+      await _voiceAssistant.refreshOnDeviceSpeech();
+    }
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.black,
+      builder: (_) => StudySheet(
+        checks: <String, bool>{
+          'Konuşma telefonun içinde tanınıyor':
+              _voiceAssistant.onDeviceSpeech == OnDeviceSpeech.ready,
+          'Kulaklık bağlı': _spatialAudio.isHeadphoneConnected,
         },
       ),
     );
@@ -1587,7 +1731,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   void dispose() {
     _tapDecisionTimer?.cancel();
     _visionTimer?.cancel();
-    _audioCoordinator.screenReaderSink = null;
+    _audioCoordinator
+      ..screenReaderSink = null
+      ..speechFilter = null
+      ..onSpeechStarted = null;
     WidgetsBinding.instance.removeObserver(this);
     for (final sub in _subs) {
       sub.cancel();
@@ -1618,6 +1765,12 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
               sensorManager: _sensorManager,
               onReplay: () => unawaited(_repeatLastAnnouncement()),
               onToggleMute: () => unawaited(_toggleMute()),
+              onFinishStudyTask: ref.watch(studyProvider.select((s) => s.active != null))
+                  ? () {
+                      _study.stop();
+                      openStudyPanel();
+                    }
+                  : null,
             ),
 
             // 2. ORTA CANLI KAMERA ALANI + KUTU ÇİZİMİ + TELEMETRİ + GÖZSÜZ HAREKETLER

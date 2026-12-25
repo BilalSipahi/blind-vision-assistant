@@ -67,6 +67,18 @@ class _FakeActions implements VoiceCommandActions {
     calls.add('money:${command.name}');
     return 'para komutu';
   }
+  @override
+  Future<String> setMoneyPrivacy(bool enabled) async {
+    calls.add('moneyPrivacy:$enabled');
+    return 'gizli mod';
+  }
+  @override
+  Future<String> disallowOnlineSpeech() async {
+    calls.add('disallowOnlineSpeech');
+    return 'kapandı';
+  }
+  @override
+  void openStudyPanel() => calls.add('openStudyPanel');
   String? marketAnswer;
   @override
   Future<String?> handleMarket(MarketCommand command) async {
@@ -315,6 +327,33 @@ void main() {
       await handler.handle('Bu kaç lira?');
       expect(actions.calls, <String>['market:readPrice']);
       expect(spoken.last, 'Fiyatı 24 lira 90 kuruş.');
+    });
+
+    test('para modundayken "paraları say" saymayı başlatır, başka modda moda geçer', () async {
+      await handler.handle('Paraları say');
+      actions.currentMode = AppMode.money;
+      await handler.handle('Paraları say');
+      await handler.handle('Para modu');
+      await handler.handle('Hepsi ne kadar?');
+      expect(actions.calls, <String>[
+        'switchToMode:money',
+        'money:moneyStartCounting',
+        'switchToMode:money',
+        'money:moneyTotal',
+      ]);
+    });
+
+    test('gizli mod, internetli konuşma ve test modu komutları', () async {
+      for (final s in <String>[
+        'Gizli modu aç', 'Gizli modu kapat', 'Mahremiyet modu', 'Tutarı gizle', 'Tutarı göster', //
+        'İnternetli konuşmayı kapat', 'Test modu', 'Kullanıcı testi',
+      ]) {
+        await handler.handle(s);
+      }
+      expect(actions.calls, <String>[
+        'moneyPrivacy:true', 'moneyPrivacy:false', 'moneyPrivacy:true', 'moneyPrivacy:true', 'moneyPrivacy:false', //
+        'disallowOnlineSpeech', 'openStudyPanel', 'openStudyPanel',
+      ]);
     });
 
     test('market modunda kalıp dışı soru önce ürüne, sonra genel asistana gider', () async {

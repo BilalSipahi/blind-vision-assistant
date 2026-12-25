@@ -7,6 +7,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import '../logging/app_logger.dart';
 import 'audio_types.dart';
+import 'on_device_speech.dart';
 
 /// Dinleme bitti: [words] en olası metin, [alternatives] tanıyıcının diğer
 /// tahminleri (olasılık sırasıyla).
@@ -31,6 +32,7 @@ class VoiceAssistantService {
     SpeechToText? stt,
     this.onSpeechFinished,
     this.ttsRetryInterval = const Duration(seconds: 10),
+    this._onDeviceChecker = const OnDeviceSpeechChecker(),
   })  : _tts = tts ?? FlutterTts(),
         _stt = stt ?? SpeechToText();
 
@@ -38,6 +40,23 @@ class VoiceAssistantService {
 
   final FlutterTts _tts;
   final SpeechToText _stt;
+  final OnDeviceSpeechChecker _onDeviceChecker;
+
+  /// Son öğrenilen durum; `null` = henüz sorulmadı.
+  OnDeviceSpeech? _onDevice;
+  OnDeviceSpeech? get onDeviceSpeech => _onDevice;
+
+  /// Kullanıcı, sesinin internetteki konuşma hizmetine gitmesine izin verdi mi?
+  /// Telefon kendi içinde tanıyabiliyorsa izin verilmiş olsa da kullanılmaz.
+  bool allowOnlineSpeech = false;
+
+  /// Dinlemek için önce kullanıcının izni gerekiyor.
+  bool get needsOnlineConsent =>
+      !allowOnlineSpeech && _onDevice == OnDeviceSpeech.unavailable;
+
+  /// Durumu yeniden sorar (dil paketi sonradan yüklenmiş olabilir).
+  Future<OnDeviceSpeech> refreshOnDeviceSpeech() async =>
+      _onDevice = await _onDeviceChecker.check();
 
   /// STT motorunun bir oturumda en fazla dinleyeceği süre.
   static const Duration listenFor = Duration(seconds: 9);
@@ -240,6 +259,8 @@ class VoiceAssistantService {
       }
     }
     if (!_sttAvailable) return false;
+    if (_onDevice == null || needsOnlineConsent) await refreshOnDeviceSpeech();
+    if (needsOnlineConsent) return false;
 
     await stopSpeaking();
     _isListening = true;
@@ -255,6 +276,7 @@ class VoiceAssistantService {
         listenOptions: SpeechListenOptions(
           listenMode: ListenMode.confirmation,
           partialResults: true,
+          onDevice: _onDevice != OnDeviceSpeech.unavailable,
         ),
         // ignore: deprecated_member_use
         localeId: 'tr_TR',
@@ -342,6 +364,17 @@ class VoiceAssistantService {
   void _handleSttError(SpeechRecognitionError error) {
     if (!_listenSessionOpen) return;
     log.warning(_tag, 'Konuşma tanıma hatası: ${error.errorMsg} (kalıcı: ${error.permanent})');
+    if (error.errorMsg.startsWith('error_language_') &&
+        _onDevice != OnDeviceSpeech.unavailable) {
+      // Tanıyıcı telefonda ama Türkçesi yok: internete sessizce geçilmez.
+      _onDevice = OnDeviceSpeech.unavailable;
+      _finishListening(
+        needsOnlineConsent
+            ? ListeningEndReason.onDeviceUnavailable
+            : ListeningEndReason.error,
+      );
+      return;
+    }
     final isSilence = error.errorMsg == 'error_no_match' ||
         error.errorMsg == 'error_speech_timeout';
     if (_lastHeardWords.isNotEmpty) {

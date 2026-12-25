@@ -23,6 +23,9 @@ enum ListeningEndReason {
 
   /// Mikrofon veya konuşma tanıma hiç başlatılamadı.
   startFailed,
+
+  /// Telefon Türkçeyi kendi içinde tanıyamıyor, internete izin verilmedi.
+  onDeviceUnavailable,
 }
 
 /// TTS motoruna verilen konuşma isteğinin sonucu.

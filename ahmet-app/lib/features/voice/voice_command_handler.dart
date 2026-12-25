@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../core/engines/local_assistant_engine.dart';
 import '../../core/engines/voice_command_router.dart';
 import '../../core/models/app_mode.dart';
+import '../../core/text/turkish_text.dart';
 import '../lost_item/domain/item_detector.dart';
 import '../market/domain/market_command.dart';
 import '../reminder/domain/medication_command.dart';
@@ -68,6 +69,15 @@ abstract interface class VoiceCommandActions {
 
   /// İlaç komutunu uygular; söylenecek cevabı döndürür.
   Future<String> handleMedication(MedicationCommand command);
+
+  /// Para tutarını gizlemeyi açar ya da kapatır; söylenecek cümleyi döndürür.
+  Future<String> setMoneyPrivacy(bool enabled);
+
+  /// İnternetli konuşma iznini geri alır; söylenecek cümleyi döndürür.
+  Future<String> disallowOnlineSpeech();
+
+  /// Kullanıcı testi sayfasını açar.
+  void openStudyPanel();
 
   /// Market komutunu uygular; söylenecek cevabı döndürür. Soru ürünle ilgili
   /// değilse `null`, cevap zaten söylendiyse boş metin.
@@ -253,7 +263,16 @@ class VoiceCommandHandler {
         return;
 
       case VoiceCommandType.switchMode:
-        if (cmd.targetMode != null) await actions.switchToMode(cmd.targetMode!);
+        final target = cmd.targetMode;
+        if (target == null) return;
+        // Para modundayken "paraları say" modu değil, saymayı ister.
+        if (target == AppMode.money &&
+            actions.currentMode == AppMode.money &&
+            RegExp(r'\bsay(\b|ar)').hasMatch(normalizeTurkish(question))) {
+          await _announce(await actions.runMoneyCommand(VoiceCommandType.moneyStartCounting));
+          return;
+        }
+        await actions.switchToMode(target);
         return;
 
       case VoiceCommandType.nextMode:
@@ -301,6 +320,22 @@ class VoiceCommandHandler {
       case VoiceCommandType.moneyTotal:
       case VoiceCommandType.moneyResetCounting:
         await _announce(await actions.runMoneyCommand(cmd.type));
+        return;
+
+      case VoiceCommandType.moneyPrivacyOn:
+      case VoiceCommandType.moneyPrivacyOff:
+        await _announce(
+          await actions.setMoneyPrivacy(cmd.type == VoiceCommandType.moneyPrivacyOn),
+        );
+        return;
+
+      case VoiceCommandType.onlineSpeechOff:
+        await _announce(await actions.disallowOnlineSpeech());
+        return;
+
+      case VoiceCommandType.openStudyPanel:
+        actions.openStudyPanel();
+        await _announce('Test modu açıldı.');
         return;
 
       case VoiceCommandType.markTrialFalseAlarm:

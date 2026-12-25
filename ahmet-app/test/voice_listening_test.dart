@@ -4,11 +4,13 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:blindvision/core/engines/voice_command_router.dart';
 import 'package:blindvision/services/audio/audio_coordinator.dart';
 import 'package:blindvision/services/audio/binaural_synthesizer.dart';
+import 'package:blindvision/services/audio/on_device_speech.dart';
 import 'package:blindvision/services/audio/spatial_audio_service.dart';
 import 'package:blindvision/services/audio/voice_assistant_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -59,7 +61,16 @@ class _FakeTts implements FlutterTts {
       : null;
 }
 
+class _FakeChecker extends OnDeviceSpeechChecker {
+
+  OnDeviceSpeech status = OnDeviceSpeech.ready;
+  @override
+  Future<OnDeviceSpeech> check() async => status;
+}
+
 class _FakeStt implements SpeechToText {
+  bool? onDevice;
+  SpeechErrorListener? onError;
   Duration? pauseFor;
   Duration? changedPauseFor;
   SpeechResultListener? onResult;
@@ -68,9 +79,13 @@ class _FakeStt implements SpeechToText {
   dynamic noSuchMethod(Invocation invocation) {
     final name = invocation.memberName;
     final args = invocation.namedArguments;
-    if (name == #initialize) return Future<bool>.value(true);
+    if (name == #initialize) {
+      onError = args[#onError] as SpeechErrorListener?;
+      return Future<bool>.value(true);
+    }
     if (name == #listen) {
       pauseFor = args[#pauseFor] as Duration?;
+      onDevice = (args[#listenOptions] as SpeechListenOptions).onDevice as bool;
       onResult = args[#onResult] as SpeechResultListener?;
       return Future<dynamic>.value();
     }
@@ -141,6 +156,60 @@ void main() {
     });
   });
 
+  group('Ses telefondan izinsiz çıkmaz', () {
+    late _FakeStt stt;
+    late _FakeChecker checker;
+    late VoiceAssistantService voice;
+    final reasons = <ListeningEndReason>[];
+
+    setUp(() async {
+      reasons.clear();
+      stt = _FakeStt();
+      checker = _FakeChecker();
+      voice = VoiceAssistantService(tts: _FakeTts(), stt: stt, onDeviceChecker: checker);
+      await voice.initialize();
+    });
+
+    Future<bool> listen() => voice.startListening(onEnded: (r, _, _) => reasons.add(r));
+
+    test('telefon Türkçe tanıyorsa yalnızca telefonda dinlenir, izin verilmiş olsa da', () async {
+      voice.allowOnlineSpeech = true;
+      expect(await listen(), isTrue);
+      expect(stt.onDevice, isTrue);
+    });
+
+    test('telefon tanıyamıyorsa mikrofon hiç açılmaz; izin verilince açılır', () async {
+      checker.status = OnDeviceSpeech.unavailable;
+      expect(await listen(), isFalse);
+      expect(stt.onDevice, isNull);
+      expect(voice.needsOnlineConsent, isTrue);
+
+      voice.allowOnlineSpeech = true;
+      expect(await listen(), isTrue);
+      expect(stt.onDevice, isFalse);
+    });
+
+    test('dil paketi sonradan yüklenirse izin gerekmeden çalışır', () async {
+      checker.status = OnDeviceSpeech.unavailable;
+      expect(await listen(), isFalse);
+      checker.status = OnDeviceSpeech.ready;
+      expect(await listen(), isTrue);
+      expect(stt.onDevice, isTrue);
+    });
+
+    test('Türkçe olmadığı dinlerken anlaşılırsa internete sessizce geçilmez', () async {
+      checker.status = OnDeviceSpeech.unknown;
+      expect(await listen(), isTrue);
+      stt.onError!(SpeechRecognitionError('error_language_not_supported', true));
+      expect(reasons, <ListeningEndReason>[ListeningEndReason.onDeviceUnavailable]);
+      expect(voice.needsOnlineConsent, isTrue);
+    });
+
+    test('platform cevap vermezse telefonda tanıma var sayılmaz', () async {
+      expect(await const OnDeviceSpeechChecker().check(), OnDeviceSpeech.unavailable);
+    });
+  });
+
   group('Dinleme oturumu', () {
     late _FakeStt stt;
     late VoiceAssistantService voice;
@@ -151,7 +220,7 @@ void main() {
     setUp(() async {
       reason = null;
       stt = _FakeStt();
-      voice = VoiceAssistantService(tts: _FakeTts(), stt: stt);
+      voice = VoiceAssistantService(tts: _FakeTts(), stt: stt, onDeviceChecker: _FakeChecker());
       await voice.initialize();
       final started = await voice.startListening(
         onEnded: (r, w, a) {

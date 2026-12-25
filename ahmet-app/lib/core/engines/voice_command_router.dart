@@ -47,6 +47,16 @@ enum VoiceCommandType {
   moneyUndoLast,
   moneyTotal,
   moneyResetCounting,
+
+  /// "Gizli modu aç / kapat": tutar hoparlörden söylenmez, ekrana yazılmaz.
+  moneyPrivacyOn,
+  moneyPrivacyOff,
+
+  /// "İnternetli konuşmayı kapat": ses yalnızca telefonda tanınır.
+  onlineSpeechOff,
+
+  /// Kullanıcı testi sayfası (testi yöneten kişi için).
+  openStudyPanel,
   markTrialFalseAlarm,
   markTrialCorrect,
   readTrialSummary,
@@ -118,7 +128,7 @@ class VoiceCommandRouter {
       'Neredeyim veya Beni en yakın eczaneye götür. '
       'Sensöre bağlan, bağlantı durumu veya ses testi yap. '
       'Yürüyüş modu, kayıp eşya modu, para modu, market modu, hatırlatıcı modu, sonraki mod veya hangi moddayım. '
-      'Para modunda saymaya başla, sonuncuyu sil, toplam ne kadar, saymayı bitir veya sıfırla. '
+      'Para modunda saymaya başla, sonuncuyu sil, toplam ne kadar, saymayı bitir, sıfırla veya gizli modu aç. '
       'Hatırlatıcı modunda sabah 8 ile 10 arası aspirin; her modda ilacımı içtim veya ilaçlarımı listele. '
       'Market modunda barkodu göster, sonra son kullanma tarihi ne, içinde süt var mı, fiyat etiketini oku veya sepete ekle; '
       'her modda listeme ekmek ekle, listemde ne kaldı, sepet toplamı ne kadar veya süt alerjim var. '
@@ -227,15 +237,31 @@ class VoiceCommandRouter {
     }
 
     // 1b1. "Aramaya devam et" (bulunduktan / durdurulduktan sonra), "Tekrar et"
-    if (RegExp(r'aramaya devam|aramayi surdur|aramayi yeniden baslat').hasMatch(q)) {
+    if (RegExp(r'aramaya devam|aramayi surdur|aramayi (yeniden|tekrar)|^(tekrar|bir daha|yeniden) (ara|bul)\b').hasMatch(q)) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.resumeLostItemSearch,
         originalText: trimmed,
       );
     }
-    if (RegExp(r'^(tekrar et|tekrarla|tekrar soyle|bir daha soyle|bir daha|ne dedin|tekrar)( |$)').hasMatch(q)) {
+    if (RegExp(r'^(tekrar et|tekrarla|tekrar soyle|bir daha soyle|bir daha|ne dedin|tekrar)( (?!tara)|$)').hasMatch(q)) {
       return ParsedVoiceCommand(
         type: VoiceCommandType.repeatLast,
+        originalText: trimmed,
+      );
+    }
+
+    if (RegExp(r'internetli (konusma|dinleme)\w* (kapat|iptal)|sesimi internete gonderme').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.onlineSpeechOff, originalText: trimmed);
+    }
+    if (RegExp(r'\btest modu|\bkullanici testi|\bkatilimci testi').hasMatch(q)) {
+      return ParsedVoiceCommand(type: VoiceCommandType.openStudyPanel, originalText: trimmed);
+    }
+    // "Gizli modu kapat", "tutarı gizle"
+    final privacy = RegExp(r'\b(gizli|gizlilik|mahremiyet) mod|\btutar\w* (gizle|goster)').firstMatch(q);
+    if (privacy != null) {
+      final off = RegExp(r'\b(kapat|cik|kaldir|iptal)|tutar\w* goster|gizleme').hasMatch(q);
+      return ParsedVoiceCommand(
+        type: off ? VoiceCommandType.moneyPrivacyOff : VoiceCommandType.moneyPrivacyOn,
         originalText: trimmed,
       );
     }

@@ -196,6 +196,11 @@ class MarketCommandParser {
 
   static final RegExp _spokenPrice = RegExp(r'^(?:bunun |urunun )?fiyati? (\d{1,5})(?: (\d{1,2}))?(?: (?:lira|tl))?(?: (\d{1,2}) kurus)?(?: (?:olarak )?kaydet| yaz)?$');
 
+  static final RegExp _safety = RegExp(
+    r'\b(yiyebilir|icebilir|tuketebilir) mi|\byesem\b|\bicsem\b|\b(sakincali|zararli|guvenli|uygun) mi$|\bbana dokunur mu',
+  );
+  static final RegExp _outdoors = RegExp(r'\b(yol|yola|yolu|karsi|gec|cadde|sokak|kaldirim|merdiven|bura|ora)\w*');
+
   static MarketCommand? _product(String text, String q) {
     MarketCommand cmd(MarketCommandType t, {Set<Allergen> allergens = const <Allergen>{}, List<String> items = const <String>[]}) =>
         MarketCommand(t, text: text, allergens: allergens, items: items);
@@ -215,28 +220,36 @@ class MarketCommandParser {
       ).firstMatch(text)?.group(1);
       return cmd(MarketCommandType.saveProduct, items: <String>[if (name != null) name.trim()]);
     }
-    if (RegExp(r'son kullan|son tuketim|\bskt\b|\btett\b|\bstt\b|tarihi (ne|gec|kac)|\bmiadi|bozul|hangi tarih|tarihini? (oku|soyle)').hasMatch(q)) {
+    if (RegExp(r'son kullan|son tuketim|\bskt\b|\btett\b|\bstt\b|tarihi (ne|gec|kac)|\bmiadi|bozul|hangi tarih|tarihini? (oku|soyle)|ne zamana kadar').hasMatch(q)) {
       return cmd(MarketCommandType.readExpiry);
     }
     if (RegExp(r'\balerj').hasMatch(q)) return cmd(MarketCommandType.checkAllergens, allergens: Allergen.fromSpeech(q));
+    // "Yiyebilir miyim?" güvenli olup olmadığını sorar; cevap profildeki
+    // alerjenlerdir. "Yol güvenli mi?" ürünle ilgili değildir.
+    if (_safety.hasMatch(q) && !_outdoors.hasMatch(q)) return cmd(MarketCommandType.checkAllergens);
     final contains = RegExp(
       r'^(?:bunun |bu urunun |urunun |bu urunde |bunda )?(?:icinde |icerisinde |icindekilerde )?(.+?) (?:var mi|iceriyor mu|bulunuyor mu)$',
     ).firstMatch(q);
-    if (contains != null && RegExp(r'\bicinde|\bicerisinde|\bbunda|\burunde|iceriyor mu').hasMatch(q)) {
+    if (contains != null) {
       final what = contains[1]!.trim();
       final allergens = Allergen.fromSpeech(what);
-      return allergens.isNotEmpty
-          ? cmd(MarketCommandType.checkAllergens, allergens: allergens)
-          : cmd(MarketCommandType.checkIngredient, items: <String>[what.replaceFirst(RegExp(r'^(icinde|icerisinde) '), '')]);
+      if (allergens.isNotEmpty) return cmd(MarketCommandType.checkAllergens, allergens: allergens);
+      // Alerjen adı geçmiyorsa ("engel var mı") ürün sorusu olduğu yazmalı.
+      if (RegExp(r'\bicinde|\bicerisinde|\bbunda|\burunde|iceriyor mu').hasMatch(q)) {
+        return cmd(MarketCommandType.checkIngredient, items: <String>[what.replaceFirst(RegExp(r'^(icinde|icerisinde) '), '')]);
+      }
     }
     if (RegExp(r'\bicindekiler|icinde ne(ler)? var|icerigi|neyden yapil').hasMatch(q)) return cmd(MarketCommandType.readIngredients);
+    // "Gramajı ne kadar?" fiyat sorusu değildir; önce miktara bakılır.
+    if (!q.contains('fiyat') && RegExp(r'kac (gram|gr|kilo|kg|litre|mililitre|ml)\b|gramaj|\bmiktari|\bagirli[gk]').hasMatch(q)) {
+      return cmd(MarketCommandType.readAmount);
+    }
     if (RegExp(r'\bfiyat|kac (lira|para|tl)\b|\bkaca\b|\bne kadar$|ne kadar (tutar|eder)').hasMatch(q)) return cmd(MarketCommandType.readPrice);
-    if (RegExp(r'kac (gram|gr|kilo|kg|litre|mililitre|ml)\b|gramaj|\bmiktari|agirligi').hasMatch(q)) return cmd(MarketCommandType.readAmount);
     if (RegExp(r'\bmarka').hasMatch(q)) return cmd(MarketCommandType.readBrand);
     if (RegExp(r'\bpis(ir|me)|\bhasla|\bdemle|kac (dakika|dk)').hasMatch(q)) return cmd(MarketCommandType.readCooking);
-    if (RegExp(r'barkod\w* (tara|oku)|urun\w* tara|yeniden tara|^tara$').hasMatch(q)) return cmd(MarketCommandType.scanBarcode);
+    if (RegExp(r'barkod\w* (tara|oku)|urun\w* tara|(yeniden|tekrar|bir daha) tara|^tara$').hasMatch(q)) return cmd(MarketCommandType.scanBarcode);
     if (RegExp(r'ne yaziyor|(yaziyi?|yazilari|metni|metin|etiketi?|paketi|ambalaji|hepsini) oku|uzerindeki yazi').hasMatch(q)) return cmd(MarketCommandType.readText);
-    if (RegExp(r'^(bu|elimdeki|elimde|bunun adi) ne(dir| var)?$|^ne bu$|(bu|elimdeki|hangi) urun|urunu? (ne|nedir|soyle|oku|tani)').hasMatch(q)) {
+    if (RegExp(r'^(bu|elimdeki|elimde) ne(dir| var)?$|^((bu|bunun|elimdekinin) )?(urunun )?(adi|ismi) ne(dir)?$|^ne bu$|(bu|elimdeki|hangi) urun|urunu? (ne|nedir|soyle|oku|tani)').hasMatch(q)) {
       return cmd(MarketCommandType.describeProduct);
     }
     final bought = RegExp(r'^(.+?)\s+ald[ıi]m[.!]?$', caseSensitive: false).firstMatch(text)?.group(1);

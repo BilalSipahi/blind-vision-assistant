@@ -71,6 +71,10 @@ class AudioCoordinator {
     this.noResultMessage = 'Seni duyamadım, tekrar sorar mısın?',
     this.startFailedMessage =
         'Mikrofon başlatılamadı. Lütfen mikrofon iznini kontrol edin.',
+    this.onDeviceUnavailableMessage =
+        'Bu telefon konuşmayı internetsiz anlayamıyor. İzin verirsen sesin internetteki konuşma hizmetine gider. '
+            'İzin vermek için bu cümle bitince ekrana bir kez daha uzun bas. '
+            'İzin vermezsen uygulamayı dokunarak kullanabilirsin.',
     DateTime Function()? clock,
   })  : _speakCallback = onSpeak,
         _stopSpeechCallback = onStopSpeech,
@@ -127,6 +131,7 @@ class AudioCoordinator {
       _playDirectionalCueCallback;
   final Future<void> Function(String text, AudioPriority priority)?
       _speechUnavailableCallback;
+  final String onDeviceUnavailableMessage;
   final Duration postSpeechGrace;
   final Duration criticalInterruptCooldown;
   final Duration listeningSafetyTimeout;
@@ -193,6 +198,13 @@ class AudioCoordinator {
   /// Her dinleme oturumu bittiğinde (hangi nedenle olursa olsun) **bir kez** çağrılır.
   /// Arayüz durumu, titreşim ve gerekiyorsa STT motorunun durdurulması buradan yapılır.
   void Function(int session, ListeningEndReason reason)? onListeningEnded;
+
+  /// Söylenmeden hemen önce cümleyi değiştirir (gizli modda tutarı çıkarır).
+  /// Bütün sesler buradan geçtiği için hiçbir cümle atlanmaz.
+  String Function(String text)? speechFilter;
+
+  /// Bir cümle gerçekten başladı; [speechFilter]'dan önceki hâliyle verilir.
+  void Function(String text)? onSpeechStarted;
 
   AudioPriority get activeSpeechPriority => _activeSpeechPriority;
 
@@ -278,6 +290,7 @@ class AudioCoordinator {
       ListeningEndReason.error =>
         noResultMessage,
       ListeningEndReason.startFailed => startFailedMessage,
+      ListeningEndReason.onDeviceUnavailable => onDeviceUnavailableMessage,
       ListeningEndReason.result || ListeningEndReason.cancelled => null,
     };
     if (message != null) {
@@ -354,8 +367,9 @@ class AudioCoordinator {
     String text, {
     required AudioPriority priority,
   }) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return false;
+    final original = text.trim();
+    if (original.isEmpty) return false;
+    final trimmed = speechFilter?.call(original) ?? original;
     if (_outputSuspended) return false;
 
     // Mikrofon dinlerken sadece doğrudan kullanıcı geri bildirimi izinli
@@ -394,6 +408,7 @@ class AudioCoordinator {
       _screenReaderBusyUntil = _clock().add(
         estimateScreenReaderDuration(trimmed),
       );
+      onSpeechStarted?.call(original);
       return true;
     }
 
@@ -404,6 +419,7 @@ class AudioCoordinator {
 
     switch (outcome) {
       case SpeakOutcome.started:
+        onSpeechStarted?.call(original);
         return true;
       case SpeakOutcome.skippedBusy:
         _activeSpeechPriority = AudioPriority.sonar;

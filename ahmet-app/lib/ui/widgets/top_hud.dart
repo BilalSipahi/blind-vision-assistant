@@ -14,6 +14,7 @@ class TopHud extends StatelessWidget {
     required this.sensorManager,
     required this.onReplay,
     required this.onToggleMute,
+    this.onFinishStudyTask,
   });
 
   final AppMode mode;
@@ -21,6 +22,10 @@ class TopHud extends StatelessWidget {
   final SensorConnectionManager sensorManager;
   final VoidCallback onReplay;
   final VoidCallback onToggleMute;
+
+  /// Test Modu'nda görev sürerken: görevi bitirme düğmesi. Dokunma alanının
+  /// dışındadır, katılımcı mod değiştirirken yanlışlıkla basmaz.
+  final VoidCallback? onFinishStudyTask;
 
   @override
   Widget build(BuildContext context) {
@@ -121,6 +126,13 @@ class TopHud extends StatelessWidget {
                     color: Color(0xFFFFD600),
                     size: 20,
                   ),
+                ),
+              if (onFinishStudyTask != null)
+                IconButton(
+                  key: const Key('btn_study_finish'),
+                  tooltip: 'Test görevini bitir',
+                  onPressed: onFinishStudyTask,
+                  icon: const Icon(Icons.stop_circle_rounded, color: Color(0xFFFFD600)),
                 ),
               IconButton(
                 key: const Key('btn_replay_announcement'),

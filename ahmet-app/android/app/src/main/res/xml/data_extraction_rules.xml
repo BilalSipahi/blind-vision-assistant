@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: ilaç kaydı sağlık bilgisidir, Google yedeklemesine girmez.
+<!-- Android 12+: Google yedeklemesine girmeyenler: ilaç kaydı ve alerji profili
+     (sağlık bilgisi), sepet ve ürünler, deneme kayıtları, uygulama günlüğü.
      Telefondan telefona doğrudan aktarım (device-transfer) etkilenmez. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="medication_reminder.xml"/>
+        <exclude domain="database" path="."/>
+        <exclude domain="root" path="app_flutter"/>
+        <exclude domain="file" path="."/>
+        <exclude domain="external" path="."/>
     </cloud-backup>
 </data-extraction-rules>

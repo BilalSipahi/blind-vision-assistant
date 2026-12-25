@@ -38,6 +38,7 @@ class MainActivity : FlutterActivity() {
     private val deviceSensorsControlChannelName = "com.blindvision/device_sensors_control"
     private val medicationChannelName = "com.blindvision/medication"
     private val foregroundServiceChannelName = "com.blindvision/foreground_service"
+    private val speechChannelName = "com.blindvision/speech"
 
     private var keyChannel: MethodChannel? = null
     private var volumeTriggerEnabled: Boolean = true
@@ -74,6 +75,19 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> result.notImplemented()
                 }
+            }
+        }
+
+        // 1a. Konuşma tanıma telefonun içinde yapılabiliyor mu?
+        MethodChannel(messenger, speechChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "onDeviceStatus" -> try {
+                    OnDeviceSpeech.status(this) { result.success(it) }
+                } catch (e: Exception) {
+                    Log.w("Speech", "Telefonda tanıma durumu öğrenilemedi", e)
+                    result.success(OnDeviceSpeech.UNSUPPORTED)
+                }
+                else -> result.notImplemented()
             }
         }
 

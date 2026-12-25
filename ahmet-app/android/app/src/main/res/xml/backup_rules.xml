@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 ve altı: ilaç kaydı yedeklenmez (bkz. data_extraction_rules.xml). -->
+<!-- Android 11 ve altı: data_extraction_rules.xml ile aynı. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="medication_reminder.xml"/>
+    <exclude domain="database" path="."/>
+    <exclude domain="root" path="app_flutter"/>
+    <exclude domain="file" path="."/>
+    <exclude domain="external" path="."/>
 </full-backup-content>
