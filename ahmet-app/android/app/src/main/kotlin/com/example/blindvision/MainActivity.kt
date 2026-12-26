@@ -252,8 +252,7 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "detectFrameWithDepth" -> {
-                    val yolo = yoloEngine
-                    if (yolo == null) {
+                    if (yoloEngine == null) {
                         result.success(
                             mapOf(
                                 "detections" to emptyList<Map<String, Any>>(),
@@ -284,6 +283,20 @@ class MainActivity : FlutterActivity() {
 
                     aiExecutor.execute {
                         try {
+                            // Kare sırada beklerken mod değişip model kapanmış olabilir;
+                            // yukarıda görülen değil, şu an yüklü olan model kullanılır.
+                            val yolo = yoloEngine
+                            if (yolo == null) {
+                                mainHandler.post {
+                                    result.success(
+                                        mapOf(
+                                            "detections" to emptyList<Map<String, Any>>(),
+                                            "depth" to emptyMap<String, Any>()
+                                        )
+                                    )
+                                }
+                                return@execute
+                            }
                             val t0 = System.nanoTime()
                             val depth = depthEngine
                             val currentFrame = frameCounter++
@@ -353,15 +366,14 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "detectJpeg" -> {
-                    val yolo = yoloEngine
                     val jpegBytes = call.argument<ByteArray>("bytes")
-                    if (yolo == null || jpegBytes == null) {
+                    if (yoloEngine == null || jpegBytes == null) {
                         result.success(emptyList<Map<String, Any>>())
                         return@setMethodCallHandler
                     }
                     aiExecutor.execute {
                         try {
-                            val detections = yolo.detectJpeg(jpegBytes)
+                            val detections = yoloEngine?.detectJpeg(jpegBytes) ?: emptyList()
                             mainHandler.post { result.success(detections) }
                         } catch (e: Exception) {
                             mainHandler.post {

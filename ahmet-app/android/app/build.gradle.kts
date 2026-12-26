@@ -33,6 +33,11 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // R8 kapalı: ML Kit eklentisi eklenmemiş dillerin sınıflarını aradığı için
+            // derleme duruyordu; TFLite'ın JNI sınıflarını da bozabilir. APK'nın
+            // çoğu model dosyası olduğundan küçültmenin kazancı azdır.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

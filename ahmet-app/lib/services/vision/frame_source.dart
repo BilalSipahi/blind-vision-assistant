@@ -97,11 +97,31 @@ abstract class FrameSource {
 ///
 /// Önizleme için [controller] dışarı açıktır; fener ve tek kare çekim de buradan yapılır.
 class PhoneCameraFrameSource implements FrameSource {
-  PhoneCameraFrameSource({this.resolution = ResolutionPreset.high});
+  PhoneCameraFrameSource({
+    this.resolution = ResolutionPreset.high,
+    this._listCameras = availableCameras,
+    this._createController = _defaultController,
+  });
+
+  static CameraController _defaultController(
+    CameraDescription camera,
+    ResolutionPreset resolution,
+  ) => CameraController(
+    camera,
+    resolution,
+    enableAudio: false,
+    imageFormatGroup: ImageFormatGroup.yuv420,
+  );
 
   static const String _tag = 'Kamera';
 
   final ResolutionPreset resolution;
+  final Future<List<CameraDescription>> Function() _listCameras;
+  final CameraController Function(CameraDescription, ResolutionPreset) _createController;
+
+  /// Süren kurulum. Açılış ile ön plana dönüş aynı anda kamera isteyebilir;
+  /// ikinci bir kurulum başlarsa Android ikisini de reddeder.
+  Future<void>? _initializing;
   final StreamController<VisionFrame> _frames =
       StreamController<VisionFrame>.broadcast();
 
@@ -122,9 +142,19 @@ class PhoneCameraFrameSource implements FrameSource {
   Stream<VisionFrame> get frames => _frames.stream;
 
   /// Kamerayı (gerekiyorsa) kurar. Kamera yoksa [StateError] fırlatır.
-  Future<void> initialize() async {
-    if (isInitialized) return;
-    final cameras = await availableCameras();
+  Future<void> initialize() {
+    final running = _initializing;
+    if (running != null) return running;
+    if (isInitialized) return Future<void>.value();
+    late final Future<void> setup;
+    setup = _setUp().whenComplete(() {
+      if (identical(_initializing, setup)) _initializing = null;
+    });
+    return _initializing = setup;
+  }
+
+  Future<void> _setUp() async {
+    final cameras = await _listCameras();
     if (cameras.isEmpty) {
       throw StateError('Cihazda kullanılabilir kamera bulunamadı.');
     }
@@ -132,12 +162,7 @@ class PhoneCameraFrameSource implements FrameSource {
       (c) => c.lensDirection == CameraLensDirection.back,
       orElse: () => cameras.first,
     );
-    final controller = CameraController(
-      _camera!,
-      resolution,
-      enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.yuv420,
-    );
+    final controller = _createController(_camera!, resolution);
     try {
       await controller.initialize();
     } catch (_) {
@@ -196,6 +221,14 @@ class PhoneCameraFrameSource implements FrameSource {
   /// Kamerayı tamamen bırakır (arka plana geçiş). Denetleyici önce `null`
   /// yapılır ki arayüz serbest bırakılmış denetleyiciyi çizmesin.
   Future<void> release() async {
+    // Yarım kalan kurulum bırakıldıktan sonra kamerayı açık bırakmasın.
+    if (_initializing case final running?) {
+      try {
+        await running;
+      } catch (_) {
+        // Hatayı kurulumu isteyen bildirir.
+      }
+    }
     final controller = _controller;
     if (controller == null) return;
     _controller = null;
