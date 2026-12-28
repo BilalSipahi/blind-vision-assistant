@@ -29,6 +29,7 @@ class MoneyPanel extends StatelessWidget {
   final VoidCallback onFinish;
 
   static String title(MoneyTally t) => switch (t.phase) {
+    TallyPhase.reading => 'OKUNUYOR…',
     TallyPhase.visible => 'KAMERADAKİ TOPLAM',
     TallyPhase.counting => 'TEK TEK SAYMA • ${t.pieces} PARA',
     TallyPhase.finished => 'SAYMA BİTTİ • ${t.pieces} PARA',

@@ -6,7 +6,8 @@ import 'money_models.dart';
 ///   Kalabalık masada her karede birkaç para kaçabilir. Bu yüzden son [_windowSize] okuma birleştirilir: en az
 ///   iki kez görülen banknot, sonraki karede kaçsa da sayılır; madeni paralarda en sık görülen okuma alınır.
 ///   Üst üste duran veya tanınmayan para varsa kullanıcı uyarılır; ekranı göremeyen biri eksik toplamı fark edemez.
-/// * Tek tek say: [startCounting] ile açılır. Her para bir kez gösterilir, eklenir, kaldırılınca sıradaki istenir.
+/// * Tek tek say: [startCounting] ile açılır. Gösterilen para eklenir; masa boşaltılmadan yanına konan para da
+///   yalnız kendisi kadar eklenir. Bir kısmı kaldırılıp başkası konduysa hangisinin yeni olduğu bilinemez, söylenir.
 class MoneySession {
   MoneySession({this.needed = 2, this.neededEmpty = 2, int Function()? clockMs})
       : _now = clockMs ?? (() => DateTime.now().millisecondsSinceEpoch);
@@ -20,6 +21,10 @@ class MoneySession {
   String? _last;
   bool _counting = false, _armed = true;
   final List<Map<String, int>> _steps = <Map<String, int>>[];
+
+  /// Sayılmış olup hâlâ masada duran paralar ve son üç okuma (tek tek saymada).
+  Map<String, int> _placed = const <String, int>{};
+  final List<Map<String, int>> _recent = <Map<String, int>>[];
   int _hintAt = -1000000;
   int _emptySince = -1;
 
@@ -70,6 +75,10 @@ class MoneySession {
       _streak = 1;
     }
     if (!_counting) _remember(counts);
+    if (_counting) {
+      _recent.add(counts);
+      if (_recent.length > 3) _recent.removeAt(0);
+    }
     _doubts.add(r.unexplained ? 2 : r.stacked ? 1 : 0);
     if (_doubts.length > _windowSize) _doubts.removeAt(0);
     if (r.isEmpty) {
@@ -79,19 +88,57 @@ class MoneySession {
       _forget();
       if (_counting && !_armed) {
         _armed = true;
+        _placed = const <String, int>{};
+        _recent.clear();
         return _say('Sıradaki parayı koyun.');
       }
       return _hint(r);
     }
     _emptySince = -1;
     if (!_counting) return _addMerged(id);
+    return _addCounted(counts, id);
+  }
+
+  String? _addCounted(Map<String, int> counts, String id) {
+    // Son üç okumanın ikisinde görülen paralar; tek karelik yanılma ve kaçırma etkilemez
+    final sure = _confirmed();
+    if (_armed) {
+      if (_streak >= needed) return _count(counts, counts);
+      return _recent.length == 3 && sure.isNotEmpty ? _count(sure, sure) : null;
+    }
+    final extra = <String, int>{
+      for (final e in sure.entries)
+        if (e.value > (_placed[e.key] ?? 0)) e.key: e.value - (_placed[e.key] ?? 0)
+    };
+    if (extra.isEmpty) return null;
+    if (_placed.entries.every((e) => (sure[e.key] ?? 0) >= e.value)) return _count(extra, sure);
+    // Sayılmış paraların hiçbiri üç karedir yoksa masadaki para yenisiyle değiştirilmiştir
+    if (!counts.keys.any(_placed.containsKey)) {
+      return _recent.any((c) => c.keys.any(_placed.containsKey)) ? null : _count(sure, sure);
+    }
     if (_streak < needed || id == _spoken) return null;
     _spoken = id;
-    if (!_armed) return _say('Önce önceki parayı kaldırın.');
-    _steps.add(counts);
+    return _say('Önce önceki parayı kaldırın.');
+  }
+
+  Map<String, int> _confirmed() {
+    final out = <String, int>{};
+    for (final k in <String>{for (final c in _recent) ...c.keys}) {
+      final n = <int>[for (final c in _recent) c[k] ?? 0]..sort();
+      final second = n.length > 1 ? n[n.length - 2] : 0;
+      if (second > 0) out[k] = second;
+    }
+    return out;
+  }
+
+  /// [added] toplama girer; masada artık [placed] duruyor.
+  String _count(Map<String, int> added, Map<String, int> placed) {
+    final beside = _kurus(added) < _kurus(placed);
+    _steps.add(added);
+    _placed = placed;
     _armed = false;
     final doubt = _doubt() > 0 ? ' Dikkat, altında başka para olabilir.' : '';
-    return _say('${moneyText(r.totalKurus)} eklendi. Toplam ${moneyText(sumKurus)}.$doubt Parayı kaldırın.');
+    return _say('${moneyText(_kurus(added))} eklendi. Toplam ${moneyText(sumKurus)}.$doubt${beside ? '' : ' Parayı kaldırın.'}');
   }
 
   String? _addMerged(String rawId) {
@@ -251,6 +298,8 @@ class MoneySession {
     _streak = 0;
     _spoken = null;
     _emptySince = -1;
+    _placed = const <String, int>{};
+    _recent.clear();
     _forget();
   }
 

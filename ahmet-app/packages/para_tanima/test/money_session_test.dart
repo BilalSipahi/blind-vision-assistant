@@ -92,8 +92,9 @@ void main() {
 
     see(<String>['b100TL'], '100 lira eklendi. Toplam 100 lira.');
     see(<String>['b100TL'], null);
-    see(<String>['b200TL'], 'Önce önceki parayı kaldırın.');
-    expect(s.sumKurus, 10000);
+    see(<String>['b100TL', 'b200TL'], '200 lira eklendi. Toplam 300 lira.');
+    expect(s.undo(), '200 lira çıkarıldı. Toplam 100 lira.');
+    see(<String>['b100TL', 'b200TL'], null); // geri alınan para masada dururken yeniden eklenmez
     see(<String>[], 'Sıradaki parayı koyun.');
     see(<String>['m1TL', 'm50kr'], '1 lira 50 kuruş eklendi. Toplam 101 lira 50 kuruş.');
     expect(s.undo(), '1 lira 50 kuruş çıkarıldı. Toplam 100 lira.');
@@ -101,6 +102,61 @@ void main() {
     see(<String>['b100TL'], '100 lira eklendi. Toplam 200 lira.');
     expect(s.finishCounting(), 'Sayma bitti. Toplam 200 lira. 2 adet 100 lira.');
     expect(s.add(res(<String>['b100TL'])), isNull); // masada kalan para yeniden okunmaz
+  });
+
+  group('tek tek say, masa boşaltılmadan', () {
+    late MoneySession s;
+    List<String> show(List<String> k, [int frames = 1]) =>
+        <String?>[for (var i = 0; i < frames; i++) s.add(res(k))].whereType<String>().toList();
+    setUp(() => s = MoneySession(clockMs: () => 0)..startCounting());
+
+    test('yanına konan para eklenir (telefonda görülen hata: 85 lirada kalıyordu)', () {
+      show(<String>['b50TL', 'b20TL', 'b10TL', 'b5TL'], 2);
+      expect(s.sumKurus, 8500);
+      expect(show(<String>['b50TL', 'b20TL', 'b20TL', 'b10TL', 'b5TL'], 2), <String>['20 lira eklendi. Toplam 105 lira.']);
+      expect(show(<String>['b50TL', 'b20TL', 'b20TL', 'b10TL', 'b5TL'], 5), isEmpty);
+      expect(s.sumCounts, <String, int>{'b50TL': 1, 'b20TL': 2, 'b10TL': 1, 'b5TL': 1});
+    });
+
+    test('ilk okumada kaçan para sonradan görülünce tamamlanır', () {
+      show(<String>['b50TL', 'b10TL'], 2);
+      show(<String>['b50TL', 'b20TL', 'b10TL'], 2);
+      expect(s.sumKurus, 8000);
+    });
+
+    test('arada kaçan ya da eli kapatan kare parayı iki kez saydırmaz', () {
+      show(<String>['b50TL', 'b20TL'], 2);
+      show(<String>['b50TL'], 3);
+      show(<String>[]);
+      show(<String>['b50TL', 'b20TL'], 4);
+      expect(s.sumKurus, 7000);
+    });
+
+    test('para yenisiyle değiştirilince üç karede eklenir, tek karelik yanılma eklenmez', () {
+      show(<String>['b100TL'], 2);
+      show(<String>['b50TL']);
+      show(<String>['b100TL'], 2);
+      expect(s.sumKurus, 10000);
+      expect(show(<String>['b50TL'], 3).last, startsWith('50 lira eklendi. Toplam 150 lira.'));
+    });
+
+    test('bir kısmı kaldırılıp başkası konursa ne yapılacağı söylenir', () {
+      show(<String>['b50TL', 'b20TL'], 2);
+      expect(show(<String>['b50TL', 'b10TL'], 4), <String>['Önce önceki parayı kaldırın.']);
+      expect(s.sumKurus, 7000);
+    });
+
+    test('kalabalıkta her karede başkası kaçsa da toplam tamamlanır', () {
+      for (final k in <List<String>>[
+        <String>['b50TL', 'b20TL', 'b10TL'],
+        <String>['b50TL', 'b20TL', 'b5TL'],
+        <String>['b50TL', 'b10TL', 'b5TL'],
+        <String>['b50TL', 'b20TL', 'b10TL', 'b5TL'],
+      ]) {
+        s.add(res(k));
+      }
+      expect(s.sumKurus, 8500);
+    });
   });
 
   test('ipuçları: karanlık, bulanık, boş', () {

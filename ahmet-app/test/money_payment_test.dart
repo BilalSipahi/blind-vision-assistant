@@ -201,9 +201,14 @@ void main() {
     test('panel: kameradaki toplam, tek tek sayma, geri alma ve biten sayma', () async {
       MoneyTally t() => money.tally.value;
       await see(<MoneyItem>[_note('100TL')], frames: 1);
-      expect(t().isEmpty, isTrue, reason: 'doğrulanmamış tutar yazılmaz');
+      expect((t().phase, t().kurus), (TallyPhase.reading, 10000), reason: 'ilk karede görünür');
+      expect(spoken, isEmpty, reason: 'doğrulanmadan söylenmez');
       await see(<MoneyItem>[_note('100TL'), _note('50TL')], frames: 5);
       expect((t().phase, t().kurus, t().pieces), (TallyPhase.visible, 15000, 2));
+      await see(<MoneyItem>[_note('100TL')], frames: 1);
+      expect((t().phase, t().kurus), (TallyPhase.visible, 15000), reason: 'tek karede kaçan para toplamı düşürmez');
+      await see(<MoneyItem>[_note('100TL'), _note('50TL'), _note('20TL')], frames: 1);
+      expect((t().phase, t().kurus), (TallyPhase.reading, 17000));
       await see(const <MoneyItem>[], frames: 6);
       expect(t().isEmpty, isTrue, reason: 'para kaldırıldı');
 

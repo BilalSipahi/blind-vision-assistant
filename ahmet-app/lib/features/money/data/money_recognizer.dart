@@ -108,7 +108,8 @@ class ParaTanimaRecognizer implements MoneyRecognizer {
       _tag,
       'Kare: ${r.items.length} para, ${r.elapsed.inMilliseconds} ms, '
       'parlaklık ${r.brightness.round()}, keskinlik ${r.sharpness.round()}'
-      '${r.stacked ? ', üst üste' : ''}${r.unexplained ? ', tanınmayan parça' : ''}',
+      '${r.stacked ? ', üst üste' : ''}${r.unexplained ? ', tanınmayan parça' : ''}'
+      ' ${<String>[for (final e in r.stages.entries) if (e.value >= 50) '${e.key}=${e.value}'].join(' ')}',
     );
   }
 

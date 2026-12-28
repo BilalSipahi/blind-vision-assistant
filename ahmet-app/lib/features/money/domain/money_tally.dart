@@ -1,5 +1,8 @@
 /// Para panelinde ne gösterildiği.
 enum TallyPhase {
+  /// Tek karede okundu, henüz doğrulanmadı: ekranda görünür, söylenmez.
+  reading,
+
   /// Kameranın önündeki paraların doğrulanmış toplamı.
   visible,
 
@@ -13,7 +16,7 @@ enum TallyPhase {
   receipt,
 }
 
-/// Ekrandaki toplam. Yalnızca oturumun doğruladığı paralar girer.
+/// Ekrandaki toplam.
 class MoneyTally {
   const MoneyTally({
     this.phase = TallyPhase.visible,

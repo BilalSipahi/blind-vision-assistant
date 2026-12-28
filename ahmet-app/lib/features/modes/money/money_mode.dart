@@ -42,7 +42,17 @@ class MoneyMode extends ModeController {
   /// Biten saymanın sonucu; yeni para doğrulanınca silinir.
   MoneyTally? _finished;
 
-  void _updateTally() {
+  /// [frame] az önce okunan karedir: içinde yeni para varsa doğrulanmadan önce
+  /// "okunuyor" diye gösterilir. Tek karede kaçan para toplamı düşürmez.
+  void _updateTally([MoneyResult? frame]) {
+    if (frame != null && !_receipt && !session.isCounting) {
+      final visible = session.visibleCounts;
+      final shown = visible.isEmpty ? _finished?.counts ?? visible : visible;
+      if (frame.counts.entries.any((e) => e.value > (shown[e.key] ?? 0))) {
+        _tally.value = MoneyTally(phase: TallyPhase.reading, kurus: frame.totalKurus, counts: frame.counts);
+        return;
+      }
+    }
     if (session.visibleCounts.isNotEmpty) _finished = null;
     _tally.value = _receipt
         ? const MoneyTally(phase: TallyPhase.receipt)
@@ -200,7 +210,7 @@ class MoneyMode extends ModeController {
     }
 
     final say = session.add(result);
-    _updateTally();
+    _updateTally(result);
     if (say != null) {
       if (result.items.isNotEmpty || session.isCounting) _lastSaid = say;
       host.showStatus(say);
