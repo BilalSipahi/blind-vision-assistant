@@ -41,6 +41,8 @@ class MainActivity : FlutterActivity() {
     private val medicationChannelName = "com.blindvision/medication"
     private val foregroundServiceChannelName = "com.blindvision/foreground_service"
     private val speechChannelName = "com.blindvision/speech"
+    private val beaconChannelName = "com.blindvision/beacon"
+    private val speakerBeacon by lazy { PhoneSpeakerBeacon(applicationContext) }
 
     private var keyChannel: MethodChannel? = null
     private var volumeTriggerEnabled: Boolean = true
@@ -91,6 +93,26 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     Log.w("Speech", "Telefonda tanıma durumu öğrenilemedi", e)
                     result.success(OnDeviceSpeech.UNSUPPORTED)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // 1a2. Düşen telefonun bulucu sesi: her zaman telefonun hoparlöründen
+        MethodChannel(messenger, beaconChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> try {
+                    result.success(
+                        speakerBeacon.start(call.argument<ByteArray>("wav")!!, call.argument<Int>("periodMs")!!)
+                    )
+                } catch (e: Exception) {
+                    Log.w("Beacon", "Bulucu ses telefon hoparlöründen çalınamadı", e)
+                    speakerBeacon.stop()
+                    result.success(false)
+                }
+                "stop" -> {
+                    speakerBeacon.stop()
+                    result.success(null)
                 }
                 else -> result.notImplemented()
             }
@@ -711,6 +733,7 @@ class MainActivity : FlutterActivity() {
         bluetoothSppBridge?.stop()
         usbSerialBridge?.stop()
         deviceSensorsBridge?.stop()
+        speakerBeacon.stop()
         aiExecutor.execute {
             yoloEngine?.close()
             yoloEngine = null

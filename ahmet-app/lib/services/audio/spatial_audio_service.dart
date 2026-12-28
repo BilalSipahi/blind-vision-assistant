@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/models/obstacle_alert.dart';
 import '../logging/app_logger.dart';
 import 'binaural_synthesizer.dart';
+import 'phone_speaker_beacon.dart';
 
 /// Ses çıkış modu: Kulaklık bağlıyken tam 3B binaural sonar,
 /// kulaklık çıkarıldığında hoparlör güvenli modu devreye girer.
@@ -53,11 +54,13 @@ class SpatialAudioService {
   SpatialAudioService({
     BinauralSynthesizer? synthesizer,
     AudioPlayer? player,
+    this._speakerBeacon = const PhoneSpeakerBeacon(),
   })  : _synthesizer = synthesizer ?? const BinauralSynthesizer(),
         _player = player ?? AudioPlayer();
 
   final BinauralSynthesizer _synthesizer;
   final AudioPlayer _player;
+  final PhoneSpeakerBeacon _speakerBeacon;
 
   /// Ses çalar bu sürede başlamazsa vazgeçilir. audioplayers kaynağı
   /// hazırlayamadığında hatayı 30 saniye sonra döndürür; mikrofon açılışı ve
@@ -76,6 +79,7 @@ class SpatialAudioService {
   bool _isDisposed = false;
   Timer? _dropBeaconTimer;
   bool _isDropBeaconActive = false;
+  bool _beaconOnSpeaker = false;
 
   AudioOutputMode get outputMode => _outputMode;
   bool get isHeadphoneConnected => _outputMode == AudioOutputMode.headphones3D;
@@ -322,6 +326,16 @@ class SpatialAudioService {
     _isDropBeaconActive = true;
     await stop();
     final beaconWav = _synthesizer.synthesizeDropBeaconWav();
+    const period = Duration(milliseconds: 1150);
+
+    // Kulaklıkta duyulan ses telefonun yerini göstermez.
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        await _speakerBeacon.start(beaconWav, period)) {
+      _beaconOnSpeaker = true;
+      // Başlarken durdurulduysa çalmaya devam etmesin.
+      if (!_isDropBeaconActive) await stopDropBeacon();
+      return;
+    }
 
     Future<void> playPulse() async {
       if (_isDisposed || !_isDropBeaconActive) return;
@@ -334,7 +348,7 @@ class SpatialAudioService {
 
     await playPulse();
     _dropBeaconTimer?.cancel();
-    _dropBeaconTimer = Timer.periodic(const Duration(milliseconds: 1150), (_) {
+    _dropBeaconTimer = Timer.periodic(period, (_) {
       unawaited(playPulse());
     });
   }
@@ -344,6 +358,10 @@ class SpatialAudioService {
     _isDropBeaconActive = false;
     _dropBeaconTimer?.cancel();
     _dropBeaconTimer = null;
+    if (_beaconOnSpeaker) {
+      _beaconOnSpeaker = false;
+      await _speakerBeacon.stop();
+    }
     await stop();
   }
 
@@ -351,6 +369,7 @@ class SpatialAudioService {
     _isDisposed = true;
     _isDropBeaconActive = false;
     _dropBeaconTimer?.cancel();
+    if (_beaconOnSpeaker) await _speakerBeacon.stop();
     await _playerCompleteSub?.cancel();
     await _devicesSub?.cancel();
     await _outputModeController.close();
