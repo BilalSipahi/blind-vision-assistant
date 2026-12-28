@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:para_tanima/para_tanima.dart';
 
 import '../../../core/engines/currency_parser.dart';
@@ -14,6 +15,7 @@ import '../../market/domain/packaging_text.dart';
 import '../../money/domain/change_question.dart';
 import '../../money/domain/denomination.dart';
 import '../../money/domain/money_privacy.dart';
+import '../../money/domain/money_tally.dart';
 import '../../money/domain/receipt_text_reader.dart';
 import '../mode_controller.dart';
 
@@ -32,6 +34,22 @@ class MoneyMode extends ModeController {
 
   /// Bilal'in sayma ve konuşma kararı oturumu.
   final MoneySession session;
+
+  /// Ekrandaki toplam paneli bunu dinler.
+  ValueListenable<MoneyTally> get tally => _tally;
+  final ValueNotifier<MoneyTally> _tally = ValueNotifier<MoneyTally>(const MoneyTally());
+
+  /// Biten saymanın sonucu; yeni para doğrulanınca silinir.
+  MoneyTally? _finished;
+
+  void _updateTally() {
+    if (session.visibleCounts.isNotEmpty) _finished = null;
+    _tally.value = _receipt
+        ? const MoneyTally(phase: TallyPhase.receipt)
+        : session.isCounting
+        ? MoneyTally(phase: TallyPhase.counting, kurus: session.sumKurus, counts: session.sumCounts)
+        : _finished ?? MoneyTally(kurus: session.visibleKurus, counts: session.visibleCounts);
+  }
 
   /// Ekranda tutar yerine gösterilen bekleme metni.
   static const String verifyingText = CurrencyEvaluation.verifyingText;
@@ -108,6 +126,7 @@ class MoneyMode extends ModeController {
     _lastSaid = null;
     _pendingSpeech = null;
     services.setMoneyScanning?.call(!on);
+    _updateTally();
   }
 
   @override
@@ -181,6 +200,7 @@ class MoneyMode extends ModeController {
     }
 
     final say = session.add(result);
+    _updateTally();
     if (say != null) {
       if (result.items.isNotEmpty || session.isCounting) _lastSaid = say;
       host.showStatus(say);
@@ -271,6 +291,7 @@ class MoneyMode extends ModeController {
   /// "Saymaya başla": her para tek tek gösterilip toplama eklenir.
   String startCounting() {
     if (_receipt) _setReceipt(false);
+    _finished = null;
     return _remember(session.startCounting());
   }
 
@@ -278,7 +299,10 @@ class MoneyMode extends ModeController {
   String finishCounting() {
     final counted = Money(session.sumKurus);
     final expected = session.steps > 0 ? _expectedChange : null;
-    if (session.steps > 0) _expectedChange = null;
+    if (session.steps > 0) {
+      _expectedChange = null;
+      _finished = MoneyTally(phase: TallyPhase.finished, kurus: session.sumKurus, counts: session.sumCounts);
+    }
     final text = session.finishCounting();
     if (expected == null) return _remember(text);
     final verdict = counted == expected
@@ -316,14 +340,17 @@ class MoneyMode extends ModeController {
   /// "Sıfırla": sayılanları ve son okumayı unutur.
   String resetCounting() {
     session.reset();
+    _finished = null;
     _lastSaid = null;
     _pendingSpeech = null;
+    _updateTally();
     return 'Sayma sıfırlandı.';
   }
 
   String _remember(String text) {
     _lastSaid = text;
     _pendingSpeech = null; // komutun cevabı güncel durumu zaten söylüyor
+    _updateTally();
     host.showStatus(text);
     return text;
   }
@@ -394,7 +421,9 @@ class MoneyMode extends ModeController {
     _lastSaid = null;
     _pendingSpeech = null;
     _emptyFrames = 0;
+    _finished = null;
     session.reset();
+    _updateTally();
   }
 
   @override

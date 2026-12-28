@@ -31,7 +31,8 @@ enum AppMode {
     title: 'Para ve Ödeme',
     shortLabel: 'Para',
     spokenAnnouncement:
-        'Para ve ödeme modu. Banknot veya madeni parayı kameraya göster.',
+        'Para ve ödeme modu. Banknot veya madeni parayı kameraya göster. '
+        'Tek tek toplamak için saymaya başla de.',
     icon: Icons.payments_rounded,
     accentColor: Color(0xFF00E676),
   ),

@@ -445,7 +445,10 @@ class VisionPipelineService implements SceneData, MarketCamera {
         });
       }
 
-      if (now.difference(_lastAuxOcrAt) >= const Duration(milliseconds: 650)) {
+      // `para_tanima` tutarı kendi doğrular; yazı okuyucu onun işlemcisini
+      // yemesin. Fiş okurken ve yedek motorda çalışır.
+      final needsText = !_moneyScanning || !(money?.isReady ?? false);
+      if (needsText && now.difference(_lastAuxOcrAt) >= const Duration(milliseconds: 650)) {
         _lastAuxOcrAt = now;
         _ocrService
             .processFrame(frame)

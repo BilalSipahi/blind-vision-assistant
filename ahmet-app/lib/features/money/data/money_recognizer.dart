@@ -84,17 +84,36 @@ class ParaTanimaRecognizer implements MoneyRecognizer {
       if (jpeg != null) return await reader.readImage(jpeg);
       final nv21 = yuv420ToNv21(frame);
       if (nv21 == null) return null;
-      return await reader.readNv21(
+      final result = await reader.readNv21(
         nv21: nv21,
         width: frame.width,
         height: frame.height,
         sensorOrientation: frame.rotation,
       );
+      if (result != null) _logReading(result);
+      return result;
     } catch (e, st) {
       log.warning(_tag, 'Para karesi okunamadı', e, st);
       return null;
     }
   }
+
+  /// Tanımanın neden tutmadığı telefonda anlaşılsın. Tutar yazılmaz.
+  void _logReading(MoneyResult r) {
+    final now = DateTime.now();
+    if (r.items.length == _loggedItems && now.difference(_loggedAt) < const Duration(seconds: 5)) return;
+    _loggedItems = r.items.length;
+    _loggedAt = now;
+    log.info(
+      _tag,
+      'Kare: ${r.items.length} para, ${r.elapsed.inMilliseconds} ms, '
+      'parlaklık ${r.brightness.round()}, keskinlik ${r.sharpness.round()}'
+      '${r.stacked ? ', üst üste' : ''}${r.unexplained ? ', tanınmayan parça' : ''}',
+    );
+  }
+
+  int _loggedItems = -1;
+  DateTime _loggedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   Future<void> close() async {

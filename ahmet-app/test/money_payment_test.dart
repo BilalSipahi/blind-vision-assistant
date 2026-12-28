@@ -14,6 +14,7 @@ import 'package:blindvision/features/money/data/recognizer_banknote_detector.dar
 import 'package:blindvision/features/money/domain/banknote_decision.dart';
 import 'package:blindvision/features/money/domain/change_question.dart';
 import 'package:blindvision/features/money/domain/denomination.dart';
+import 'package:blindvision/features/money/domain/money_tally.dart';
 import 'package:blindvision/features/money/domain/receipt_text_reader.dart';
 import 'package:blindvision/features/money/evaluation/money_eval_controller.dart';
 import 'package:blindvision/services/audio/audio_coordinator.dart';
@@ -195,6 +196,35 @@ void main() {
       await see(<MoneyItem>[_note('50TL'), _coin('5TL')]);
       expect(spoken, contains(MoneyMode.coinNotice));
       expect(spoken.last, 'Toplam 50 lira. 1 adet 50 lira.');
+    });
+
+    test('panel: kameradaki toplam, tek tek sayma, geri alma ve biten sayma', () async {
+      MoneyTally t() => money.tally.value;
+      await see(<MoneyItem>[_note('100TL')], frames: 1);
+      expect(t().isEmpty, isTrue, reason: 'doğrulanmamış tutar yazılmaz');
+      await see(<MoneyItem>[_note('100TL'), _note('50TL')], frames: 5);
+      expect((t().phase, t().kurus, t().pieces), (TallyPhase.visible, 15000, 2));
+      await see(const <MoneyItem>[], frames: 6);
+      expect(t().isEmpty, isTrue, reason: 'para kaldırıldı');
+
+      money.startCounting();
+      expect((t().phase, t().kurus), (TallyPhase.counting, 0));
+      await see(<MoneyItem>[_note('100TL')]);
+      await see(const <MoneyItem>[], frames: 4);
+      await see(<MoneyItem>[_note('50TL')]);
+      expect((t().kurus, t().pieces), (15000, 2));
+      expect(spoken.last, startsWith('50 lira eklendi. Toplam 150 lira.'));
+      money.undoLast();
+      expect((t().kurus, t().pieces), (10000, 1));
+
+      money.finishCounting();
+      expect((t().phase, t().kurus), (TallyPhase.finished, 10000));
+      await see(const <MoneyItem>[], frames: 4);
+      expect(t().phase, TallyPhase.finished, reason: 'sonuç yeni paraya kadar kalır');
+      await see(<MoneyItem>[_note('20TL')], frames: 5);
+      expect((t().phase, t().kurus), (TallyPhase.visible, 2000));
+      money.onExit();
+      expect(t().isEmpty, isTrue);
     });
 
     test('para üstü sayılınca beklenenle karşılaştırılır', () async {

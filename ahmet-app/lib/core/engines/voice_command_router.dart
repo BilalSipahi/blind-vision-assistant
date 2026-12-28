@@ -343,10 +343,10 @@ class VoiceCommandRouter {
       return ParsedVoiceCommand(type: VoiceCommandType.openMoneyEvalPanel, originalText: trimmed);
     }
     // 1b1c. Para modunda tek tek sayma (Bilal'in para_tanima oturumu)
-    if (RegExp(r'saymaya (basla|gec)|saymayi baslat|tek tek say').hasMatch(q)) {
+    if (RegExp(r'saymaya (basla|gec)|saymayi baslat|tek tek (say|topla)|toplama(ya|yi) (basla|gec)|para toplama|\b(para|parayi|paralari|paralarimi|parami) topla').hasMatch(q)) {
       return ParsedVoiceCommand(type: VoiceCommandType.moneyStartCounting, originalText: trimmed);
     }
-    if (RegExp(r'saymayi (bitir|durdur|kapat|sonlandir)|sayma bitti').hasMatch(q)) {
+    if (RegExp(r'(saymayi|toplamayi) (bitir|durdur|kapat|sonlandir)|sayma bitti').hasMatch(q)) {
       return ParsedVoiceCommand(type: VoiceCommandType.moneyFinishCounting, originalText: trimmed);
     }
     // İlaç listesindeyken "sonuncuyu sil" para sayımına değil ilaca aittir.

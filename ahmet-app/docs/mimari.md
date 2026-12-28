@@ -53,6 +53,8 @@ Para ve Market'te "önümde ne var" gibi bir soru gelirse yürüyüş modeli kı
 | Yukarı kaydırma | Konum | Sonraki alt işlev |
 | Aşağı kaydırma | Sustur / devam | Önceki alt işlev |
 
+Para ekranında kameranın altında toplam paneli durur (`features/money/presentation/money_panel.dart`): görünen paraların toplamı, dökümü ve "Tek tek say", "Geri al", "Bitir" düğmeleri. "Paraları topla" ve "saymaya başla" da aynı işi yapar.
+
 Para: tek okuma → toplam sayma → fiş ve POS. Market: ürün tarama → tarih ve alerjen → fiyat etiketi → sepet ve liste.
 
 Sesli komutta önce fener, "dur", arama ve tekrar komutları; sonra gizlilik ve para; sonra market; en son mod adları ve serbest soru denenir (`core/engines/voice_command_router.dart`).
@@ -77,6 +79,7 @@ Arızada `adb logcat -s flutter` kayıtlarına bakın: "Sesli komut: basıldı",
 - [ ] Kayıp Eşya: "Kumandayı bul" ve "Kutuyu bul" ikisi de aranıyor.
 - [ ] Para: 50 TL ve bir madeni para sesli söyleniyor. "Gizli modu aç" deyince 50 TL, kulaklık yokken "bir uzun bir kısa" titreşimle bildiriliyor; "sesli söyle" ile geri dönülüyor.
 - [ ] Para: yukarı kaydırınca sayma, bir daha kaydırınca fiş okuma açılıyor.
+- [ ] Para: 100 ve 50 TL yan yana konunca panelde "150 lira" yazıyor. "Tek tek say" deyip ikisi sırayla gösterilince toplam 150'ye çıkıyor, "Bitir" sonucu söylüyor.
 - [ ] Market: barkod okunuyor, yukarı kaydırma alt işlevi söylüyor.
 - [ ] Ekran kilitlenip açılınca ve telefon çağrısından sonra ses ve kamera geri geliyor.
 - [ ] "Dur" ve basılı tutulan ses kısma tuşu konuşmayı kesiyor.

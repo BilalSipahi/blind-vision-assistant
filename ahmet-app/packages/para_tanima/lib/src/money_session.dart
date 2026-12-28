@@ -49,6 +49,10 @@ class MoneySession {
 
   int get sumKurus => _kurus(sumCounts);
 
+  /// Kameranın önündeki paraların en son söylenen toplamı (tek tek saymada boştur).
+  Map<String, int> get visibleCounts => _spokenCounts;
+  int get visibleKurus => _kurus(_spokenCounts);
+
   static int _kurus(Map<String, int> c) => c.entries.fold(0, (t, e) {
         final n = int.parse(e.key.replaceAll(RegExp('[^0-9]'), ''));
         return t + (e.key.endsWith('kr') ? n : n * 100) * e.value;

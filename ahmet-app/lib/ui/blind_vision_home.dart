@@ -33,6 +33,7 @@ import '../features/market/data/market_database.dart';
 import '../features/money/domain/denomination.dart' show MoneyFeatureFlags;
 import '../features/money/domain/money_privacy.dart';
 import '../features/money/presentation/money_eval_sheet.dart';
+import '../features/money/presentation/money_panel.dart';
 import '../features/reminder/application/medication_reminder_controller.dart';
 import '../features/reminder/domain/medication_command.dart';
 import '../services/audio/audio_coordinator.dart';
@@ -803,6 +804,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     };
   }
 
+  /// Para panelindeki düğmeler: sesli komutla aynı işi yapar ve söyler.
+  Future<void> _pressMoney(VoiceCommandType command) async =>
+      _sayNow(await runMoneyCommand(command));
+
   @override
   String markTrialFalseAlarm() => ref.read(trialLogProvider.notifier).markFalseAlarm();
 
@@ -899,6 +904,19 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
                       right: 0,
                       bottom: 0,
                       child: IgnorePointer(child: MarketStatusCard()),
+                    ),
+                  if (mode == AppMode.money)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: MoneyPanel(
+                        tally: _modes.money.tally,
+                        hidden: _hidesMoney,
+                        onStart: () => unawaited(_pressMoney(VoiceCommandType.moneyStartCounting)),
+                        onUndo: () => unawaited(_pressMoney(VoiceCommandType.moneyUndoLast)),
+                        onFinish: () => unawaited(_pressMoney(VoiceCommandType.moneyFinishCounting)),
+                      ),
                     ),
                 ],
               ),

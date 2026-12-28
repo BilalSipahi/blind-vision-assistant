@@ -8,6 +8,7 @@ import 'package:blindvision/core/models/detection_result.dart';
 import 'package:blindvision/features/camera/vision_watchdog.dart';
 import 'package:blindvision/features/market/data/zxing_barcode_scanner.dart';
 import 'package:blindvision/features/market/domain/barcode.dart';
+import 'package:blindvision/features/money/data/money_recognizer.dart';
 import 'package:blindvision/services/audio/audio_types.dart';
 import 'package:blindvision/services/audio/voice_assistant_service.dart';
 import 'package:blindvision/services/vision/frame_light.dart';
@@ -17,6 +18,7 @@ import 'package:blindvision/services/vision/vision_pipeline_service.dart';
 import 'package:blindvision/services/vision/yolo_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:para_tanima/para_tanima.dart' show MoneyResult;
 
 /// "Uyarı gelmiyor" görme engelli kullanıcı için "yol açık" demektir. Bu
 /// testler görüntü durduğunda uygulamanın susmadığını doğrular.
@@ -76,6 +78,19 @@ class _FakeOcr extends OcrVisionService {
 class _FakeScanner implements BarcodeScanner {
   @override
   Future<ProductBarcode?> scan(VisionFrame frame) async => ProductBarcode.tryParse('8690504158912');
+}
+
+class _FakeMoney implements MoneyRecognizer {
+  @override
+  bool isReady = false;
+  @override
+  bool get isBusy => true;
+  @override
+  Future<bool> start() async => isReady = true;
+  @override
+  Future<MoneyResult?> read(VisionFrame frame) async => null;
+  @override
+  Future<void> close() async => isReady = false;
 }
 
 class _FakeSource implements FrameSource {
@@ -198,7 +213,11 @@ void main() {
     late _FakeOcr ocr;
     late _FakeSource source;
 
-    VisionPipelineService build({List<bool> init = const <bool>[true], BarcodeScanner? scanner}) {
+    VisionPipelineService build({
+      List<bool> init = const <bool>[true],
+      BarcodeScanner? scanner,
+      MoneyRecognizer? money,
+    }) {
       now = DateTime(2026, 12, 25, 10);
       yolo = _FakeYolo(init);
       ocr = _FakeOcr();
@@ -207,6 +226,7 @@ void main() {
         yoloService: yolo,
         ocrService: ocr,
         barcodeScanner: scanner,
+        moneyRecognizer: money,
         aiRetryDelay: Duration.zero,
         clock: () => now,
       );
@@ -256,6 +276,26 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(codes, hasLength(1));
       expect(texts, hasLength(1));
+    });
+
+    test('para motoru çalışırken yazı okuyucu boşuna çalışmaz; fişte çalışır', () async {
+      final p = build(money: _FakeMoney());
+      addTearDown(p.dispose);
+      final texts = <String>[];
+      p.ocrStream.listen((r) => texts.add(r.rawFullText));
+      await p.useFrameSource(source);
+      ocr.text = 'TOPLAM *125,50';
+      p.setMode(AppMode.money);
+      await p.modeSettled;
+
+      source.emit();
+      await Future<void>.delayed(Duration.zero);
+      expect(texts, isEmpty);
+
+      p.moneyScanning = false;
+      source.emit();
+      await Future<void>.delayed(Duration.zero);
+      expect(texts, <String>['TOPLAM *125,50']);
     });
 
     test('eski karenin engeli ve metni "şu an görünen" sayılmaz', () async {
