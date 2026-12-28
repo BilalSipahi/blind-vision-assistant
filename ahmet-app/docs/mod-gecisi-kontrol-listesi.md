@@ -73,6 +73,7 @@ Uzun bas, sonra söyle:
 - [ ] "Önceki mod" sıraya bakmadan en son açık olan moda dönüyor; tekrar söyleyince
       iki mod arasında gidip geliyor. (Sağa kaydırma sırayla gezmeye devam ediyor.)
 - [ ] "Beni en yakın markete götür" mod değiştirmiyor, yol tarifi açıyor.
+- [ ] Beş komut arka arkaya, her birinin cevabı bitmeden basılarak veriliyor; hepsi anlaşılıyor.
 - [ ] "Hangi moddayım?" → "Şu an … modundasın."
 - [ ] "Paragraf", "paraşüt" gibi kelimeler para modunu açmıyor.
 - [ ] "Çantam nerede", "şişem kayboldu", yalnızca "bardak" → arama başlıyor;

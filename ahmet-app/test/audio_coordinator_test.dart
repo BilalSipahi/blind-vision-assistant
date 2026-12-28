@@ -364,7 +364,7 @@ void main() {
       expect(audio.spoken.last, 'Önünde masa, 1.4 metre.');
     });
 
-    test('kapanış sesi "Seni duyamadım" cümlesinden önce çalar', () async {
+    test('kapanış sesi hata cümlesinden önce çalar', () async {
       final audio = _FakeAudio();
       final coordinator = audio.build();
 
@@ -375,7 +375,7 @@ void main() {
       expect(audio.events, <String>[
         'earcon:listenStop',
         'stopSonar',
-        'speak:Seni duyamadım, tekrar sorar mısın?',
+        'speak:Konuşma tanıma cevap vermedi, tekrar dener misin?',
       ]);
     });
 

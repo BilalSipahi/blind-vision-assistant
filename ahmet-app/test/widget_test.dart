@@ -232,6 +232,8 @@ void main() {
       await tester.fling(surface, const Offset(0, 300), 1000);
       await tester.pumpAndSettle();
       expect(find.textContaining('devam ediyor'), findsOneWidget);
+      // Testte ses çalar yok; susturma çağrısının süre sınırı dolsun.
+      await tester.pump(const Duration(seconds: 2));
     });
   });
 }

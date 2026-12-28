@@ -40,6 +40,7 @@ import '../services/audio/audio_interruption_service.dart';
 import '../services/audio/binaural_synthesizer.dart' show Earcon;
 import '../services/audio/haptic_service.dart';
 import '../services/audio/on_device_speech.dart';
+import '../services/audio/online_speech_offer.dart';
 import '../services/audio/spatial_audio_service.dart';
 import '../services/audio/voice_assistant_service.dart';
 import '../services/hardware/device_sensors_service.dart';
@@ -169,8 +170,12 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
   /// Titreşim alıştırmasının numarası; değişince süren alıştırma durur.
   int _practiceRun = 0;
 
-  /// Telefonun internetsiz anlayamadığı söylendi; onay için ikinci uzun basma bekleniyor.
-  DateTime? _onlineSpeechOfferedAt;
+  /// Telefon internetsiz anlayamıyorsa bir kez sorulan izin.
+  final OnlineSpeechOffer _onlineSpeechOffer = OnlineSpeechOffer(
+    noticeDuration: VoiceAssistantService.estimateSpeechDuration(
+      AudioCoordinator.onlineSpeechNotice,
+    ),
+  );
 
   /// Uygulama arka planda mı (ekran kilitli veya başka uygulamada)?
   bool _inBackground = false;
@@ -581,12 +586,10 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     _audioCoordinator.screenReaderActive = screenReaderSpeaks(context);
   }
 
-  /// Açık Bas-Konuş oturumunun numarası (yoksa `null`).
-  int? _listeningSession;
-
   /// Koordinatör bir dinleme oturumunu kapattığında (her neden için bir kez) çağrılır.
   void _onListeningSessionEnded(int session, ListeningEndReason reason) {
-    if (_listeningSession == session) _listeningSession = null;
+    // Söylenen metin kayda yazılmaz; yalnızca oturumun nasıl bittiği yazılır.
+    log.info(_tag, 'Dinleme bitti: ${reason.name}');
     unawaited(_haptics.triggerListeningStop());
     if (reason == ListeningEndReason.timeout) {
       // Emniyet zamanlayıcısı kapattı; STT motoru hâlâ açıksa onu da durdur.
@@ -597,15 +600,23 @@ class _BlindVisionHomeState extends ConsumerState<BlindVisionHome>
     switch (reason) {
       case ListeningEndReason.noSpeech:
       case ListeningEndReason.timeout:
-      case ListeningEndReason.error:
         _study.commandNotHeard();
         _statusBanner = 'Seni duyamadım. Tekrar denemek için uzun bas.';
+      case ListeningEndReason.error:
+        _study.commandNotHeard();
+        _statusBanner = 'Konuşma tanıma cevap vermedi. Tekrar denemek için uzun bas.';
+      case ListeningEndReason.networkUnavailable:
+        _study.commandNotHeard();
+        unawaited(_haptics.triggerError());
+        _statusBanner = 'İnternet bağlantısı yok, sesli komut çalışmıyor.';
+      case ListeningEndReason.microphoneDenied:
+        unawaited(_haptics.triggerError());
+        _statusBanner = 'Mikrofon izni yok.';
       case ListeningEndReason.startFailed:
         _statusBanner = 'Mikrofon veya Türkçe konuşma tanıma başlatılamadı.';
       case ListeningEndReason.onDeviceUnavailable:
-        _onlineSpeechOfferedAt = DateTime.now();
         unawaited(_haptics.triggerError());
-        _statusBanner = 'Telefon konuşmayı internetsiz anlayamıyor. İzin için bir kez daha uzun bas.';
+        _statusBanner = 'Sesin internetteki konuşma hizmetine gidecek. İzin vermek için yeniden uzun bas.';
       case ListeningEndReason.cancelled:
         _statusBanner = 'Dinleme kapatıldı.';
       case ListeningEndReason.result:

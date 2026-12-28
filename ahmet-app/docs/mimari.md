@@ -57,6 +57,18 @@ Para: tek okuma → toplam sayma → fiş ve POS. Market: ürün tarama → tari
 
 Sesli komutta önce fener, "dur", arama ve tekrar komutları; sonra gizlilik ve para; sonra market; en son mod adları ve serbest soru denenir (`core/engines/voice_command_router.dart`).
 
+## Sesli komut akışı
+
+1. Basış (uzun basma, ses kısma tuşu veya "Sesli Asistan") anında titreşir. Titreşim hiçbir şeyi beklemez.
+2. Sesler susar, iki notalı açılış sesi biter, mikrofon açılır. Cevap vermeyen ses çalar veya TTS 0,8 saniyeden uzun beklenmez.
+3. Telefon Türkçeyi kendi içinde tanıyamıyorsa bir kez izin sorulur: "Sesin internetteki konuşma hizmetine gidecek…". Bu cümle duyulduktan sonraki basış hem izin verir hem dinlemeye başlar.
+4. Android "bitti" bildirimini hatadan ve geç gelen sonuçtan önce gönderir. Bu yüzden oturum en çok 2 saniye bekler (`voice_assistant_service.dart`).
+5. Tanıyıcı meşgulse bir kez sessizce yeniden denenir. İnternet yok, mikrofon izni yok ve duyulmadı ayrı cümlelerle söylenir.
+
+Kulaklık takılıyken de komut telefonun mikrofonundan duyulur; kulaklık görüşme moduna geçerse 3B ses bozulurdu.
+
+Arızada `adb logcat -s flutter` kayıtlarına bakın: "Sesli komut: basıldı", "Dinleme bitti: …" ve hata kodu release sürümünde de görünür. Söylenen cümle yazılmaz.
+
 ## Duman testi (telefonda, 5 dakika)
 
 - [ ] Uygulama açılıyor, "Serbest yürüyüş modu" deniyor, sandalyeye yaklaşınca uyarı geliyor.
@@ -68,3 +80,5 @@ Sesli komutta önce fener, "dur", arama ve tekrar komutları; sonra gizlilik ve 
 - [ ] Market: barkod okunuyor, yukarı kaydırma alt işlevi söylüyor.
 - [ ] Ekran kilitlenip açılınca ve telefon çağrısından sonra ses ve kamera geri geliyor.
 - [ ] "Dur" ve basılı tutulan ses kısma tuşu konuşmayı kesiyor.
+- [ ] Sesli komut: uzun basınca ve ses kısma tuşuna basınca hemen titriyor, sonra iki notalı ses geliyor. Cevap bitmeden yeniden basınca da dinliyor.
+- [ ] İnternet kapalıyken sesli komut ya çalışıyor ya da internet olmadığını söylüyor; "seni duyamadım" demiyor.

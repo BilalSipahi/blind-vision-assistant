@@ -76,7 +76,9 @@ class AppLogger {
   AppLogger({
     this.sink,
     this.minLevel = LogLevel.info,
-    this.mirrorToConsole = kDebugMode,
+    // Release'te de logcat'e yazılır: satırlar temizlenmiştir ve telefondaki
+    // arızanın nedeni başka türlü görülemiyor.
+    this.mirrorToConsole = true,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 

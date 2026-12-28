@@ -100,7 +100,8 @@ final audioCoordinatorProvider = Provider<AudioCoordinator>((ref) {
 });
 
 final audioInterruptionServiceProvider = Provider<AudioInterruptionService>((ref) {
-  final service = AudioInterruptionService();
+  final voice = ref.watch(voiceAssistantServiceProvider);
+  final service = AudioInterruptionService(isOwnMicrophoneOpen: () => voice.isListening);
   ref.onDispose(() => unawaited(service.dispose()));
   return service;
 });

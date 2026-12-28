@@ -68,15 +68,23 @@ class AudioInterruptionPolicy {
 /// susturulması / yeniden başlatılması gerektiğinde olay yayar.
 class AudioInterruptionService {
   AudioInterruptionService({
-    Future<bool> Function()? isInCall,
+    this._isInCall,
+    this._readMode = _readAndroidMode,
+    this._isOwnMicrophoneOpen = _never,
     bool? useSystemInterruptions,
     this.pollInterval = const Duration(milliseconds: 1500),
-  })  : _isInCall = isInCall ?? _defaultIsInCall,
-        _useSystemInterruptions = useSystemInterruptions ?? Platform.isIOS;
+  })  : _useSystemInterruptions = useSystemInterruptions ?? Platform.isIOS;
 
   static const String _tag = 'SesKesinti';
 
-  final Future<bool> Function() _isInCall;
+  final Future<bool> Function()? _isInCall;
+  final Future<audio_session.AndroidAudioHardwareMode?> Function() _readMode;
+
+  /// Sesli komut dinleniyor mu?
+  final bool Function() _isOwnMicrophoneOpen;
+
+  /// "İletişim" modunu kendi konuşma tanıyıcımız açtı; görüşme değildir.
+  bool _ownCommunication = false;
   final bool _useSystemInterruptions;
   final Duration pollInterval;
   final AudioInterruptionPolicy _policy = AudioInterruptionPolicy();
@@ -138,7 +146,7 @@ class AudioInterruptionService {
     if (_polling) return;
     _polling = true;
     try {
-      final inCall = await _isInCall();
+      final inCall = await (_isInCall ?? _detectCall)();
       if (_policy.updateCallState(inCall)) {
         log.info(_tag, inCall ? 'Telefon çağrısı başladı' : 'Telefon çağrısı bitti');
         _emit();
@@ -157,11 +165,21 @@ class AudioInterruptionService {
     );
   }
 
-  static Future<bool> _defaultIsInCall() async {
-    if (!Platform.isAndroid) return false;
-    final mode = await audio_session.AndroidAudioManager().getMode();
+  static bool _never() => false;
+
+  static Future<audio_session.AndroidAudioHardwareMode?> _readAndroidMode() async =>
+      Platform.isAndroid ? audio_session.AndroidAudioManager().getMode() : null;
+
+  Future<bool> _detectCall() async {
+    final mode = await _readMode();
+    if (mode == audio_session.AndroidAudioHardwareMode.inCommunication) {
+      // Dinlerken başladıysa tanıyıcınındır ve kapanana kadar öyle kalır;
+      // görüşme sanılırsa hem dinleme hem bütün uyarılar kesilir.
+      if (!_policy.suspended && _isOwnMicrophoneOpen()) _ownCommunication = true;
+      return !_ownCommunication;
+    }
+    _ownCommunication = false;
     return mode == audio_session.AndroidAudioHardwareMode.inCall ||
-        mode == audio_session.AndroidAudioHardwareMode.inCommunication ||
         mode == audio_session.AndroidAudioHardwareMode.ringtone;
   }
 

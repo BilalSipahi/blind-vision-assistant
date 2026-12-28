@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../logging/app_logger.dart';
@@ -78,6 +79,10 @@ class VoiceAssistantService {
   /// `notListening` veya kullanıcı durdurması sonrası nihai sonucu bekleme süresi.
   static const Duration _finalResultGrace = Duration(milliseconds: 2000);
 
+  /// Cevap vermeyen TTS veya tanıyıcı çağrısı bundan uzun beklenmez; yoksa
+  /// mikrofon hiç açılmaz ve basış cevapsız kalır.
+  static const Duration _platformTimeout = Duration(milliseconds: 800);
+
   /// Konuşma tamamlandığında veya kesildiğinde [AudioCoordinator]'ı bilgilendirir.
   void Function()? onSpeechFinished;
 
@@ -89,6 +94,16 @@ class VoiceAssistantService {
 
   // Dinleme oturumu durumu (tek kapanış noktası: [_finishListening]).
   bool _listenSessionOpen = false;
+  int _listenSession = 0;
+
+  /// Meşgul tanıyıcı bu oturumda yeniden denendi mi, şu an deneniyor mu?
+  bool _busyRetried = false;
+  bool _isReopening = false;
+
+  /// Biten oturumun tanıyıcısı kapanıyor; yenisi bunu bekler.
+  Future<void> _engineClosing = Future<void>.value();
+  Future<bool>? _sttInitializing;
+  void Function(String partialText)? _onPartialResult;
   bool _userStoppedListening = false;
   String _lastHeardWords = '';
   List<String> _lastAlternatives = const <String>[];
@@ -118,6 +133,8 @@ class VoiceAssistantService {
       log.warning(_tag, 'Konuşma tanıma başlatılamadı', e);
       _sttAvailable = false;
     }
+    // Önceden sorulur ki ilk basışta bipten sonra mikrofon gecikmesin.
+    if (_sttAvailable) unawaited(refreshOnDeviceSpeech());
   }
 
   Future<void> _initializeTts() async {
@@ -171,12 +188,18 @@ class VoiceAssistantService {
     await _initializeTts();
   }
 
-  Future<bool> _initializeStt() {
-    return _stt.initialize(
-      onStatus: _handleSttStatus,
-      onError: _handleSttError,
-    );
-  }
+  /// Eklenti aynı anda tek kurulum kabul eder; açılış sürerken basılırsa
+  /// süren kurulum beklenir.
+  Future<bool> _initializeStt() =>
+      _sttInitializing ??= _stt
+          .initialize(
+            onStatus: _handleSttStatus,
+            onError: _handleSttError,
+            // Kulaklığı görüşme moduna geçirmez: 3B ses ve konuşma bozulmaz.
+            // Komut telefonun mikrofonundan duyulur.
+            options: <SpeechConfigOption>[SpeechToText.androidNoBluetooth],
+          )
+          .whenComplete(() => _sttInitializing = null);
 
   void _markSpeechDone() {
     _speechWatchdog?.cancel();
@@ -240,7 +263,7 @@ class VoiceAssistantService {
       return;
     }
     try {
-      await _tts.stop();
+      await _tts.stop().timeout(_platformTimeout);
     } catch (e) {
       log.warning(_tag, 'TTS durdurulamadı', e);
     }
@@ -272,54 +295,99 @@ class VoiceAssistantService {
     if (_onDevice == null || needsOnlineConsent) await refreshOnDeviceSpeech();
     if (needsOnlineConsent) return false;
 
+    await _engineClosing;
     await stopSpeaking();
+    final session = ++_listenSession;
     _isListening = true;
     _listenSessionOpen = true;
     _userStoppedListening = false;
+    _busyRetried = false;
+    _isReopening = false;
+    _onPartialResult = onPartialResult;
     _lastHeardWords = '';
     _lastAlternatives = const <String>[];
     _onListeningEnded = onEnded;
     _armListenWatchdog(listenFor + _listenWatchdogMargin);
 
+    // Beklerken oturum kapandıysa [onEnded] çağrılmıştır.
+    if (await _openMicrophone(session) || !_isOpen(session)) return true;
+    _closeListeningSession();
+    return false;
+  }
+
+  bool _isOpen(int session) => _listenSessionOpen && session == _listenSession;
+
+  /// Tanıyıcıyı başlatır ve gerçekten dinlediğini doğrular. Eklenti, önceki
+  /// dinleme kapanmadıysa hata vermeden "başlamadı" der; bir kez yeniden denenir.
+  Future<bool> _openMicrophone(int session) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) await _closeEngine();
+      if (!_isOpen(session)) return false;
+      try {
+        await _stt.listen(
+          listenOptions: SpeechListenOptions(
+            listenMode: ListenMode.confirmation,
+            partialResults: true,
+            onDevice: _onDevice != OnDeviceSpeech.unavailable,
+          ),
+          // ignore: deprecated_member_use
+          localeId: 'tr_TR',
+          // ignore: deprecated_member_use
+          listenFor: listenFor,
+          // ignore: deprecated_member_use
+          pauseFor: pauseBeforeSpeech,
+          onResult: (result) => _handleSttResult(session, result),
+        );
+        // "Dinliyor" bildirimi bazı platformlarda cevaptan biraz sonra gelir.
+        for (var i = 0; i < 6 && !_stt.isListening && _isOpen(session); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        if (_stt.isListening) return true;
+        log.warning(_tag, 'Mikrofon açılmadı');
+      } catch (e) {
+        log.warning(_tag, 'Dinleme başlatılamadı', e);
+      }
+    }
+    return false;
+  }
+
+  /// Tanıyıcı meşguldü: kullanıcıya sormadan bir kez yeniden açılır.
+  Future<void> _reopenMicrophone(int session) async {
+    _busyRetried = true;
+    _isReopening = true;
+    _armListenWatchdog(listenFor + _listenWatchdogMargin);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    final opened = await _openMicrophone(session);
+    if (!_isOpen(session)) return;
+    _isReopening = false;
+    if (!opened) _finishListening(ListeningEndReason.error);
+  }
+
+  Future<void> _closeEngine() async {
     try {
-      await _stt.listen(
-        listenOptions: SpeechListenOptions(
-          listenMode: ListenMode.confirmation,
-          partialResults: true,
-          onDevice: _onDevice != OnDeviceSpeech.unavailable,
-        ),
-        // ignore: deprecated_member_use
-        localeId: 'tr_TR',
-        // ignore: deprecated_member_use
-        listenFor: listenFor,
-        // ignore: deprecated_member_use
-        pauseFor: pauseBeforeSpeech,
-        onResult: (result) {
-          if (!_listenSessionOpen) return;
-          final words = result.recognizedWords.trim();
-          if (words.isNotEmpty) {
-            if (_lastHeardWords.isEmpty && !result.finalResult) {
-              _shortenPauseAfterSpeechStarted();
-            }
-            _lastHeardWords = words;
-            _lastAlternatives = <String>[
-              for (final a in result.alternates.skip(1))
-                if (a.recognizedWords.trim().isNotEmpty)
-                  a.recognizedWords.trim(),
-            ];
-          }
-          if (result.finalResult) {
-            _finishListening(_reasonForWords(_lastHeardWords));
-          } else if (onPartialResult != null && words.isNotEmpty) {
-            onPartialResult(words);
-          }
-        },
-      );
-      return true;
+      await _stt.cancel().timeout(_platformTimeout);
     } catch (e) {
-      log.warning(_tag, 'Dinleme başlatılamadı', e);
-      _closeListeningSession();
-      return false;
+      log.warning(_tag, 'Konuşma tanıma kapatılamadı', e);
+    }
+  }
+
+  void _handleSttResult(int session, SpeechRecognitionResult result) {
+    if (!_isOpen(session)) return;
+    final words = result.recognizedWords.trim();
+    if (words.isNotEmpty) {
+      if (_lastHeardWords.isEmpty && !result.finalResult && _stt.isListening) {
+        _shortenPauseAfterSpeechStarted();
+      }
+      _lastHeardWords = words;
+      _lastAlternatives = <String>[
+        for (final a in result.alternates.skip(1))
+          if (a.recognizedWords.trim().isNotEmpty) a.recognizedWords.trim(),
+      ];
+    }
+    if (result.finalResult) {
+      _finishListening(_reasonForWords(_lastHeardWords));
+    } else if (words.isNotEmpty) {
+      _onPartialResult?.call(words);
     }
   }
 
@@ -337,16 +405,21 @@ class VoiceAssistantService {
   /// Açık bir oturum yoksa `false` döner.
   Future<bool> stopListening() async {
     if (!_listenSessionOpen) return false;
+    if (_userStoppedListening) {
+      // Sonuç beklenirken yeniden basıldı: daha fazla bekletme.
+      _finishListening(_reasonForWords(_lastHeardWords));
+      return true;
+    }
     _userStoppedListening = true;
     try {
-      await _stt.stop();
+      await _stt.stop().timeout(_platformTimeout);
     } catch (e) {
       log.warning(_tag, 'Dinleme durdurulamadı', e);
       _finishListening(_reasonForWords(_lastHeardWords));
       return true;
     }
     // stop() nihai sonucu gönderir; gelmezse kısa süre sonra oturumu kendimiz kapatırız.
-    if (_listenSessionOpen) _armListenWatchdog(_finalResultGrace);
+    if (_listenSessionOpen) _awaitFinalResult();
     return true;
   }
 
@@ -354,22 +427,24 @@ class VoiceAssistantService {
   Future<void> cancelListening() async {
     if (!_listenSessionOpen) return;
     _finishListening(ListeningEndReason.cancelled);
-    try {
-      await _stt.cancel();
-    } catch (e) {
-      log.warning(_tag, 'Dinleme iptal edilemedi', e);
+    await _engineClosing;
+  }
+
+  /// Mikrofon kapandı. Android "bitti" bildirimini hata ve geç gelen sonuçtan
+  /// ÖNCE gönderir; hemen kapatılırsa hata "duyamadım" sanılır ve kısa komut
+  /// kaybolur. Bu yüzden kısa süre beklenir.
+  void _handleSttStatus(String status) {
+    if (!_listenSessionOpen || _isReopening) return;
+    if (status == SpeechToText.doneStatus && _lastHeardWords.isNotEmpty) {
+      _finishListening(ListeningEndReason.result);
+    } else if (status == SpeechToText.doneStatus ||
+        status == SpeechToText.notListeningStatus) {
+      _awaitFinalResult();
     }
   }
 
-  void _handleSttStatus(String status) {
-    if (!_listenSessionOpen) return;
-    if (status == SpeechToText.doneStatus) {
-      _finishListening(_reasonForWords(_lastHeardWords));
-    } else if (status == SpeechToText.notListeningStatus) {
-      // Mikrofon kapandı; nihai sonuç birazdan gelebilir. Gelmezse oturumu kapat.
-      _armListenWatchdog(_finalResultGrace);
-    }
-  }
+  void _awaitFinalResult() =>
+      _armListenWatchdog(_finalResultGrace, silentReason: ListeningEndReason.noSpeech);
 
   void _handleSttError(SpeechRecognitionError error) {
     if (!_listenSessionOpen) return;
@@ -385,18 +460,21 @@ class VoiceAssistantService {
       );
       return;
     }
-    final isSilence = error.errorMsg == 'error_no_match' ||
-        error.errorMsg == 'error_speech_timeout';
     if (_lastHeardWords.isNotEmpty) {
       _finishListening(ListeningEndReason.result);
-    } else if (isSilence) {
-      _finishListening(
-        _userStoppedListening
-            ? ListeningEndReason.cancelled
-            : ListeningEndReason.noSpeech,
-      );
-    } else {
-      _finishListening(ListeningEndReason.error);
+      return;
+    }
+    switch (error.errorMsg) {
+      case 'error_no_match' || 'error_speech_timeout':
+        _finishListening(_reasonForWords(''));
+      case 'error_network' || 'error_network_timeout':
+        _finishListening(ListeningEndReason.networkUnavailable);
+      case 'error_permission':
+        _finishListening(ListeningEndReason.microphoneDenied);
+      case 'error_busy' || 'error_client' when !_busyRetried && !_userStoppedListening:
+        unawaited(_reopenMicrophone(_listenSession));
+      default:
+        _finishListening(ListeningEndReason.error);
     }
   }
 
@@ -407,7 +485,10 @@ class VoiceAssistantService {
         : ListeningEndReason.noSpeech;
   }
 
-  void _armListenWatchdog(Duration after) {
+  void _armListenWatchdog(
+    Duration after, {
+    ListeningEndReason silentReason = ListeningEndReason.timeout,
+  }) {
     _listenWatchdog?.cancel();
     _listenWatchdog = Timer(after, () {
       if (!_listenSessionOpen) return;
@@ -415,11 +496,8 @@ class VoiceAssistantService {
           ? ListeningEndReason.result
           : (_userStoppedListening
               ? ListeningEndReason.cancelled
-              : ListeningEndReason.timeout);
+              : silentReason);
       _finishListening(reason);
-      unawaited(_stt.cancel().catchError((Object e) {
-        log.warning(_tag, 'Zaman aşımında dinleme iptal edilemedi', e);
-      }));
     });
   }
 
@@ -432,13 +510,18 @@ class VoiceAssistantService {
     final alternatives = hasResult ? _lastAlternatives : const <String>[];
     final callback = _onListeningEnded;
     _closeListeningSession();
+    // Android motoru nihai sonuçtan sonra da "dinliyor" kalır; kapatılmazsa
+    // sıradaki basışta mikrofon açılmaz.
+    _engineClosing = _closeEngine();
     callback?.call(reason, words, alternatives);
   }
 
   void _closeListeningSession() {
     _listenSessionOpen = false;
     _isListening = false;
+    _isReopening = false;
     _onListeningEnded = null;
+    _onPartialResult = null;
     _listenWatchdog?.cancel();
     _listenWatchdog = null;
   }

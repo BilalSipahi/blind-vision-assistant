@@ -72,13 +72,18 @@ class AudioCoordinator {
     this.criticalInterruptCooldown = const Duration(milliseconds: 2000),
     this.listeningSafetyTimeout = const Duration(seconds: 15),
     this.earconTimeout = const Duration(seconds: 2),
+    this.stopTimeout = const Duration(milliseconds: 800),
     this.noResultMessage = 'Seni duyamadım, tekrar sorar mısın?',
     this.startFailedMessage =
         'Mikrofon başlatılamadı. Lütfen mikrofon iznini kontrol edin.',
+    this.errorMessage = 'Konuşma tanıma cevap vermedi, tekrar dener misin?',
+    this.networkUnavailableMessage =
+        'İnternet bağlantısı yok, sesli komut şu an çalışmıyor. Dokunarak devam edebilirsin.',
+    this.microphoneDeniedMessage =
+        'Mikrofon izni yok. Telefonun ayarlarından BlindVision için mikrofon iznini aç.',
     this.onDeviceUnavailableMessage =
-        'Bu telefon konuşmayı internetsiz anlayamıyor. İzin verirsen sesin internetteki konuşma hizmetine gider. '
-            'İzin vermek için bu cümle bitince ekrana bir kez daha uzun bas. '
-            'İzin vermezsen uygulamayı dokunarak kullanabilirsin.',
+        '$onlineSpeechNotice İzin vermek için yeniden uzun bas. '
+            'Vazgeçersen internetli konuşmayı kapat de.',
     DateTime Function()? clock,
   })  : _speakCallback = onSpeak,
         _stopSpeechCallback = onStopSpeech,
@@ -140,7 +145,15 @@ class AudioCoordinator {
       _playDirectionalCueCallback;
   final Future<void> Function(String text, AudioPriority priority)?
       _speechUnavailableCallback;
+
+  /// İzin cümlesinin en önemli kısmı: başta söylenir, duyulmadan izin sayılmaz.
+  static const String onlineSpeechNotice =
+      'Sesin internetteki konuşma hizmetine gidecek.';
+
   final String onDeviceUnavailableMessage;
+  final String errorMessage;
+  final String networkUnavailableMessage;
+  final String microphoneDeniedMessage;
   final Duration postSpeechGrace;
   final Duration criticalInterruptCooldown;
   final Duration listeningSafetyTimeout;
@@ -148,6 +161,10 @@ class AudioCoordinator {
   /// Kısa ses bu sürede bitmezse beklenmez: çalınamayan bir bip mikrofonun
   /// açılmasını veya konuşmayı engellememeli.
   final Duration earconTimeout;
+
+  /// Susturma çağrısı bu sürede bitmezse beklenmez: takılan bir ses çalar,
+  /// basışı cevapsız bırakmamalı.
+  final Duration stopTimeout;
   final String noResultMessage;
   final String startFailedMessage;
   final DateTime Function() _clock;
@@ -247,6 +264,9 @@ class AudioCoordinator {
   /// Mikrofon kilidi şu anda kapalı mı (Bas-Konuş oturumu açık mı)?
   bool get isListening => _manualListeningLock;
 
+  /// Açık dinleme oturumunun numarası; açılış sesi çalarken de bilinir.
+  int? get openListeningSession => _manualListeningLock ? _listeningSession : null;
+
   /// [session] hâlâ açık olan dinleme oturumu mu?
   bool isListeningSession(int session) =>
       _manualListeningLock && session == _listeningSession;
@@ -274,8 +294,8 @@ class AudioCoordinator {
     _listeningSafetyTimer = Timer(listeningSafetyTimeout, () {
       unawaited(endListening(session, ListeningEndReason.timeout));
     });
-    await _stopSonarCallback();
-    await _stopSpeechCallback();
+    await _stopSonar();
+    await _stopSpeech();
     // Açılış sesi STT başlamadan tamamen biter; tanıyıcı kendi bip'imizi duymaz.
     await _playEarcon(Earcon.listenStart);
     return session;
@@ -297,10 +317,10 @@ class AudioCoordinator {
     await _playEarcon(Earcon.listenStop);
 
     final message = switch (reason) {
-      ListeningEndReason.noSpeech ||
-      ListeningEndReason.timeout ||
-      ListeningEndReason.error =>
-        noResultMessage,
+      ListeningEndReason.noSpeech || ListeningEndReason.timeout => noResultMessage,
+      ListeningEndReason.error => errorMessage,
+      ListeningEndReason.networkUnavailable => networkUnavailableMessage,
+      ListeningEndReason.microphoneDenied => microphoneDeniedMessage,
       ListeningEndReason.startFailed => startFailedMessage,
       ListeningEndReason.onDeviceUnavailable => onDeviceUnavailableMessage,
       ListeningEndReason.result || ListeningEndReason.cancelled => null,
@@ -315,8 +335,20 @@ class AudioCoordinator {
   /// Dinleme sürerken çalmaz (mikrofon kendi sesimizi duymasın).
   Future<void> playCue(Earcon earcon) async {
     if (_manualListeningLock || _outputSuspended) return;
-    await _stopSonarCallback();
+    await _stopSonar();
     await _playEarcon(earcon);
+  }
+
+  Future<void> _stopSonar() => _stopWithin(_stopSonarCallback, 'Sonar');
+
+  Future<void> _stopSpeech() => _stopWithin(_stopSpeechCallback, 'Konuşma');
+
+  Future<void> _stopWithin(Future<void> Function() stop, String what) async {
+    try {
+      await stop().timeout(stopTimeout);
+    } catch (e) {
+      log.warning('Ses', '$what susturulamadı', e);
+    }
   }
 
   Future<void> _playEarcon(Earcon earcon) async {
@@ -413,7 +445,7 @@ class AudioCoordinator {
     }
 
     // Kesin tek ses: Konuşma başlamadan önce çalan sonarı mutlaka durdur
-    await _stopSonarCallback();
+    await _stopSonar();
     _activeSpeechPriority = priority;
 
     final sink = screenReaderSink;
@@ -502,8 +534,8 @@ class AudioCoordinator {
   Future<void> silenceAll() async {
     _activeSpeechPriority = AudioPriority.sonar;
     _screenReaderBusyUntil = null;
-    await _stopSonarCallback();
-    await _stopSpeechCallback();
+    await _stopSonar();
+    await _stopSpeech();
   }
 
   /// Bekleyen emniyet zamanlayıcısını temizler.

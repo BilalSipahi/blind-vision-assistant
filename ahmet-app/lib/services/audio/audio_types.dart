@@ -26,6 +26,12 @@ enum ListeningEndReason {
 
   /// Telefon Türkçeyi kendi içinde tanıyamıyor, internete izin verilmedi.
   onDeviceUnavailable,
+
+  /// İnternetli tanıma seçili ama bağlantı yok.
+  networkUnavailable,
+
+  /// Mikrofon izni verilmemiş.
+  microphoneDenied,
 }
 
 /// TTS motoruna verilen konuşma isteğinin sonucu.

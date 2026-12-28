@@ -130,7 +130,7 @@ Düşme, çarpma, rahatsızlanma ya da veri sızıntısı şüphesinde aynı gü
 
 Bu protokol yazılırken bulunan altı eksik giderildi:
 
-1. Konuşma yalnızca telefonda tanınıyor. İnternet ancak açık izinle kullanılıyor, "internetli konuşmayı kapat" ile geri alınıyor.
+1. Konuşma yalnızca telefonda tanınıyor. İnternet ancak açık izinle kullanılıyor: uygulama sesin internete gideceğini söylüyor, bu cümle duyulduktan sonraki uzun basma izin sayılıyor. İzin telefonda kalıcıdır; her katılımcıdan önce "internetli konuşmayı kapat" deyin.
 2. Alerji profili, sepet, deneme kayıtları ve günlük Google yedeklemesinin dışında.
 3. Test Modu tarih yerine oturum başından beri geçen saniyeyi yazıyor.
 4. Para modunda gizli mod var: kulaklık yokken tutar hoparlörden söylenmiyor, titreşimle bildiriliyor (Görev 2D). Varsayılan olarak kapalı.

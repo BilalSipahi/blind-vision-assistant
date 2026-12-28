@@ -89,6 +89,7 @@ class _FakeStt implements SpeechToText {
       onResult = args[#onResult] as SpeechResultListener?;
       return Future<dynamic>.value();
     }
+    if (name == #isListening) return true;
     if (name == #changePauseFor) {
       changedPauseFor = invocation.positionalArguments.single as Duration;
       return null;

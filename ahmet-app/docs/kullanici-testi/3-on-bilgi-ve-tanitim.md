@@ -85,7 +85,7 @@ Yalnızca dört hareket öğretilir. Yönetici anlatır, katılımcı her birini
 |---|---|
 | Ekrana bir kez dokunma | Sonraki mod |
 | Ekrana iki kez dokunma | Bulunduğunuz modun özetini okur |
-| Ekrana uzun basma | Dinlemeye başlar. İki notalı sesi duyunca konuşun |
+| Ekrana uzun basma | Titrer ve dinlemeye başlar. İki notalı sesi duyunca konuşun |
 | Aşağı kaydırma (Yürüyüş ve Kayıp Eşya'da) | Susturur, tekrar yapınca konuşmaya döner |
 
 Para ve Market'te yukarı ya da aşağı kaydırmak susturmaz, alt işlevi değiştirir. Bunu öğretmeyin; katılımcı yanlışlıkla yaparsa not edin. Her modda "sus" ve "dur" denebilir.
