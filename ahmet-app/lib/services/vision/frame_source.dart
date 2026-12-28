@@ -110,6 +110,9 @@ class PhoneCameraFrameSource implements FrameSource {
     camera,
     resolution,
     enableAudio: false,
+    // En hızlı model saniyede birkaç kare işler; fazlası yalnızca kopyalanıp
+    // atılır ve işlemciyi modellerden alır. Bilal'in para uygulaması da 15 kullanır.
+    fps: 15,
     imageFormatGroup: ImageFormatGroup.yuv420,
   );
 
